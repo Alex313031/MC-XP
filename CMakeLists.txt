@@ -8,6 +8,16 @@ project(Falcon
 
 if(WIN32)
     enable_language(RC)  # for the exe icon resource
+    # The oldest Windows the game is built for: Windows XP (5.1). The headers then declare nothing newer, so a call XP does not have fails when it is compiled,
+    # not when the program is started there. Anything newer that is wanted has to be looked up while the game runs (GetProcAddress). Set before the dependencies
+    # are added, so GLFW and wasm3 are compiled the same way. The x64 build's floor is XP x64 / Server 2003 (5.2).
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(_falcon_winnt_default 0x0502)
+    else()
+        set(_falcon_winnt_default 0x0501)
+    endif()
+    set(FALCON_WIN32_WINNT "${_falcon_winnt_default}" CACHE STRING "The oldest Windows the game runs on, as a _WIN32_WINNT value (0x0501 is Windows XP)")
+    add_compile_definitions(_WIN32_WINNT=${FALCON_WIN32_WINNT} WINVER=${FALCON_WIN32_WINNT})
 endif()
 if(APPLE)
     # The launcher's window host is Objective-C++ (WKWebView) and GLFW's Cocoa backend is Objective-C. Both are set up here, at the top of the project,
@@ -132,7 +142,8 @@ endif()
 
 # The Vulkan renderer (src/vulkan/): only the headers are needed to build it. The loader is looked for when the game starts, so a PC without Vulkan still runs the game on OpenGL.
 # (macOS has no Vulkan driver: Metal is the only one, and going through MoltenVK is not something this build does.)
-if(APPLE)
+# (Windows: off unless asked for. No driver for Windows XP or Vista has Vulkan, and it is unreliable on Windows 7 with the last drivers made for it.)
+if(APPLE OR WIN32)
     set(_falcon_vulkan_default OFF)
 else()
     set(_falcon_vulkan_default ON)
@@ -228,15 +239,17 @@ if(NOT MSVC)
     endif()
 endif()
 
-# The PE header Windows programs normally carry: an OS and subsystem version of 6.1 instead of GNU ld's 4.0/5.2 (a value from before Windows XP), and a
-# timestamp taken from the content rather than the clock. Neither touches the code; both make the file look like (and be) an ordinary program that can be
-# built twice to the same bytes. MSVC sets the same fields from the SDK defaults.
+# The PE header: the OS and subsystem version are the oldest Windows the exe is for (FALCON_WIN32_WINNT: 5.1 for Windows XP, 5.2 for XP x64), because Windows
+# refuses to start a program whose header asks for a newer one ("not a valid Win32 application"). The timestamp is taken from the content rather than the
+# clock, so the same sources and the same compiler give the same bytes. Neither touches the code.
 function(falcon_windows_link_options target)
     if(NOT WIN32 OR MSVC)
         return()
     endif()
-    target_link_options(${target} PRIVATE -Wl,--major-os-version,6 -Wl,--minor-os-version,1)
-    target_link_options(${target} PRIVATE -Wl,--major-subsystem-version,6 -Wl,--minor-subsystem-version,1)
+    math(EXPR _falcon_os_major "(${FALCON_WIN32_WINNT} >> 8) & 0xFF")
+    math(EXPR _falcon_os_minor "${FALCON_WIN32_WINNT} & 0xFF")
+    target_link_options(${target} PRIVATE -Wl,--major-os-version,${_falcon_os_major} -Wl,--minor-os-version,${_falcon_os_minor})
+    target_link_options(${target} PRIVATE -Wl,--major-subsystem-version,${_falcon_os_major} -Wl,--minor-subsystem-version,${_falcon_os_minor})
     if(FALCON_REPRODUCIBLE)
         target_link_options(${target} PRIVATE -Wl,--no-insert-timestamp)
     endif()
@@ -780,13 +793,44 @@ endif()
 # The Falcon mark (the red "F" on nothing at all) is packed into the program as bytes, so the client's own screens
 # can draw it beside the name: resources/falcon_mark.png -> a generated source file. It is the same picture the
 # launcher shows and the exe's icon is cut from, at a size that is right for the GUI (see include/falcon/game/falcon_mark.hpp).
-add_executable(falcon_make_blob tools/make_blob.cpp)
+# The two small programs the build itself runs (make_blob, make_ico) have to run on the machine that builds. When the game is cross-compiled (Windows exes made
+# on Linux, with no emulator set to run them), they are compiled with the build machine's own compiler instead: -DFALCON_HOST_CXX=<compiler> names it, else the
+# first of c++, g++, clang++ that is installed. falcon_build_tool(<name> <source>) leaves the thing to run and to depend on in <name>_COMMAND.
+if(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+    find_program(FALCON_HOST_CXX NAMES c++ g++ clang++ NO_CMAKE_FIND_ROOT_PATH DOC "The build machine's own C++ compiler (for the tools a cross build runs)")
+    if(NOT FALCON_HOST_CXX)
+        message(FATAL_ERROR "A cross build needs the build machine's own C++ compiler for its build tools: set -DFALCON_HOST_CXX=<compiler>")
+    endif()
+    message(STATUS "Cross build: the build tools are compiled with ${FALCON_HOST_CXX}")
+endif()
+function(falcon_build_tool name source)
+    if(FALCON_HOST_CXX AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+        set(_tool "${CMAKE_CURRENT_BINARY_DIR}/host_tools/${name}")
+        add_custom_command(
+            OUTPUT "${_tool}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/host_tools"
+            COMMAND "${FALCON_HOST_CXX}" -std=c++20 -O1 -w
+                    "-I${stb_image_SOURCE_DIR}" "-I${stb_image_write_SOURCE_DIR}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/${source}" -o "${_tool}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+            COMMENT "Compiling the build tool ${name} for the build machine"
+            VERBATIM
+        )
+        set(${name}_COMMAND "${_tool}" PARENT_SCOPE)
+    else()
+        add_executable(${name} ${source})
+        target_link_libraries(${name} PRIVATE falcon_stb)
+        set(${name}_COMMAND ${name} PARENT_SCOPE)
+    endif()
+endfunction()
+
+falcon_build_tool(falcon_make_blob tools/make_blob.cpp)
 set(FALCON_MARK_CPP "${CMAKE_CURRENT_BINARY_DIR}/falcon_mark_data.cpp")
 add_custom_command(
     OUTPUT "${FALCON_MARK_CPP}"
-    COMMAND falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png" "${FALCON_MARK_CPP}"
+    COMMAND "${falcon_make_blob_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png" "${FALCON_MARK_CPP}"
             "falcon/game/falcon_mark.hpp" "falcon::kFalconMarkPng" "falcon::kFalconMarkPngSize"
-    DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png"
+    DEPENDS "${falcon_make_blob_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_mark.png"
     COMMENT "Packing the Falcon mark into the client"
     VERBATIM
 )
@@ -798,13 +842,12 @@ target_sources(falcon_core PRIVATE "${FALCON_MARK_CPP}")
 # (the name Task Manager and the file's Properties dialog show).
 if(WIN32)
     set(FALCON_ICON_PNG "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_icon.png")
-    add_executable(falcon_make_ico tools/make_ico.cpp)
-    target_link_libraries(falcon_make_ico PRIVATE falcon_stb)
+    falcon_build_tool(falcon_make_ico tools/make_ico.cpp)
     set(FALCON_ICO "${CMAKE_CURRENT_BINARY_DIR}/falcon_icon.ico")
     add_custom_command(
         OUTPUT "${FALCON_ICO}"
-        COMMAND falcon_make_ico "${FALCON_ICO}" "${FALCON_ICON_PNG}"
-        DEPENDS falcon_make_ico "${FALCON_ICON_PNG}"
+        COMMAND "${falcon_make_ico_COMMAND}" "${FALCON_ICO}" "${FALCON_ICON_PNG}"
+        DEPENDS "${falcon_make_ico_COMMAND}" "${FALCON_ICON_PNG}"
         COMMENT "Building the Falcon app icon"
         VERBATIM
     )

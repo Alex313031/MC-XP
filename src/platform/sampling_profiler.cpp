@@ -28,6 +28,19 @@ const char* outputPath() {
     return path;
 }
 
+// The address a suspended thread was executing: the register's name is the processor's.
+std::uint64_t instructionPointer(const CONTEXT& ctx) {
+#if defined(_M_X64) || defined(__x86_64__)
+    return static_cast<std::uint64_t>(ctx.Rip);
+#elif defined(_M_IX86) || defined(__i386__)
+    return static_cast<std::uint64_t>(ctx.Eip);
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    return static_cast<std::uint64_t>(ctx.Pc);
+#else
+#error "sampling profiler: no instruction pointer register known for this processor"
+#endif
+}
+
 struct State {
     std::mutex mutex;
     std::vector<std::pair<HANDLE, std::string>> handles;  // a thread and its name
@@ -91,7 +104,7 @@ void start() {
                 if (SuspendThread(h) == static_cast<DWORD>(-1)) continue;  // (a thread that has ended)
                 CONTEXT ctx{};
                 ctx.ContextFlags = CONTEXT_CONTROL;
-                if (GetThreadContext(h, &ctx)) s.samples.emplace_back(static_cast<std::uint64_t>(ctx.Rip), static_cast<std::uint32_t>(i));
+                if (GetThreadContext(h, &ctx)) s.samples.emplace_back(instructionPointer(ctx), static_cast<std::uint32_t>(i));
                 ResumeThread(h);
             }
             next.QuadPart += freq.QuadPart / 4000;
