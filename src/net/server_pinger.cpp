@@ -236,8 +236,18 @@ void applyStatus(const nlohmann::json& status, PingSnapshot& out) {
 }  // namespace
 
 bool isIpLiteral(const std::string& host) {
+#ifdef _WIN32
+    // (not inet_pton: Windows has it from Vista on, and the game runs on XP. A host name never holds a colon, so one that does is an IPv6 address; the system
+    //  reads the IPv4 ones.)
+    if (host.find(':') != std::string::npos) return true;
+    sockaddr_in address{};
+    int size = sizeof address;
+    std::string text = host;
+    return WSAStringToAddressA(text.data(), AF_INET, nullptr, reinterpret_cast<sockaddr*>(&address), &size) == 0;
+#else
     unsigned char buffer[sizeof(struct in6_addr)];
     return inet_pton(AF_INET, host.c_str(), buffer) == 1 || inet_pton(AF_INET6, host.c_str(), buffer) == 1;
+#endif
 }
 
 // _minecraft._tcp.<host> SRV record: where the server really is, when its address has the default

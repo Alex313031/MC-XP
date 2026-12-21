@@ -20,7 +20,7 @@ die()  { yell "${RED}$* ${c0}"; exit 1; }
 try() { "$@" || die "${RED}Failed $*"; }
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="1.0.0"
+SCRIPTVER="1.1.0"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
@@ -41,7 +41,7 @@ OUT_ROOT="${HERE}/out"
 DEPS_DIR="${BUILD_ROOT}/_deps"
 
 WANT_DEBUG=0
-WANT_I386=0
+WANT_X64=0
 WANT_TEST=0
 WANT_VULKAN=0
 WANT_CONSOLE=0
@@ -62,8 +62,8 @@ Options:
   -c, --clean   Remove build artifacts (build/, dist/ and out/). The fetched
                 dependencies in build/_deps are removed too
   --deps        Install build dependencies
-  --i386        Make a 32 bit Windows build (Windows XP and later). Without
-                it the Windows build is 64 bit (XP x64 / Server 2003 and later)
+  --x64         Make a 64 bit Windows build (XP x64 / Server 2003 and later).
+                Without it the Windows build is 32 bit (Windows XP and later)
   -l, --linux   Build Falcon for Linux (x64, native)
   -w, --win     Build Falcon for Windows using MinGW
   -t, --test    Build and run the unit tests (native Linux build only)
@@ -164,7 +164,6 @@ zip_dist() {
 }
 
 build_linux() {
-  [ "$WANT_I386" == "1" ] && die "--i386 is only for Windows builds (the Linux build is x64)"
   local debug_label=""
   if [ "$WANT_DEBUG" == "1" ]; then debug_label=" (Debug)"; fi
   printf "${GRE}Building Falcon for Linux x64 using GCC${debug_label}...${c0}\n"
@@ -192,16 +191,17 @@ build_windows() {
   # Pick the cross toolchain prefix and artifact name by target arch. The
   # oldest Windows the exe runs on follows from it in CMakeLists.txt
   # (FALCON_WIN32_WINNT): Windows XP for 32 bit, XP x64 for 64 bit.
-  if [ "$WANT_I386" == "1" ]; then
-    cross="i686-w64-mingw32"
-    label="win32"
-    arch_label="x86"
-    processor="x86"
-  else
+  # 32 bit is the default: it is the build that runs on Windows XP itself.
+  if [ "$WANT_X64" == "1" ]; then
     cross="x86_64-w64-mingw32"
     label="win64"
     arch_label="x64"
     processor="AMD64"
+  else
+    cross="i686-w64-mingw32"
+    label="win32"
+    arch_label="x86"
+    processor="x86"
   fi
   command -v "$cross-g++" >/dev/null || \
     die "$cross-g++ not found. Unzip a MinGW toolchain from\n       https://github.com/Alex313031/mingw-build/releases and add its bin/ to PATH"
@@ -253,8 +253,8 @@ while :; do
         clean_out
         exit 0
         ;;
-    --i386)
-        WANT_I386=1
+    --x64)
+        WANT_X64=1
         ;;
     -t|--test)
         WANT_TEST=1
@@ -294,7 +294,7 @@ done
 
 # --test is its own mode: always a native build, so it takes no target/arch.
 if [ "$WANT_TEST" == "1" ]; then
-  if [ -n "$WANT_TARGET" ] || [ "$WANT_I386" != "0" ]; then
+  if [ -n "$WANT_TARGET" ] || [ "$WANT_X64" != "0" ]; then
     die "--test builds and tests a native Falcon; drop the target/arch flags"
   fi
   run_tests

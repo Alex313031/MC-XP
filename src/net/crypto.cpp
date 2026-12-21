@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdio>
+#include <mutex>
 #include <vector>
 
 #ifdef _WIN32
@@ -10,10 +11,12 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <bcrypt.h>
+#include <wincrypt.h>
 
-#ifndef NT_SUCCESS
-#define NT_SUCCESS(status) (((NTSTATUS)(status)) >= 0)
+#include <cstring>
+
+#ifndef CALG_SHA_256
+#define CALG_SHA_256 0x0000800c  // (the headers name it only for Windows versions after XP, where Service Pack 3 brought it)
 #endif
 #else
 #include <openssl/err.h>
@@ -102,8 +105,12 @@ bool parsePublicKey(const Bytes& der, Bytes& n, Bytes& e) {
     return !n.empty() && !e.empty();
 }
 
-// The modulus, the public exponent and the two primes of an RSA private key (PKCS#8, or PKCS#1 itself).
-bool parsePrivateKey(const Bytes& der, Bytes& n, Bytes& e, Bytes& p, Bytes& q) {
+// The numbers of an RSA private key (PKCS#8, or PKCS#1 itself), each as big-endian bytes.
+struct RsaPrivateKey {
+    Bytes n, e, d, p, q, dp, dq, qInv;
+};
+
+bool parsePrivateKey(const Bytes& der, RsaPrivateKey& out) {
     const std::uint8_t* cursor = der.data();
     const std::uint8_t* end = cursor + der.size();
     Tlv outer;
@@ -127,55 +134,81 @@ bool parsePrivateKey(const Bytes& der, Bytes& n, Bytes& e, Bytes& p, Bytes& q) {
     } else {
         c = save;  // PKCS#1: the modulus is next
     }
-    Tlv fields[7];  // n, e, d, p, q, dp, dq (the rest is not needed)
+    Tlv fields[8];  // n, e, d, p, q, dp, dq, qInv
     for (Tlv& f : fields) {
         if (!nextTlv(c, cEnd, f) || f.tag != 0x02) return false;
     }
-    n = integerBytes(fields[0]);
-    e = integerBytes(fields[1]);
-    p = integerBytes(fields[3]);
-    q = integerBytes(fields[4]);
-    return !n.empty() && !e.empty() && !p.empty() && !q.empty();
+    Bytes* const numbers[8] = {&out.n, &out.e, &out.d, &out.p, &out.q, &out.dp, &out.dq, &out.qInv};
+    for (int i = 0; i < 8; ++i) {
+        *numbers[i] = integerBytes(fields[i]);
+        if (numbers[i]->empty()) return false;
+    }
+    return true;
 }
 
-// ---- CNG ----------------------------------------------------------------------------------------------------------------------------------------------------
+// ---- CryptoAPI ----------------------------------------------------------------------------------------------------------------------------------------------
+//
+// The system's older cryptography library (advapi32), not CNG (bcrypt.dll): CNG came with Windows Vista, and a program that imports from a DLL the system does
+// not have is not started at all. This one is in every Windows from XP on. SHA-256 and AES need the "RSA and AES" provider, which Windows XP has from Service
+// Pack 3 on; on an older XP the functions here fail and say so, as they do when the library fails for any other reason.
 
-Bytes hashWith(const wchar_t* algorithm, const Bytes& data) {
+std::string lastErrorText() { return statusText(static_cast<long>(GetLastError())); }
+
+// The provider every function here uses: opened once, with no key container (nothing is stored, the keys live as long as their handles).
+HCRYPTPROV provider() {
+    static const HCRYPTPROV handle = [] {
+        HCRYPTPROV h = 0;
+        if (CryptAcquireContextW(&h, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT) == FALSE) h = 0;
+        return h;
+    }();
+    return handle;
+}
+
+Bytes hashWith(ALG_ID algorithm, const Bytes& data) {
     Bytes digest;
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    if (!NT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, algorithm, nullptr, 0))) return digest;
-    ULONG size = 0, got = 0;
-    BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&size), sizeof size, &got, 0);
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (size != 0 && NT_SUCCESS(BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0))) {
+    HCRYPTHASH hash = 0;
+    if (provider() == 0 || CryptCreateHash(provider(), algorithm, 0, 0, &hash) == FALSE) return digest;
+    DWORD size = 0, sizeBytes = sizeof size;
+    if (CryptHashData(hash, data.data(), static_cast<DWORD>(data.size()), 0) != FALSE &&
+        CryptGetHashParam(hash, HP_HASHSIZE, reinterpret_cast<BYTE*>(&size), &sizeBytes, 0) != FALSE && size != 0) {
         digest.resize(size);
-        const bool ok = NT_SUCCESS(BCryptHashData(hash, const_cast<PUCHAR>(data.data()), static_cast<ULONG>(data.size()), 0)) && NT_SUCCESS(BCryptFinishHash(hash, digest.data(), size, 0));
-        if (!ok) digest.clear();
-        BCryptDestroyHash(hash);
+        if (CryptGetHashParam(hash, HP_HASHVAL, digest.data(), &size, 0) == FALSE) digest.clear();
     }
-    BCryptCloseAlgorithmProvider(alg, 0);
+    CryptDestroyHash(hash);
     return digest;
 }
 
-// A key blob of the system's own kind: the header, then the numbers as big-endian bytes.
-Bytes rsaBlob(bool isPrivate, const Bytes& n, const Bytes& e, const Bytes& p, const Bytes& q) {
-    const std::size_t half = n.size() / 2;
-    BCRYPT_RSAKEY_BLOB header{};
-    header.Magic = isPrivate ? BCRYPT_RSAPRIVATE_MAGIC : BCRYPT_RSAPUBLIC_MAGIC;
-    header.BitLength = static_cast<ULONG>(n.size() * 8);
-    header.cbPublicExp = static_cast<ULONG>(e.size());
-    header.cbModulus = static_cast<ULONG>(n.size());
-    header.cbPrime1 = isPrivate ? static_cast<ULONG>(half) : 0;
-    header.cbPrime2 = isPrivate ? static_cast<ULONG>(half) : 0;
-    Bytes blob(reinterpret_cast<const std::uint8_t*>(&header), reinterpret_cast<const std::uint8_t*>(&header) + sizeof header);
-    blob.insert(blob.end(), e.begin(), e.end());
-    blob.insert(blob.end(), n.begin(), n.end());
+// This library keeps every number with its lowest byte first: `b` (big-endian) the other way round, filled up to `size` bytes.
+void appendLittleEndian(Bytes& blob, const Bytes& b, std::size_t size) {
+    const Bytes padded = leftPad(b, size);
+    blob.insert(blob.end(), padded.rbegin(), padded.rend());
+}
+
+// A key blob of the system's own kind: the two headers, then the numbers. False when the key is not one it can hold (its public exponent is one 32-bit number).
+bool rsaBlob(bool isPrivate, ALG_ID use, const RsaPrivateKey& k, Bytes& blob) {
+    if (k.e.size() > 4 || k.n.empty()) return false;
+    const std::size_t size = k.n.size(), half = (size + 1) / 2;
+    if (isPrivate && (k.p.size() > half || k.q.size() > half || k.dp.size() > half || k.dq.size() > half || k.qInv.size() > half || k.d.size() > size)) return false;
+    BLOBHEADER header{};
+    header.bType = isPrivate ? PRIVATEKEYBLOB : PUBLICKEYBLOB;
+    header.bVersion = CUR_BLOB_VERSION;
+    header.aiKeyAlg = use;
+    RSAPUBKEY rsa{};
+    rsa.magic = isPrivate ? 0x32415352 /* "RSA2" */ : 0x31415352 /* "RSA1" */;
+    rsa.bitlen = static_cast<DWORD>(size * 8);
+    for (const std::uint8_t b : k.e) rsa.pubexp = (rsa.pubexp << 8) | b;
+    blob.assign(reinterpret_cast<const std::uint8_t*>(&header), reinterpret_cast<const std::uint8_t*>(&header) + sizeof header);
+    blob.insert(blob.end(), reinterpret_cast<const std::uint8_t*>(&rsa), reinterpret_cast<const std::uint8_t*>(&rsa) + sizeof rsa);
+    appendLittleEndian(blob, k.n, size);
     if (isPrivate) {
-        const Bytes p1 = leftPad(p, half), q1 = leftPad(q, half);
-        blob.insert(blob.end(), p1.begin(), p1.end());
-        blob.insert(blob.end(), q1.begin(), q1.end());
+        appendLittleEndian(blob, k.p, half);
+        appendLittleEndian(blob, k.q, half);
+        appendLittleEndian(blob, k.dp, half);
+        appendLittleEndian(blob, k.dq, half);
+        appendLittleEndian(blob, k.qInv, half);
+        appendLittleEndian(blob, k.d, size);
     }
-    return blob;
+    return true;
 }
 
 #else
@@ -217,7 +250,7 @@ Bytes hashWith(const EVP_MD* algorithm, const Bytes& data) {
 
 bool randomBytes(std::uint8_t* out, std::size_t n) {
 #ifdef _WIN32
-    return NT_SUCCESS(BCryptGenRandom(nullptr, out, static_cast<ULONG>(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+    return provider() != 0 && n <= 0xFFFFFFFFu && CryptGenRandom(provider(), static_cast<DWORD>(n), out) != FALSE;
 #else
     return n <= static_cast<std::size_t>(INT_MAX) && RAND_bytes(out, static_cast<int>(n)) == 1;
 #endif
@@ -225,7 +258,7 @@ bool randomBytes(std::uint8_t* out, std::size_t n) {
 
 Bytes sha1(const Bytes& data) {
 #ifdef _WIN32
-    return hashWith(BCRYPT_SHA1_ALGORITHM, data);
+    return hashWith(CALG_SHA1, data);
 #else
     return hashWith(EVP_sha1(), data);
 #endif
@@ -233,7 +266,7 @@ Bytes sha1(const Bytes& data) {
 
 Bytes sha256(const Bytes& data) {
 #ifdef _WIN32
-    return hashWith(BCRYPT_SHA256_ALGORITHM, data);
+    return hashWith(CALG_SHA_256, data);
 #else
     return hashWith(EVP_sha256(), data);
 #endif
@@ -269,33 +302,35 @@ std::string sessionHash(const std::string& serverId, const Bytes& sharedSecret, 
 
 bool rsaEncrypt(const Bytes& publicKey, const Bytes& plain, Bytes& out, std::string& error) {
 #ifdef _WIN32
-    Bytes n, e;
-    if (!parsePublicKey(publicKey, n, e)) {
+    RsaPrivateKey k;
+    Bytes blob;
+    if (!parsePublicKey(publicKey, k.n, k.e) || !rsaBlob(false, CALG_RSA_KEYX, k, blob)) {
         error = "the server's public key cannot be read";
         return false;
     }
-    const Bytes blob = rsaBlob(false, n, e, {}, {});
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    NTSTATUS status = BCryptOpenAlgorithmProvider(&alg, BCRYPT_RSA_ALGORITHM, nullptr, 0);
-    if (!NT_SUCCESS(status)) {
-        error = "the system's RSA is not available (" + statusText(status) + ")";
+    if (provider() == 0) {
+        error = "the system's RSA is not available";
         return false;
     }
-    BCRYPT_KEY_HANDLE key = nullptr;
-    status = BCryptImportKeyPair(alg, nullptr, BCRYPT_RSAPUBLIC_BLOB, &key, const_cast<PUCHAR>(blob.data()), static_cast<ULONG>(blob.size()), 0);
+    HCRYPTKEY key = 0;
     bool ok = false;
-    if (NT_SUCCESS(status)) {
-        out.assign(n.size() + 16, 0);
-        ULONG written = 0;
-        status = BCryptEncrypt(key, const_cast<PUCHAR>(plain.data()), static_cast<ULONG>(plain.size()), nullptr, nullptr, 0, out.data(), static_cast<ULONG>(out.size()), &written, BCRYPT_PAD_PKCS1);
-        if (NT_SUCCESS(status)) {
-            out.resize(written);
-            ok = true;
+    if (CryptImportKey(provider(), blob.data(), static_cast<DWORD>(blob.size()), 0, 0, &key) != FALSE) {
+        // (in place: the buffer is as long as the modulus, which is what comes out; PKCS#1 v1.5 padding is this library's default)
+        out.assign(k.n.size(), 0);
+        DWORD length = static_cast<DWORD>(plain.size());
+        if (plain.size() <= out.size()) {
+            std::copy(plain.begin(), plain.end(), out.begin());
+            if (CryptEncrypt(key, 0, TRUE, 0, out.data(), &length, static_cast<DWORD>(out.size())) != FALSE) {
+                out.resize(length);
+                std::reverse(out.begin(), out.end());  // (lowest byte first, as it keeps its numbers: the server reads it the other way round)
+                ok = true;
+            }
+        } else {
+            SetLastError(static_cast<DWORD>(NTE_BAD_LEN));
         }
-        BCryptDestroyKey(key);
     }
-    if (!ok) error = "the key exchange failed (" + statusText(status) + ")";
-    BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok) error = "the key exchange failed (" + lastErrorText() + ")";
+    if (key != 0) CryptDestroyKey(key);
     return ok;
 #else
     const unsigned char* cursor = publicKey.data();
@@ -326,40 +361,38 @@ bool rsaEncrypt(const Bytes& publicKey, const Bytes& plain, Bytes& out, std::str
 
 bool rsaSign(const Bytes& privateKey, const Bytes& message, Bytes& signature, std::string& error) {
 #ifdef _WIN32
-    Bytes n, e, p, q;
-    if (!parsePrivateKey(privateKey, n, e, p, q)) {
+    RsaPrivateKey k;
+    Bytes blob;
+    if (!parsePrivateKey(privateKey, k) || !rsaBlob(true, CALG_RSA_SIGN, k, blob)) {
         error = "the private key cannot be read";
         return false;
     }
-    const Bytes blob = rsaBlob(true, n, e, p, q);
-    const Bytes digest = sha256(message);
-    if (digest.empty()) {
-        error = "the system's SHA-256 is not available";
+    if (provider() == 0) {
+        error = "the system's RSA is not available";
         return false;
     }
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    NTSTATUS status = BCryptOpenAlgorithmProvider(&alg, BCRYPT_RSA_ALGORITHM, nullptr, 0);
-    if (!NT_SUCCESS(status)) {
-        error = "the system's RSA is not available (" + statusText(status) + ")";
-        return false;
-    }
-    BCRYPT_KEY_HANDLE key = nullptr;
-    status = BCryptImportKeyPair(alg, nullptr, BCRYPT_RSAPRIVATE_BLOB, &key, const_cast<PUCHAR>(blob.data()), static_cast<ULONG>(blob.size()), 0);
+    HCRYPTKEY key = 0;
+    HCRYPTHASH hash = 0;
     bool ok = false;
-    if (NT_SUCCESS(status)) {
-        BCRYPT_PKCS1_PADDING_INFO padding{};
-        padding.pszAlgId = BCRYPT_SHA256_ALGORITHM;
-        signature.assign(n.size() + 16, 0);
-        ULONG written = 0;
-        status = BCryptSignHash(key, &padding, const_cast<PUCHAR>(digest.data()), static_cast<ULONG>(digest.size()), signature.data(), static_cast<ULONG>(signature.size()), &written, BCRYPT_PAD_PKCS1);
-        if (NT_SUCCESS(status)) {
-            signature.resize(written);
-            ok = true;
+    // (the key is imported as the provider's signature key, which is the one CryptSignHash signs with: under a lock, since two threads share the provider)
+    static std::mutex signing;
+    const std::lock_guard<std::mutex> lock(signing);
+    if (CryptImportKey(provider(), blob.data(), static_cast<DWORD>(blob.size()), 0, 0, &key) != FALSE &&
+        CryptCreateHash(provider(), CALG_SHA_256, 0, 0, &hash) != FALSE &&
+        CryptHashData(hash, message.data(), static_cast<DWORD>(message.size()), 0) != FALSE) {
+        DWORD length = 0;
+        if (CryptSignHash(hash, AT_SIGNATURE, nullptr, 0, nullptr, &length) != FALSE) {
+            signature.assign(length, 0);
+            if (CryptSignHash(hash, AT_SIGNATURE, nullptr, 0, signature.data(), &length) != FALSE) {
+                signature.resize(length);
+                std::reverse(signature.begin(), signature.end());  // (lowest byte first, as it keeps its numbers)
+                ok = true;
+            }
         }
-        BCryptDestroyKey(key);
     }
-    if (!ok) error = "signing failed (" + statusText(status) + ")";
-    BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok) error = "signing failed (" + lastErrorText() + ")";
+    if (hash != 0) CryptDestroyHash(hash);
+    if (key != 0) CryptDestroyKey(key);
     return ok;
 #else
     const unsigned char* cursor = privateKey.data();
@@ -389,8 +422,7 @@ bool rsaSign(const Bytes& privateKey, const Bytes& message, Bytes& signature, st
 
 Cfb8::~Cfb8() {
 #ifdef _WIN32
-    if (key_ != nullptr) BCryptDestroyKey(static_cast<BCRYPT_KEY_HANDLE>(key_));
-    if (alg_ != nullptr) BCryptCloseAlgorithmProvider(static_cast<BCRYPT_ALG_HANDLE>(alg_), 0);
+    if (key_ != nullptr) CryptDestroyKey(reinterpret_cast<HCRYPTKEY>(key_));
 #else
     // (alg_ is the context that encrypts and key_ the one that decrypts: a stream in CFB mode goes one way, and each of the two directions has its own Cfb8)
     if (alg_ != nullptr) EVP_CIPHER_CTX_free(static_cast<EVP_CIPHER_CTX*>(alg_));
@@ -400,20 +432,28 @@ Cfb8::~Cfb8() {
 
 bool Cfb8::init(const std::uint8_t* key, const std::uint8_t* iv) {
 #ifdef _WIN32
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    if (!NT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_AES_ALGORITHM, nullptr, 0))) return false;
-    ULONG feedback = 1;  // one byte of feedback: CFB-8
-    bool ok = NT_SUCCESS(BCryptSetProperty(alg, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_CFB)), sizeof(BCRYPT_CHAIN_MODE_CFB), 0)) &&
-              NT_SUCCESS(BCryptSetProperty(alg, BCRYPT_MESSAGE_BLOCK_LENGTH, reinterpret_cast<PUCHAR>(&feedback), sizeof feedback, 0));
-    BCRYPT_KEY_HANDLE handle = nullptr;
-    if (ok) ok = NT_SUCCESS(BCryptGenerateSymmetricKey(alg, &handle, nullptr, 0, const_cast<PUCHAR>(key), 16, 0));
+    // The key as plain AES that encrypts one block at a time (ECB): the CFB-8 chaining is done in process(), see there.
+    struct {
+        BLOBHEADER header;
+        DWORD size;
+        BYTE key[16];
+    } blob{};
+    blob.header.bType = PLAINTEXTKEYBLOB;
+    blob.header.bVersion = CUR_BLOB_VERSION;
+    blob.header.aiKeyAlg = CALG_AES_128;
+    blob.size = 16;
+    std::copy(key, key + 16, blob.key);
+    HCRYPTKEY handle = 0;
+    DWORD mode = CRYPT_MODE_ECB;
+    const bool ok = provider() != 0 && CryptImportKey(provider(), reinterpret_cast<const BYTE*>(&blob), sizeof blob, 0, 0, &handle) != FALSE &&
+                    CryptSetKeyParam(handle, KP_MODE, reinterpret_cast<const BYTE*>(&mode), 0) != FALSE;
+    SecureZeroMemory(&blob, sizeof blob);
     if (!ok) {
-        BCryptCloseAlgorithmProvider(alg, 0);
+        if (handle != 0) CryptDestroyKey(handle);
         return false;
     }
-    alg_ = alg;
-    key_ = handle;
-    std::copy(iv, iv + 16, iv_);
+    key_ = reinterpret_cast<void*>(handle);
+    std::copy(iv, iv + 16, iv_);  // (the shift register: the last 16 bytes of ciphertext, the IV to begin with)
     return true;
 #else
     EVP_CIPHER_CTX* encrypting = EVP_CIPHER_CTX_new();
@@ -434,12 +474,42 @@ bool Cfb8::init(const std::uint8_t* key, const std::uint8_t* iv) {
 
 void Cfb8::process(std::uint8_t* data, std::size_t n, bool encrypt) {
 #ifdef _WIN32
+    // CFB-8: each byte is XORed with the first byte of AES(the last 16 bytes of ciphertext). The library's own CFB mode only takes whole blocks until the stream
+    // ends, and a connection's stream does not come in whole blocks, so the chaining is done here and the library only encrypts blocks.
     if (key_ == nullptr || n == 0) return;
-    const std::vector<std::uint8_t> input(data, data + n);  // (the system wants its own input and output apart to be safe)
-    ULONG written = 0;
-    const auto handle = static_cast<BCRYPT_KEY_HANDLE>(key_);
-    if (encrypt) BCryptEncrypt(handle, const_cast<PUCHAR>(input.data()), static_cast<ULONG>(n), nullptr, iv_, 16, data, static_cast<ULONG>(n), &written, 0);
-    else BCryptDecrypt(handle, const_cast<PUCHAR>(input.data()), static_cast<ULONG>(n), nullptr, iv_, 16, data, static_cast<ULONG>(n), &written, 0);
+    const auto handle = reinterpret_cast<HCRYPTKEY>(key_);
+    if (encrypt) {
+        // Each byte's block needs the byte before it encrypted: one block at a time. (What a client sends is small.)
+        for (std::size_t i = 0; i < n; ++i) {
+            std::uint8_t block[16];
+            std::memcpy(block, iv_, 16);
+            DWORD length = 16;
+            if (CryptEncrypt(handle, 0, FALSE, 0, block, &length, sizeof block) == FALSE) return;
+            data[i] ^= block[0];
+            std::memmove(iv_, iv_ + 1, 15);
+            iv_[15] = data[i];
+        }
+        return;
+    }
+    // Decrypting, all the ciphertext is already there, and so is every byte's block: they are encrypted in one call per slice. (What a server sends is not small.)
+    constexpr std::size_t kSlice = 4096;
+    static thread_local std::vector<std::uint8_t> blocks;
+    blocks.resize(kSlice * 16);
+    for (std::size_t done = 0; done < n;) {
+        const std::size_t count = std::min(kSlice, n - done);
+        std::uint8_t window[16];
+        std::memcpy(window, iv_, 16);
+        for (std::size_t i = 0; i < count; ++i) {
+            std::memcpy(&blocks[i * 16], window, 16);
+            std::memmove(window, window + 1, 15);
+            window[15] = data[done + i];
+        }
+        DWORD length = static_cast<DWORD>(count * 16);
+        if (CryptEncrypt(handle, 0, FALSE, 0, blocks.data(), &length, static_cast<DWORD>(blocks.size())) == FALSE) return;
+        for (std::size_t i = 0; i < count; ++i) data[done + i] ^= blocks[i * 16];
+        std::memcpy(iv_, window, 16);
+        done += count;
+    }
 #else
     if (key_ == nullptr || n == 0) return;
     EVP_CIPHER_CTX* context = static_cast<EVP_CIPHER_CTX*>(encrypt ? alg_ : key_);

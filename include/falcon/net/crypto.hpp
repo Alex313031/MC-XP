@@ -7,7 +7,8 @@
 
 namespace falcon::net {
 
-// The cryptography a server in online mode asks for, on the system's own library (Windows CNG): no code of its own for the ciphers.
+// The cryptography a server in online mode asks for, on the system's own library (CryptoAPI on Windows, which every version from XP on has; OpenSSL elsewhere):
+// no code of its own for the ciphers.
 
 // Random bytes from the system's generator. False when it fails.
 [[nodiscard]] bool randomBytes(std::uint8_t* out, std::size_t n);

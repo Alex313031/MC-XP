@@ -13,7 +13,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <dwmapi.h>
+#include <uxtheme.h>  // (MARGINS)
 #include <timeapi.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -37,6 +37,28 @@ void onGlfwError(int code, const char* description) {
 #ifdef _WIN32
 // Borderless windows (--borderless): the window has no frame, so there is nothing to grab. The top edge answers Windows' "what is under the
 // mouse" with "the title bar", which lets the person move the window by it. Not while the window is fullscreen.
+// The window manager's functions (dwmapi.dll, Windows Vista and later) are looked up when they are first wanted, not linked: a program that imports from a DLL
+// the system does not have is not started at all, and Windows XP has no such DLL. There they do nothing and say so.
+using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+using DwmExtendFrameIntoClientAreaFn = HRESULT(WINAPI*)(HWND, const MARGINS*);
+
+HMODULE dwmLibrary() {
+    static const HMODULE library = LoadLibraryW(L"dwmapi.dll");
+    return library;
+}
+
+HRESULT dwmSetWindowAttribute(HWND hwnd, DWORD attribute, LPCVOID value, DWORD size) {
+    static const auto fn = dwmLibrary() != nullptr
+        ? reinterpret_cast<DwmSetWindowAttributeFn>(reinterpret_cast<void*>(GetProcAddress(dwmLibrary(), "DwmSetWindowAttribute"))) : nullptr;
+    return fn != nullptr ? fn(hwnd, attribute, value, size) : E_NOTIMPL;
+}
+
+HRESULT dwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS* margins) {
+    static const auto fn = dwmLibrary() != nullptr
+        ? reinterpret_cast<DwmExtendFrameIntoClientAreaFn>(reinterpret_cast<void*>(GetProcAddress(dwmLibrary(), "DwmExtendFrameIntoClientArea"))) : nullptr;
+    return fn != nullptr ? fn(hwnd, margins) : E_NOTIMPL;
+}
+
 WNDPROC g_originalProc = nullptr;
 bool g_dragStrip = false;
 
@@ -58,9 +80,9 @@ void makeBorderless(HWND hwnd) {
     g_originalProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&borderlessProc)));
     g_dragStrip = true;
     const MARGINS margins{1, 1, 1, 1};  // (keeps the window's shadow, which a frameless window would otherwise lose)
-    DwmExtendFrameIntoClientArea(hwnd, &margins);
+    dwmExtendFrameIntoClientArea(hwnd, &margins);
     const DWORD rounded = 2;  // DWMWCP_ROUND: Windows 11 rounds the corners
-    DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &rounded, sizeof(rounded));
+    dwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &rounded, sizeof(rounded));
 }
 #endif
 
@@ -72,8 +94,8 @@ void useDarkTitleBar([[maybe_unused]] GLFWwindow* window) {
     // The attribute number is 20 from Windows 10 build 18985 on; builds 17763-18362 used 19 for the same thing.
     constexpr DWORD kImmersiveDarkMode = 20;
     constexpr DWORD kImmersiveDarkModeBefore20H1 = 19;
-    if (FAILED(DwmSetWindowAttribute(hwnd, kImmersiveDarkMode, &dark, sizeof(dark)))) {
-        DwmSetWindowAttribute(hwnd, kImmersiveDarkModeBefore20H1, &dark, sizeof(dark));
+    if (FAILED(dwmSetWindowAttribute(hwnd, kImmersiveDarkMode, &dark, sizeof(dark)))) {
+        dwmSetWindowAttribute(hwnd, kImmersiveDarkModeBefore20H1, &dark, sizeof(dark));
     }
 #endif
 }

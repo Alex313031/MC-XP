@@ -45,6 +45,13 @@ option(FALCON_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(FALCON_CONSOLE "Keep a console window next to the game window (Windows)" OFF)
 option(FALCON_CCACHE "Use ccache when it is installed (instant rebuilds of unchanged files)" ON)
 
+# 32-bit x86: floating point on SSE2, not on the x87 unit GCC uses there by default. The x87 keeps intermediate results in 80 bits, so a float sum is not the
+# float the game's own arithmetic gives: terrain generation is bit-exact with it (see the worldgen flags below) and comparisons of floats go wrong. Every
+# processor that can run the game has SSE2 (Pentium 4, Athlon 64 and later). 64-bit builds already work this way.
+if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86|i[3-6]86|X86|AMD64|x86_64)$")
+    add_compile_options(-msse2 -mfpmath=sse)
+endif()
+
 # ccache keeps compiled objects outside the project, so even a deleted build/ rebuilds in seconds.
 if(FALCON_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
     find_program(FALCON_CCACHE_EXE ccache)
@@ -406,7 +413,7 @@ target_link_libraries(falcon_base
     PRIVATE falcon_stb falcon_warnings
 )
 if(WIN32)
-    target_link_libraries(falcon_base PRIVATE user32 psapi dwmapi winmm winhttp)  # message boxes, console attach; memory use; dark title bar; the ownership check
+    target_link_libraries(falcon_base PRIVATE user32 psapi winmm winhttp)  # message boxes, console attach; memory use; the ownership check (dwmapi.dll, for the dark title bar, is loaded by hand: Windows XP has none)
 elseif(APPLE)
     # A Mac: HTTPS (the ownership check, the session server, skins) and the cryptography of a server in online mode are OpenSSL's (Homebrew's); GLFW brings in the
     # Cocoa, IOKit and CoreVideo frameworks its window needs.
@@ -699,8 +706,9 @@ add_library(falcon_core
 )
 add_library(falcon::core ALIAS falcon_core)
 if(WIN32)
-    # server status pings: sockets and the SRV lookup; the login of a server in online mode: RSA, AES, SHA; a server's resource packs: the download
-    target_link_libraries(falcon_core PUBLIC ws2_32 dnsapi bcrypt winhttp)
+    # server status pings: sockets and the SRV lookup; the login of a server in online mode: RSA, AES, SHA (CryptoAPI, in advapi32: bcrypt.dll is Vista and later);
+    # a server's resource packs: the download
+    target_link_libraries(falcon_core PUBLIC ws2_32 dnsapi advapi32 winhttp)
 elseif(APPLE)
     target_link_libraries(falcon_core PUBLIC resolv)  # the SRV lookup (res_query, in libresolv)
     # miniaudio plays through CoreAudio there, which is these frameworks; nothing else has to be installed.
