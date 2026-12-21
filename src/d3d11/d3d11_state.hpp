@@ -270,7 +270,7 @@ struct GlState {
 
 // The implementations of the GL functions, one for every entry of gl.hpp's lists (they are put into gl:: by installGlFunctions).
 namespace glemu {
-#define FALCON_GLEMU_DECLARE(ret, name, args) ret name args;
+#define FALCON_GLEMU_DECLARE(ret, name, args) ret APIENTRY name args;  // (the calling convention of the OpenGL pointer it stands in for: __stdcall on 32-bit Windows)
 FALCON_GL_FUNCTIONS(FALCON_GLEMU_DECLARE)
 FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GLEMU_DECLARE)
 #undef FALCON_GLEMU_DECLARE
