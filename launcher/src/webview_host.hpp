@@ -53,6 +53,7 @@ public:
     void setGameRunning(bool running);       // any thread: the window minimises while the game runs, and comes back after
     void close();                            // any thread
     void minimize();                         // any thread
+    void toggleMaximize();  // the whole work area, or back
     void startDrag();                        // start window dragging (caption drag)
     // Microsoft's sign-in page in a window of its own (any thread; the answer comes on the window's thread). `done` gets the first address that
     // begins with redirectPrefix and "" (the navigation is cancelled and the window closed), or "" and "cancelled" when the player closes the

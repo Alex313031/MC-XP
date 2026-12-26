@@ -199,7 +199,7 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
                   {"auth", {{"configured", auth_.configured() || mock}, {"status", "signedOut"}, {"message", ""}, {"error", nullptr}}},
                   {"account", nullptr},
                   {"game", {{"status", "unknown"}, {"phase", ""}, {"label", ""}, {"done", 0}, {"total", 0}, {"error", nullptr}, {"version", options_.gameVersion}, {"data", mock || usableGameData().has_value()}}},
-                  {"settings", {{"keepOpen", true}, {"autoUpdate", true}}},
+                  {"settings", {{"keepOpen", true}, {"autoUpdate", true}, {"fullscreen", false}, {"vsync", true}}},
                   {"mods", {{"dir", narrow(modsDir().wstring())}, {"gameVersion", options_.gameVersion}, {"installed", json::object()}, {"busy", json::object()}, {"blocked", json::array()}}},
                   {"shaders", {{"dir", narrow(shaderpacksDir().wstring())}, {"gameVersion", options_.gameVersion}, {"installed", json::object()}, {"busy", json::object()}, {"enabled", enabledShader}}}};
 }
@@ -477,6 +477,17 @@ std::string App::handleMessage(const std::string& message) {
     }
     if (method == "setSetting") {
         const std::string key = stringParam(params, "key");
+        // Fullscreen and VSync are the game's own options: the switches write its falcon_options.txt, which it reads when it starts.
+        if ((key == "fullscreen" || key == "vsync") && params.contains("value") && params["value"].is_boolean()) {
+            const bool value = params["value"].get<bool>();
+            if (!options_.mock && options_.mockState.empty()) {
+                falcon::OptionsFile gameOptions = falcon::OptionsFile::load(clientGameDir() / "falcon_options.txt");
+                gameOptions.set(key == "vsync" ? "enableVsync" : "fullscreen", value);
+                if (!gameOptions.save(clientGameDir() / "falcon_options.txt")) return fail("disk", "Could not save the game's settings.");
+            }
+            mutate([&](json& s) { s["settings"][key] = value; });
+            return ok();
+        }
         if ((key == "keepOpen" || key == "autoUpdate") && params.contains("value") && params["value"].is_boolean()) {
             const bool value = params["value"].get<bool>();
             json config = loadConfig();
@@ -489,6 +500,10 @@ std::string App::handleMessage(const std::string& message) {
     }
     if (method == "quit" || method == "close") {
         if (hooks_.quit) hooks_.quit();
+        return ok();
+    }
+    if (method == "maximize") {
+        if (hooks_.maximize) hooks_.maximize();
         return ok();
     }
     if (method == "minimize") {
@@ -526,7 +541,19 @@ std::string App::handleMessage(const std::string& message) {
     return fail("unknown_method", "Unknown method: " + method);
 }
 
+// What the game's options file says now (the game rewrites it as it runs).
+void App::readGameOptions() {
+    if (options_.mock || !options_.mockState.empty()) return;
+    const falcon::OptionsFile gameOptions = falcon::OptionsFile::load(clientGameDir() / "falcon_options.txt");
+    const bool fullscreen = gameOptions.getBool("fullscreen", false), vsync = gameOptions.getBool("enableVsync", true);
+    mutate([&](json& s) {
+        s["settings"]["fullscreen"] = fullscreen;
+        s["settings"]["vsync"] = vsync;
+    });
+}
+
 void App::uiReady() {
+    readGameOptions();
     logLine("the UI is ready after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
     const json installed = loadInstalledMods();
     const json blocked = scanBlockedMods();
@@ -969,6 +996,7 @@ void App::launchJob() {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
 #endif
+    readGameOptions();
     if (hooks_.gameRunning) hooks_.gameRunning(false);
     mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
 }

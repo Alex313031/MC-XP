@@ -146,7 +146,7 @@ bool WebHost::create() {
     const UINT dpi = GetDpiForSystem();
     // A fixed-size window (the interface is designed for one size) with no system frame at all: no WS_CAPTION, so Windows has no title bar to draw
     // (hiding one with WM_NCCALCSIZE still left Windows' buttons and bar showing on some PCs). The interface draws its own title bar and moves the window.
-    const DWORD style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+    const DWORD style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     // (The capture mode of tests and screenshots: a window in the normal place but see-through, click-through and never active, so that the sign-in page believes it is shown and runs at full speed; far off-screen it is treated as hidden.)
     const DWORD exStyle = options_.offscreen ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT) : 0;
     const int width = MulDiv(options_.clientWidth, static_cast<int>(dpi), 96);
@@ -165,7 +165,7 @@ bool WebHost::create() {
     MARGINS margins{1, 1, 1, 1};
     DwmExtendFrameIntoClientArea(hwnd_, &margins);
 
-    const COLORREF border = RGB(46, 56, 72);  // a thin outline, so the window's edge is visible on a dark desktop
+    const COLORREF border = RGB(42, 20, 23);  // a thin outline, so the window's edge is visible on a dark desktop
     setDwm(hwnd_, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
     const DWORD corners = 2;  // DWMWCP_ROUND: rounded corners on Windows 11 (the frame is gone, the system would otherwise square them)
     setDwm(hwnd_, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
@@ -275,6 +275,10 @@ void WebHost::close() {
 
 void WebHost::minimize() {
     if (hwnd_ != nullptr) ShowWindow(hwnd_, SW_MINIMIZE);
+}
+
+void WebHost::toggleMaximize() {
+    if (hwnd_ != nullptr) ShowWindow(hwnd_, IsZoomed(hwnd_) ? SW_RESTORE : SW_MAXIMIZE);
 }
 
 void WebHost::startDrag() {
@@ -489,6 +493,16 @@ LRESULT WebHost::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         if (const auto answer = native_->handle(message, wParam, lParam)) return *answer;
     }
     switch (message) {
+        case WM_GETMINMAXINFO: {  // a window with no frame would maximize over the taskbar
+            MONITORINFO monitor{};
+            monitor.cbSize = sizeof(monitor);
+            if (GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
+                info->ptMaxPosition = {monitor.rcWork.left - monitor.rcMonitor.left, monitor.rcWork.top - monitor.rcMonitor.top};
+                info->ptMaxSize = {monitor.rcWork.right - monitor.rcWork.left, monitor.rcWork.bottom - monitor.rcWork.top};
+            }
+            return 0;
+        }
         case WM_NCCALCSIZE:
             if (wParam == TRUE) return 0;
             break;

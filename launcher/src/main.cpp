@@ -405,6 +405,11 @@ int launcherMain(Instance instance, const Args& args) {
     hooks.minimize = [&hostPointer] {
         if (hostPointer != nullptr) hostPointer->minimize();
     };
+#ifdef _WIN32
+    hooks.maximize = [&hostPointer] {
+        if (hostPointer != nullptr) hostPointer->toggleMaximize();
+    };
+#endif
     hooks.startDrag = [&hostPointer] {
         if (hostPointer != nullptr) hostPointer->startDrag();
     };
