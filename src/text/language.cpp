@@ -19,12 +19,24 @@ namespace {
 // swapped whole: a reader takes the pointer it finds and keeps it, and never waits on the writer.
 using ModNamespaceList = std::vector<std::string>;
 
+#ifdef __cpp_lib_atomic_shared_ptr
 std::atomic<std::shared_ptr<const ModNamespaceList>>& modNamespacesSlot() {
     static std::atomic<std::shared_ptr<const ModNamespaceList>> slot{std::make_shared<const ModNamespaceList>()};
     return slot;
 }
 
 std::shared_ptr<const ModNamespaceList> modNamespacesSnapshot() { return modNamespacesSlot().load(std::memory_order_acquire); }
+void storeModNamespaces(std::shared_ptr<const ModNamespaceList> list) { modNamespacesSlot().store(std::move(list), std::memory_order_release); }
+#else
+// Apple's C++ library has no atomic<shared_ptr>: the older free functions do the same.
+std::shared_ptr<const ModNamespaceList>& modNamespacesSlot() {
+    static std::shared_ptr<const ModNamespaceList> slot = std::make_shared<const ModNamespaceList>();
+    return slot;
+}
+
+std::shared_ptr<const ModNamespaceList> modNamespacesSnapshot() { return std::atomic_load_explicit(&modNamespacesSlot(), std::memory_order_acquire); }
+void storeModNamespaces(std::shared_ptr<const ModNamespaceList> list) { std::atomic_store_explicit(&modNamespacesSlot(), std::move(list), std::memory_order_release); }
+#endif
 
 std::vector<std::string> modNamespacesCopy() { return *modNamespacesSnapshot(); }
 
@@ -52,7 +64,7 @@ bool mergeLanguageFiles(const ResourceManager& resources, const std::string& cod
 }  // namespace
 
 void Language::setModNamespaces(std::vector<std::string> namespaces) {
-    modNamespacesSlot().store(std::make_shared<const ModNamespaceList>(std::move(namespaces)), std::memory_order_release);
+    storeModNamespaces(std::make_shared<const ModNamespaceList>(std::move(namespaces)));
 }
 
 std::vector<std::string> Language::modNamespaces() { return modNamespacesCopy(); }

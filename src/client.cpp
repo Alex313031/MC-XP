@@ -409,7 +409,8 @@ int Client::run() {
         faceLoad[face] = loader.submit([&resources, face] { return PanoramaRenderer::decodeFace(resources, face); });
     }
     // What every world needs, read while the menu is up (joined when the client closes).
-    const std::jthread worldDataAhead([&resources, gameDir] { preloadWorldData(resources.dataRoot(), gameDir / "falcon_cache"); });
+    // (a future from std::async waits when it goes; Apple's C++ library has no std::jthread)
+    const auto worldDataAhead = std::async(std::launch::async, [&resources, gameDir] { preloadWorldData(resources.dataRoot(), gameDir / "falcon_cache"); });
     auto languageLoad = loader.submit([&]() -> LoadedLanguage {
         try {
             return {Language::load(resources, gameOptions.language), gameOptions.language, {}};
