@@ -72,6 +72,7 @@ private:
     NodePtr root_, overlay_;
     bool dirty_ = true, animating_ = false;
     double now_ = 0;
+    float width_ = 1100, height_ = 700;  // the window, in CSS pixels
     float mouseX_ = -1, mouseY_ = -1;
     std::string hovered_, pressed_, focused_;
     bool focusVisible_ = false;

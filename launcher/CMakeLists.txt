@@ -168,11 +168,21 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
     add_dependencies(falcon_launcher_rc falcon_client_licensed falcon_icon)
 
-    # The logo, the same picture the React UI shows (a data: address in its logo.ts).
-    file(READ "${UI_DIR}/src/logo.ts" logo_ts)
-    string(REGEX MATCH "data:image/png;base64,[A-Za-z0-9+/=]+" logo_uri "${logo_ts}")
-    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/logo_data.hpp" CONTENT "#pragma once\ninline constexpr const char* kFalconLogo = \"${logo_uri}\";\n" @ONLY)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${UI_DIR}/src/logo.ts")
+    # The design's pictures and fonts (assets/), turned into arrays in the program (src/ui/art.hpp).
+    set(LAUNCHER_ASSET_SOURCES "")
+    foreach(pair "icon.svg;kIconSvg" "wordmark.svg;kWordmarkSvg" "landscape.svg;kLandscapeSvg" "landscape-side.svg;kLandscapeSideSvg" "Inter-Regular.ttf;kInterRegular"
+                 "Inter-SemiBold.ttf;kInterSemiBold" "Inter-Bold.ttf;kInterBold" "Montserrat-ExtraBold.ttf;kMontserratExtraBold")
+        list(GET pair 0 asset)
+        list(GET pair 1 symbol)
+        set(out "${CMAKE_CURRENT_BINARY_DIR}/generated/${symbol}.cpp")
+        add_custom_command(
+            OUTPUT "${out}"
+            COMMAND falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}" "${out}" "art.hpp" "launcher::ui::${symbol}" "launcher::ui::${symbol}Size"
+            DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}"
+            VERBATIM)
+        list(APPEND LAUNCHER_ASSET_SOURCES "${out}")
+    endforeach()
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
     add_executable(falcon_launcher WIN32 EXCLUDE_FROM_ALL
         src/main.cpp
@@ -182,9 +192,11 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
         src/ui/views.cpp
         src/ui/native_ui.cpp
         src/ui/window.cpp
+        src/ui/art.cpp
+        ${LAUNCHER_ASSET_SOURCES}
         $<TARGET_OBJECTS:falcon_launcher_rc>)
     target_include_directories(falcon_launcher SYSTEM PRIVATE "${WV2_INCLUDE}")
-    target_include_directories(falcon_launcher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    target_include_directories(falcon_launcher PRIVATE src/ui)
     target_link_libraries(falcon_launcher PRIVATE falcon_launcher_core dwmapi gdi32 user32 comctl32)
     set_target_properties(falcon_launcher PROPERTIES OUTPUT_NAME "FalconLauncher")
     if(MINGW)

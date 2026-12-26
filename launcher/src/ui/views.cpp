@@ -1,8 +1,7 @@
-// The React page's components (launcher/ui/src) and stylesheet (styles.css), as nodes. Class names are the web page's, so that the two
-// layouts can be compared element by element.
+// The launcher's screens as nodes: flat, square, red on near-black, with the pictures of launcher/assets.
 #include "native_ui.hpp"
 
-#include "logo_data.hpp"
+#include "art.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,14 +13,20 @@ using nlohmann::json;
 
 namespace {
 
-// ---- the palette of styles.css
-constexpr Color kBg = rgb(0x0c0708), kRail = rgb(0x130a0c), kPanel = rgb(0x1b0f12), kPanel2 = rgb(0x251318), kPanel3 = rgb(0x2f1920), kInset = rgb(0x0f0709);
-constexpr Color kLine = rgba(255, 122, 132, 0.14f), kLine2 = rgba(255, 122, 132, 0.26f), kLine3 = rgba(255, 122, 132, 0.4f);
-constexpr Color kText = rgb(0xf8eef0), kText2 = rgb(0xceb9bd), kMuted = rgb(0xa48a8f), kCrimson = rgb(0x8f1a26), kCrimsonDeep = rgb(0x74121c);
-constexpr Color kBrand = rgb(0xf04452), kBrandBtn = rgb(0xd92b39), kBrandBtnHover = rgb(0xe83846);
-constexpr Color kGreen = rgb(0x6fe0a5), kAmber = rgb(0xf3b866), kRed = rgb(0xff8894), kWhite = rgb(0xffffff), kPink = rgb(0xff8d97), kBand = rgb(0xf6cdd1);
+// ---- the palette
+constexpr Color kBg = rgb(0x120809), kRail = rgb(0x0c0506), kPanel = rgb(0x1c0d10), kPanel2 = rgb(0x2a1417), kPanel3 = rgb(0x371b1f), kInset = rgb(0x0c0506), kOff = rgb(0x4a2a2e);
+constexpr Color kLine = rgba(255, 122, 132, 0.10f), kLine2 = rgba(255, 122, 132, 0.18f);
+constexpr Color kText = rgb(0xf7eeee), kText2 = rgb(0xded0d2), kMuted = rgb(0xc2abad), kKnob = rgb(0xfff5f5);
+constexpr Color kBrand = rgb(0xe8111f), kBrandHover = rgb(0xfa2431), kBrandDark = rgb(0x8f0a13), kPink = rgb(0xff6b73);
+constexpr Color kGreen = rgb(0x6fe0a5), kAmber = rgb(0xf3b866), kRed = rgb(0xff8894), kWhite = rgb(0xffffff);
 
 // ---- the icons of icons.tsx
+constexpr const char* kNavPlay = "M7 4h3v2h3v2h3v2h3v4h-3v2h-3v2h-3v2H7z";
+constexpr const char* kNavMods = "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z";
+constexpr const char* kNavShaders = "M9 9h6v6H9zM10 2h4v4h-4zM10 18h4v4h-4zM2 10h4v4H2zM18 10h4v4h-4z";
+constexpr const char* kNavSettings = "M3 6h9V4h4v2h5v2h-5v2h-4V8H3zM3 16h3v-2h4v2h11v2H10v2H6v-2H3z";
+constexpr const char* kNavLogs = "M3 4h18v3H3zM3 10.5h18v3H3zM3 17h12v3H3z";
+constexpr const char* kSquare = "M6 6h12v12H6z";
 constexpr const char* kCheck = "M5 12.5l4.2 4.2L19 7";
 constexpr const char* kCross = "M6 6l12 12M18 6L6 18";
 constexpr const char* kMinus = "M5 12h14";
@@ -145,10 +150,10 @@ NodePtr row(std::string cls, float gap = 0, Align align = Align::Center) {
 void pad(Node& n, float t, float r, float b, float l) { n.pad[0] = t, n.pad[1] = r, n.pad[2] = b, n.pad[3] = l; }
 void pad(Node& n, float all) { pad(n, all, all, all, all); }
 void pad(Node& n, float y, float x) { pad(n, y, x, y, x); }
-void frame(Node& n, Color background, float radius, Color border = 0) {
+// (no rounded corners, and no hairlines: only a border that says something, in a solid colour, is drawn)
+void frame(Node& n, Color background, float, Color border = 0) {
     n.background = background;
-    n.radius = radius;
-    if (border != 0) n.borderColor = border, n.borderWidth = 1;
+    if ((border >> 24) == 255) n.borderColor = border, n.borderWidth = 1;
 }
 TextStyle font(float size, Color color, int weight = 400, float spacing = 0) {
     TextStyle s;
@@ -162,6 +167,35 @@ TextStyle mono(float size, Color color) {
     TextStyle s = font(size, color);
     s.mono = true;
     return s;
+}
+TextStyle heading(float size, Color color, float spacing = 0) {
+    TextStyle s = font(size, color, 800, spacing);
+    s.heading = true;
+    return s;
+}
+NodePtr picture(Picture which, float height) {
+    NodePtr n = box("img");
+    n->height = height;
+    n->width = height * aspect(which);
+    n->shrink = 0;
+    n->draw = [which](Painter& p, const Box& b) { drawPicture(p, which, {std::round(b.x), std::round(b.y), b.w, b.h}); };
+    return n;
+}
+// A row of square blocks: the first `done` of them lit, or (below zero) three that travel along.
+NodePtr blocks(int count, float fraction, double now, bool frozen) {
+    NodePtr n = box("div.blocks");
+    n->height = 12;
+    const int lit = static_cast<int>(std::lround(std::max(0.0f, fraction) * static_cast<float>(count)));
+    const int head = fraction < 0 && !frozen ? static_cast<int>(now * 1000 / 160) % count : -1;
+    n->draw = [count, lit, head, fraction](Painter& p, const Box& b) {
+        const float step = (b.w + 4) / static_cast<float>(count);
+        for (int i = 0; i < count; ++i) {
+            const bool on = fraction < 0 ? head >= 0 && (head - i + count) % count < 3 : i < lit;
+            const float x = std::round(b.x + step * static_cast<float>(i)), right = std::round(b.x + step * static_cast<float>(i + 1)) - 4;
+            p.rect({x, std::round(b.y), right - x, b.h}, on ? kBrand : kPanel2);
+        }
+    };
+    return n;
 }
 NodePtr text(std::string cls, const std::string& content, const TextStyle& style, float lineHeight = 0) {
     NodePtr n = box(std::move(cls));
@@ -195,7 +229,6 @@ NodePtr microsoftMark(float size) {
     n->shrink = 0;
     n->draw = [size](Painter& p, const Box& b) {
         const float x = std::round(b.x), y = std::round(b.y), u = size / 23;
-        if (p.recorded("mark", {x, y, size, size}, 0)) return;
         p.rect({x + u, y + u, 10 * u, 10 * u}, rgb(0xf25022));
         p.rect({x + 12 * u, y + u, 10 * u, 10 * u}, rgb(0x7fba00));
         p.rect({x + u, y + 12 * u, 10 * u, 10 * u}, rgb(0x00a4ef));
@@ -209,24 +242,6 @@ NodePtr dot(Color color, float alpha = 1) {
     n->shrink = 0;
     frame(*n, color, 4);
     n->opacity = alpha;
-    return n;
-}
-
-const sk::Image* logoImage() {
-    static sk::Image* logo = decodeImage(dataUriBytes(kFalconLogo));
-    return logo;
-}
-NodePtr logo(std::string cls, float size, float padding, float radius, Color background, Color border) {
-    NodePtr n = box(std::move(cls));
-    n->width = n->height = size;
-    n->shrink = 0;
-    frame(*n, background, padding > 0 ? radius : 0, border);
-    const float round = padding > 0 ? 0 : radius;
-    const float inset = padding + (border != 0 ? 1 : 0);
-    n->draw = [inset, padding, round](Painter& p, const Box& b) {
-        const float in = padding > 0 ? inset : 0;
-        p.logo(logoImage(), {std::round(b.x) + in, std::round(b.y) + in, b.w - 2 * in, b.h - 2 * in}, round);
-    };
     return n;
 }
 
@@ -265,38 +280,34 @@ struct Views {
     };
     NodePtr button(const std::string& id, Look look, const char* glyph, const std::string& label, std::function<void()> fn, bool spinning = false) const {
         std::string cls = "button.btn";
-        Color bg = kPanel2, border = kLine2, ink = kText;
+        Color bg = kPanel2, ink = kText, lip = 0;
+        float lipHeight = 0;
         const bool hot = !look.disabled && over(id);
-        if (hot) bg = kPanel3, border = kLine3;
+        if (hot) bg = kPanel3;
         switch (look.kind) {
-            case Brand: cls += ".brand", bg = hot ? kBrandBtnHover : kBrandBtn, border = 0, ink = kWhite; break;
-            case Text: cls += ".text", bg = hot ? kPanel2 : 0, border = 0, ink = hot ? kText : kText2; break;
-            case Danger: cls += ".danger", bg = rgba(217, 43, 57, hot ? 0.28f : 0.16f), border = rgba(255, 122, 132, hot ? 0.5f : 0.3f), ink = kRed; break;
-            case Installed: cls += ".installed", bg = rgb(0x1b2b22), border = rgb(0x2d5a43), ink = rgb(0x8fdfb3); break;
-            case Play: cls += ".play", bg = hot ? rgb(0xffe6e8) : rgb(0xfdf3f4), border = 0, ink = rgb(0x2a070a); break;
-            case OnCrimson: cls += ".on-crimson", bg = rgba(255, 255, 255, hot ? 0.2f : 0.1f), border = rgba(255, 255, 255, hot ? 0.65f : 0.38f), ink = kWhite; break;
-            case Microsoft: cls += ".microsoft", bg = hot ? rgb(0xf0f0f0) : kWhite, border = 0, ink = rgb(0x1b1b1b); break;
+            case Brand: cls += ".brand", bg = hot ? kBrandHover : kBrand, ink = kWhite, lip = kBrandDark, lipHeight = 5; break;
+            case Text: cls += ".text", bg = hot ? kPanel2 : 0, ink = hot ? kText : kPink; break;
+            case Danger: cls += ".danger", ink = kRed; break;
+            case Installed: cls += ".installed", ink = kMuted; break;
+            case Play: cls += ".play", bg = hot ? kBrandHover : kBrand, ink = kWhite, lip = kBrandDark, lipHeight = 10; break;
+            case OnCrimson: cls += ".on-crimson"; break;
+            case Microsoft: cls += ".microsoft", bg = hot ? rgb(0xf0eaea) : kWhite, ink = rgb(0x1a0d0f), lip = rgb(0xab9e9f), lipHeight = 6; break;
             case Plain: break;
         }
-        NodePtr n = row(cls, look.size == Small ? 7.0f : 8.0f);
+        NodePtr n = row(cls, 8);
         n->justify = Justify::Center;
         n->shrink = 0;
-        float textSize = 13;
-        int weight = look.kind == Text ? 500 : 600;
-        float radius = 9;
-        n->height = 36;
-        pad(*n, 0, 14);
-        if (look.size == Small) n->height = 32, pad(*n, 0, 12), radius = 8, textSize = 12.5f, cls += ".small";
-        if (look.size == Large) n->height = 46, pad(*n, 0, 22), radius = 10, textSize = 15, weight = 700, cls += ".large";
-        if (look.kind == Microsoft) n->height = 46, radius = 10, textSize = 15, weight = 650;
-        n->cls = cls + (look.size == Small && look.kind != Plain ? "" : "");
-        // (a transparent border still takes its pixel)
+        float textSize = 14;
+        n->height = 40;
+        pad(*n, 0, 18);
+        if (look.size == Small) n->height = 36, pad(*n, 0, 14), textSize = 13, cls += ".small", lipHeight = lipHeight > 0 ? 4.0f : 0.0f;
+        if (look.size == Large) n->height = 48, pad(*n, 0, 24), textSize = 15, cls += ".large";
+        if (look.kind == Microsoft) n->height = 60, textSize = 16;
+        n->cls = cls;
+        n->pad[2] += lipHeight;
         n->background = ui.fade(id, bg);
-        n->radius = radius;
-        n->borderWidth = 1;
-        n->borderColor = border;
-        if (look.kind == Play) n->minWidth = 136;
-        if (look.kind == Text) weight = 600;
+        n->lip = look.disabled ? 0 : lipHeight;
+        n->lipColor = lip;
         if (look.disabled && look.kind != Installed) n->opacity = 0.55f;
         if (glyph != nullptr) {
             const float size = look.kind == Microsoft || look.size == Large ? 18.0f : look.size == Small ? 14.0f : 15.0f;
@@ -305,7 +316,7 @@ struct Views {
             else n->add(icon(glyph, size, ink, glyph == kPlay));
         }
         if (!label.empty()) {
-            NodePtr words = text("", label, font(textSize, ink, weight));
+            NodePtr words = text("", label, font(textSize, ink, 600));
             words->nowrap = true;
             words->shrink = 0;
             n->add(std::move(words));
@@ -343,7 +354,7 @@ struct Views {
         return n;
     }
     static NodePtr h2(const std::string& title, float below = 14) {
-        NodePtr n = text("h2", title, font(15, kText, 700, -0.075f));
+        NodePtr n = text("h2", title, font(15, kText, 700));
         n->margin[2] = below;
         return n;
     }
@@ -372,7 +383,9 @@ struct Views {
         const std::string code = str(error, "code"), message = str(error, "message");
         const ErrorMeta meta = describeError(code, message);
         NodePtr n = row("div.admonition.error", 12, Align::Stretch);
-        frame(*n, rgb(0x271116), 12, rgb(0x6e2029));
+        frame(*n, rgb(0x2a0d12), 0);
+        n->borderSide[3] = 4;
+        n->sideColor = kBrand;
         pad(*n, 14, 16);
         NodePtr mark = column("span.admonition-icon");
         mark->margin[0] = 1;
@@ -395,29 +408,28 @@ struct Views {
         return with(std::move(n), std::move(mark), std::move(body));
     }
 
-    // ---- title bar
-    NodePtr titleBar() const {
+    // ---- title bar: nothing but the window's buttons (the empty rest of it drags the window)
+    NodePtr titleBar(bool maximize) const {
         NodePtr bar = row("header.titlebar", 0, Align::Stretch);
         bar->height = 44;
+        bar->shrink = 0;
         bar->justify = Justify::End;
-        bar->background = kRail;
-        bar->borderSide[2] = 1;
-        bar->sideColor = kLine;
-        pad(*bar, 0, 0, 0, 16);
         const auto windowButton = [&](const std::string& id, const char* glyph, const std::string& title, bool close) {
             NodePtr b = column(close ? "button.win-btn.close" : "button.win-btn");
-            b->width = 46;
+            b->width = 48;
             b->align = Align::Center;
             b->justify = Justify::Center;
             const bool hot = over(id);
-            b->background = ui.fade(id, hot ? (close ? kBrandBtn : kPanel2) : 0);
-            b->add(icon(glyph, 14, hot ? (close ? kWhite : kText) : kText2));
-            send(*b, id, close ? "close" : "minimize");
+            b->background = ui.fade(id, hot ? (close ? kBrand : kPanel2) : 0);
+            b->add(icon(glyph, 16, hot ? kWhite : kMuted));
+            send(*b, id, id);
             b->focusable = false;
             b->title = title;
             return b;
         };
-        bar->add(with(row("div.win-controls.no-drag", 0, Align::Stretch), windowButton("minimize", kMinus, "Minimize", false), windowButton("close", kCross, "Close", true)));
+        bar->add(windowButton("minimize", kMinus, "Minimize", false));
+        if (maximize) bar->add(windowButton("maximize", kSquare, "Maximize", false));
+        bar->add(windowButton("close", kCross, "Close", true));
         return bar;
     }
 
@@ -426,23 +438,23 @@ struct Views {
         const bool active = ui.page_ == page;
         const std::string id = "nav." + page;
         const bool hot = over(id);
-        NodePtr n = row(active ? "button.nav-btn.active" : "button.nav-btn", 11);
-        n->height = 40;
-        pad(*n, 0, 12);
-        n->radius = 9;
-        const Color ink = active ? kPink : hot ? kText : rgb(0xc9b4b8);
-        n->background = ui.fade(id, active ? rgb(0x3d141b) : hot ? kPanel2 : 0);
-        n->add(icon(glyph, 18, ink));
+        NodePtr n = row(active ? "button.nav-btn.active" : "button.nav-btn", 14);
+        n->height = 48;
+        pad(*n, 0, 16, 0, active ? 12.0f : 16.0f);
+        if (active) n->borderSide[3] = 4, n->sideColor = kBrand;
+        const Color ink = active ? kKnob : hot ? kText : kMuted;
+        n->background = ui.fade(id, active ? kPanel : hot ? kPanel : 0);
+        n->add(icon(glyph, 20, ink, true));
+        NodePtr words = text("span.nav-label", label, font(15, ink, 600));
+        words->nowrap = true;
+        words->shrink = 0;
+        n->add(std::move(words));
         if (live) {
             NodePtr mark = dot(kGreen, pulse());
             mark->cls = "span.nav-live";
             mark->autoLeft = true;
             n->add(std::move(mark));
         }
-        NodePtr words = text("span.nav-label", label, font(13.5f, ink, 600));
-        words->nowrap = true;
-        words->shrink = 0;
-        n->add(std::move(words));
         NativeUi* target = &ui;
         clickable(*n, id, [target, page] { target->go(page); });
         return n;
@@ -450,47 +462,41 @@ struct Views {
     NodePtr sidebar() const {
         const json& account = at(state, "account");
         const bool running = str(at(state, "game"), "status") == "running";
-        NodePtr n = column("nav.sidebar");
+        NodePtr n = column("nav.sidebar", 32);
         n->width = 232;
         n->shrink = 0;
         n->background = kRail;
-        n->borderSide[1] = 1;
-        n->sideColor = kLine;
-        pad(*n, 14, 12, 12, 12);
-        NodePtr mark = row("div.sidebar-mark", 10);
-        pad(*mark, 2, 6, 18, 6);
-        NodePtr name = text("span", "Falcon", font(17, kText, 760, -0.255f));
-        mark->add(logo("img", 30, 0, 8, 0, 0));
-        mark->add(std::move(name));
+        pad(*n, 24, 16, 16, 16);
+        NodePtr mark = row("div.sidebar-mark", 12);
+        pad(*mark, 0, 8);
+        mark->add(picture(Picture::Icon, 40));
+        mark->add(picture(Picture::Wordmark, 18));
         n->add(std::move(mark));
-        n->add(with(column("div.sidebar-group", 3), navButton("home", running ? "Playing" : "Home", kHome, running), navButton("mods", "Mods", kBox, false), navButton("shaders", "Shaders", kSparkles, false),
-                    navButton("logs", "Logs", kTerminal, false)));
-        NodePtr foot = column("div.sidebar-group.sidebar-foot", 3);
-        foot->autoTop = true;
-        foot->borderSide[0] = 1;
-        foot->sideColor = kLine;
-        pad(*foot, 12, 0, 0, 0);
-        foot->add(navButton("settings", "Settings", kGear, false));
-        if (account.contains("name") && flag(account, "hasProfile")) {
+        n->add(with(column("div.sidebar-group", 8), navButton("home", "Play", kNavPlay, running), navButton("mods", "Mods", kNavMods, false), navButton("shaders", "Shaders", kNavShaders, false),
+                    navButton("logs", "Logs", kNavLogs, false), navButton("settings", "Settings", kNavSettings, false)));
+        if (account.contains("name")) {
             const bool hot = over("account") || ui.accountOpen_;
-            NodePtr b = row(ui.accountOpen_ ? "button.avatar-btn.open" : "button.avatar-btn", 10);
-            pad(*b, 8);
-            frame(*b, ui.fade("account", hot ? kPanel2 : kPanel), 10);
-            b->borderWidth = 1;
-            b->borderColor = hot ? kLine2 : 0;
-            b->add(avatar(account, 32));
-            NodePtr words = text("span.avatar-name", str(account, "name"), font(13, kText, 650));
-            words->ellipsis = words->nowrap = true;
-            words->minWidth = 0;
-            b->add(std::move(words));
+            NodePtr b = row(ui.accountOpen_ ? "button.avatar-btn.open" : "button.avatar-btn", 12);
+            pad(*b, 12);
+            b->background = ui.fade("account", hot ? kPanel2 : kPanel);
+            b->add(avatar(account, 40));
+            NodePtr lines = column("div", 2);
+            lines->minWidth = 0;
+            NodePtr name = text("span.avatar-name", str(account, "name"), font(14, kText, 600));
+            name->ellipsis = name->nowrap = true;
+            lines->add(std::move(name));
+            lines->add(text("span", flag(account, "owns") ? "Signed in" : "No Java Edition", font(12, kMuted)));
+            b->add(std::move(lines));
             NativeUi* target = &ui;
             clickable(*b, "account", [target] {
                 target->accountOpen_ = !target->accountOpen_;
                 target->dirty_ = true;
             });
-            foot->add(with(column("div.account-menu"), std::move(b)));
+            NodePtr foot = column("div.account-menu");
+            foot->autoTop = true;
+            foot->add(std::move(b));
+            n->add(std::move(foot));
         }
-        n->add(std::move(foot));
         return n;
     }
 
@@ -498,9 +504,8 @@ struct Views {
     NodePtr popover() const {
         const json& account = at(state, "account");
         NodePtr n = column("div.popover");
-        frame(*n, rgb(0x241217), 12, kLine2);
+        n->background = kPanel2;
         pad(*n, 6);
-        n->shadowY = 14, n->shadowBlur = 32, n->shadowColor = rgba(0, 0, 0, 0.55f);
         n->id = "popover";
         NodePtr head = row("div.popover-head", 10);
         pad(*head, 9, 10, 11, 10);
@@ -553,7 +558,7 @@ struct Views {
         mark->justify = Justify::Center;
         frame(*mark, rgb(0x3d141b), 14);
         mark->add(icon(kShield, 22, kPink));
-        NodePtr heading = text("h2", title, font(19, kText, 700, -0.095f));
+        NodePtr heading = text("h2", title, ::launcher::ui::heading(22, kText));
         heading->margin[0] = 2;
         heading->textAlign = TextAlign::Center;
         words->textAlign = TextAlign::Center;
@@ -563,43 +568,9 @@ struct Views {
         return with(std::move(n), std::move(mark), std::move(heading), std::move(words), std::move(buttons));
     }
 
-    NodePtr installCard() const {
-        const json& game = at(state, "game");
-        const double done = num(game, "done"), total = num(game, "total");
-        const bool known = total > 0;
-        const long percent = known ? std::min(100L, std::lround(done / total * 100)) : 0;
-        const std::string detail = !known ? "" : str(game, "phase") == "extract" ? std::to_string(std::llround(done)) + " of " + std::to_string(std::llround(total)) + " files" : formatBytes(done) + " of " + formatBytes(total);
-        NodePtr n = card("section.card.install");
-        NodePtr head = row("div.install-head");
-        head->justify = Justify::Between;
-        head->margin[2] = 10;
-        const std::string label = str(game, "label");
-        head->add(with(row("span.install-label", 9), spinner(15, kText), text("", label.empty() ? "Working\xe2\x80\xa6" : label, font(14, kText, 650))));
-        head->add(text("span.install-pct", known ? std::to_string(percent) + "%" : " ", font(14, kPink, 700)));
-        NodePtr foot = row("div.install-foot");
-        foot->justify = Justify::Between;
-        foot->margin[0] = 10;
-        foot->add(text("span", detail.empty() ? " " : detail, font(12.5f, kMuted)));
-        foot->add(button("cancelLaunch", {Plain, Small}, nullptr, "Cancel", calling("cancelLaunch")));
-        return with(std::move(n), std::move(head), bar(known ? static_cast<float>(percent) / 100 : -1), std::move(foot));
-    }
     NodePtr bar(float fraction) const {
-        NodePtr n = box("div.bar");
-        n->height = 8;
-        frame(*n, kInset, 4, kLine);
-        const float phase = ui.frozen ? 0.0f : static_cast<float>(std::fmod(ui.now_, 1.2) / 1.2);
         if (fraction < 0) ui.animating_ = !ui.frozen;
-        n->draw = [fraction, phase](Painter& p, const Box& b) {
-            const float inner = b.w - 2;
-            const float eased = phase * phase * (3 - 2 * phase);
-            const float left = fraction < 0 ? (-0.4f + 1.4f * eased) * inner : 0;
-            const float width = (fraction < 0 ? 0.35f : fraction) * inner;
-            p.save();
-            p.clip({std::round(b.x) + 1, std::round(b.y) + 1, std::round(inner), b.h - 2}, 3);
-            p.rect({std::round(b.x) + 1 + left, std::round(b.y) + 1, width, b.h - 2}, kBrand, 3);
-            p.restore();
-        };
-        return n;
+        return blocks(20, fraction, ui.now_, ui.frozen);
     }
 
     static NodePtr definition(const std::string& term, NodePtr value) {
@@ -620,90 +591,9 @@ struct Views {
         return n;
     }
 
-    NodePtr overview() const {
-        const json& game = at(state, "game");
-        const json& account = at(state, "account");
-        const std::string status = str(game, "status");
-        const bool working = status == "working", missing = status == "missing";
-        const std::string dir = str(at(state, "app"), "gameDir");
-
-        NodePtr left = column("div.stack", 18);
-        if (working) left->add(installCard());
-        if (const json& error = at(game, "error"); !error.empty()) left->add(errorCard(error, "gameError", "Try again", calling("launch")));
-
-        NodePtr files = card("section.card");
-        files->add(h2("Game files"));
-        NodePtr props = box("dl.props");
-        props->columns = {-1, -1};
-        props->gap = 22;
-        props->rowGap = 14;
-        NodePtr statusLine = row("dd", 8);
-        statusLine->add(dot(missing ? kAmber : kGreen));
-        statusLine->add(text("", missing ? "Not downloaded yet" : working ? "Being prepared" : "Installed", font(14, kText, 500)));
-        props->add(definition("Status", std::move(statusLine)));
-        props->add(definition("Minecraft version", text("dd", str(game, "version"), font(14, kText, 500))));
-        NodePtr location = definition("Location", path("dd.path", dir));
-        location->cls = "div.wide";
-        location->spanAll = true;
-        location->minWidth = 0;
-        props->add(std::move(location));
-        files->add(std::move(props));
-        if (missing) {
-            NodePtr words = text("p.muted", "The first launch downloads the game\xe2\x80\x99s files from Mojang (about 400 MB, once) and checks every file against its published hash.", font(13.5f, kMuted), 13.5f * 1.55f);
-            words->margin[0] = 14;
-            files->add(std::move(words));
-        }
-        NodePtr buttons = buttonRow();
-        buttons->add(button("openGame", {Plain, Small}, kFolder, "Open folder", calling("openFolder", {{"which", "game"}})));
-        buttons->add(copyButton("copyPath", dir, "Copy path"));
-        files->add(std::move(buttons));
-        left->add(std::move(files));
-
-        NodePtr about = card("section.card");
-        about->add(h2("About Falcon"));
-        about->add(text("p.muted",
-                        "Falcon is a Minecraft: Java Edition client written from scratch in C++ and OpenGL. It reads the game\xe2\x80\x99s own assets, which this launcher downloads from Mojang for your account. "
-                        "Nothing from Minecraft is bundled with Falcon.",
-                        font(13.5f, kMuted), 13.5f * 1.55f));
-        left->add(std::move(about));
-
-        NodePtr right = column("div.stack", 18);
-        if (account.contains("name")) {
-            NodePtr n = card("section.card");
-            n->add(h2("Account"));
-            NodePtr who = row("div.account-row", 14);
-            who->margin[2] = 16;
-            who->add(avatar(account, 56));
-            NodePtr lines = column("div");
-            lines->minWidth = 0;
-            NodePtr name = text("div.account-name", str(account, "name"), font(16, kText, 700));
-            name->breakAll = false;
-            lines->add(std::move(name));
-            NodePtr owns = row("div.owns", 5);
-            owns->margin[0] = 3;
-            owns->margin[2] = 2.5f;  // (an inline box in a line of its own: the line's descent hangs below it)
-            owns->add(icon(kCheck, 13, kGreen));
-            owns->add(text("", "Owns Java Edition", font(12.5f, kGreen, 600)));
-            lines->add(std::move(owns));
-            who->add(std::move(lines));
-            n->add(std::move(who));
-            const std::string uuid = dashedUuid(str(account, "uuid"));
-            NodePtr id = definition("Account ID", path("dd.path", uuid));
-            id->cls = "div.wide";
-            n->add(with(column("dl.props.single"), std::move(id)));
-            n->add(with(buttonRow(), copyButton("copyId", uuid, "Copy ID")));
-            right->add(std::move(n));
-        }
-
-        NodePtr grid = box("div.columns");
-        grid->columns = {-1, 292};
-        grid->gap = 18;
-        return with(std::move(grid), std::move(left), std::move(right));
-    }
-
     static NodePtr page(std::string cls, float maxWidth = 1120) {
         NodePtr n = column(std::move(cls), 18);
-        pad(*n, 24, 28);
+        pad(*n, 4, 20, 24, 32);
         n->maxWidth = maxWidth;
         n->centerX = true;
         return n;
@@ -713,7 +603,7 @@ struct Views {
         pad(*n, 24);
         n->align = Align::Center;
         n->justify = Justify::Center;
-        n->minHeight = 656;
+        n->minHeight = ui.height_ - 44;
         return n;
     }
 
@@ -741,84 +631,89 @@ struct Views {
             return with(centered(), notice("Choose your player name", std::move(words), std::move(buttons)));
         }
 
+        // The picture fills the page down to the bar: what is happening on the left of it, the Play button on the right.
         const json& game = at(state, "game");
         const std::string status = str(game, "status"), label = str(game, "label");
         const bool working = status == "working", running = status == "running", missing = status == "missing";
-        const std::string statusText = running ? "Running" : working ? (label.empty() ? "Working\xe2\x80\xa6" : label) : missing ? "Not installed" : "Ready to play";
+        const double done = num(game, "done"), total = num(game, "total");
+        const bool known = working && total > 0;
+        const float fraction = running ? 1.0f : !working ? 0.0f : known ? static_cast<float>(std::min(1.0, done / total)) : -1.0f;
+        std::string said = running ? "Falcon is running" : working ? (label.empty() ? "Working\xe2\x80\xa6" : label) : missing ? "Not installed yet: about 400 MB, downloaded once" : "Ready to play";
+        if (known) said += "  " + (str(game, "phase") == "extract" ? std::to_string(std::llround(done)) + " of " + std::to_string(std::llround(total)) + " files" : formatBytes(done) + " of " + formatBytes(total));
 
-        NodePtr hero = row("header.hero", 22);
-        frame(*hero, kCrimson, 14, rgba(255, 255, 255, 0.1f));
-        pad(*hero, 24, 26);
-        NodePtr mark = column("div.hero-icon");
-        mark->width = mark->height = 96;
-        mark->shrink = 0;
-        mark->align = Align::Center;
-        mark->justify = Justify::Center;
-        frame(*mark, rgb(0x1c0a0e), 18, rgba(255, 255, 255, 0.16f));
-        mark->add(logo("img", 68, 0, 12, 0, 0));
+        NodePtr hero = column("header.hero", 16);
+        hero->grow = 1;
+        hero->basis = 0;
+        hero->minHeight = 0;
+        hero->clipChildren = true;
+        hero->align = Align::Start;
+        pad(*hero, 48);
+        hero->draw = [](Painter& p, const Box& b) { drawPicture(p, Picture::Landscape, {std::round(b.x), std::round(b.y), std::round(b.w), std::round(b.h)}, 0.5f, 1.0f); };
+        hero->add(picture(Picture::Wordmark, 60));
+        NodePtr tagline = text("p", "Minecraft, rebuilt in C++.", font(18, kText));
+        tagline->margin[0] = 8;
+        hero->add(std::move(tagline));
 
-        NodePtr meta = column("div.hero-meta");
-        meta->minWidth = 0;
-        NodePtr title = row("div.hero-title", 10);
-        NodePtr heading = text("h1", "Falcon", font(32, kWhite, 800, -0.96f), 32 * 1.15f);
-        heading->shrink = 0;
-        NodePtr chip = row("span.hero-chip", 0);
-        chip->shrink = 0;
-        pad(*chip, 3, 10);
-        frame(*chip, kCrimsonDeep, 12, rgba(255, 255, 255, 0.18f));
-        chip->add(text("", "v\037" + str(at(state, "app"), "version"), font(12, rgb(0xffe3e5), 700, 0.24f)));
-        title->add(std::move(heading));
-        title->add(std::move(chip));
-        NodePtr sub = row("div.hero-sub", 12);
-        sub->wrap = true;
-        sub->rowGap = 8;
-        sub->margin[0] = 8;
-        sub->add(with(row("span", 7), icon(kCpu, 14, kBand), text("", "Minecraft Java Edition \037" + str(game, "version"), font(13.5f, kBand))));
-        NodePtr sep = box("span.hero-sep");
-        sep->width = sep->height = 4;
-        frame(*sep, rgb(0xe79aa2), 2);
-        sub->add(std::move(sep));
-        NodePtr pill = row("span.status-pill", 7);
-        pill->shrink = 0;
-        pad(*pill, 3, 10);
-        frame(*pill, rgb(0x78131f), 11);
-        pill->add(running ? dot(kGreen, pulse()) : dot(working ? kAmber : missing ? kMuted : kGreen));
-        NodePtr pillText = text("", statusText, font(12.5f, kWhite, 600));
-        pillText->nowrap = true;
-        pill->add(std::move(pillText));
-        sub->add(std::move(pill));
-        meta->add(std::move(title));
-        meta->add(std::move(sub));
+        NodePtr progress = column("div.status", 8);
+        progress->grow = 1;
+        progress->basis = 0;
+        progress->minWidth = 0;
+        NodePtr words = row("div.status-line", 12);
+        words->height = 20;
+        NodePtr line = text("span", said, font(13, kMuted));
+        line->nowrap = line->ellipsis = true;
+        line->minWidth = 0;
+        words->add(std::move(line));
+        if (working) {
+            NodePtr cancel = button("cancelLaunch", {Text, Small}, nullptr, "Cancel", calling("cancelLaunch"));
+            cancel->height = 20;
+            cancel->pad[0] = cancel->pad[2] = 0;
+            cancel->autoLeft = true;
+            words->add(std::move(cancel));
+        }
+        progress->add(std::move(words));
+        progress->add(bar(fraction));
 
-        NodePtr actions = row("div.hero-actions", 10);
-        actions->autoLeft = true;
-        actions->shrink = 0;
-        actions->add(button("launch", {Play, Large, running || working}, working ? kSpinner : missing ? kDownload : kPlay, running ? "Running" : working ? "Working" : missing ? "Install & play" : "Play", calling("launch"), working));
-        NodePtr folder = button("openGameIcon", {OnCrimson, Large}, kFolder, "", calling("openFolder", {{"which", "game"}}));
-        folder->cls = "button.btn.icon.large";
-        folder->width = 46;
-        pad(*folder, 0);
-        folder->title = "Open the game files folder";
-        actions->add(std::move(folder));
-        hero->add(std::move(mark));
-        hero->add(std::move(meta));
-        hero->add(std::move(actions));
+        NodePtr play = column("button.btn.play");
+        play->width = 280;
+        play->height = 72;
+        play->shrink = 0;
+        play->align = Align::Center;
+        play->justify = Justify::Center;
+        const bool busy = working || running;
+        const bool hot = !busy && over("launch");
+        play->background = ui.fade("launch", hot ? kBrandHover : kBrand);
+        play->lip = 10;
+        play->lipColor = kBrandDark;
+        play->pad[2] = 8;
+        NodePtr word = text("", running ? "RUNNING" : working ? "LOADING" : missing ? "INSTALL" : "PLAY", heading(30, kWhite, 1.8f));
+        word->nowrap = true;
+        play->add(std::move(word));
+        if (busy) play->id = "launch";
+        else clickable(*play, "launch", calling("launch"));
 
-        NodePtr n = page("div.page");
-        return with(std::move(n), std::move(hero), overview());
+        NodePtr foot = row("div.bar", 24);
+        foot->shrink = 0;
+        foot->add(std::move(progress));
+        foot->add(std::move(play));
+
+        NodePtr n = column("div.page.home", 20);
+        pad(*n, 0, 12, 24, 24);
+        n->height = ui.height_ - 44;
+        n->add(std::move(hero));
+        if (const json& error = at(game, "error"); !error.empty()) n->add(errorCard(error, "gameError", "Try again", calling("launch")));
+        n->add(std::move(foot));
+        return n;
     }
 
     // ---- the band that opens the other pages
     static NodePtr pageHead(const std::string& title, const std::string& words, NodePtr action = nullptr) {
         NodePtr n = row("header.page-head", 18);
         n->justify = Justify::Between;
-        frame(*n, kCrimson, 12, rgba(255, 255, 255, 0.08f));
-        pad(*n, 20, 24);
-        NodePtr lines = column("div");
-        lines->add(text("h1", title, font(24, kWhite, 760, -0.48f), 24 * 1.15f));
-        NodePtr p = text("p", words, font(13, kBand), 13 * 1.45f);
-        p->margin[0] = 4;
-        lines->add(std::move(p));
+        NodePtr lines = column("div", 8);
+        lines->minWidth = 0;
+        lines->add(text("h1", upper(title), heading(28, kText, 1.7f)));
+        lines->add(text("p", words, font(14, kMuted), 14 * 1.45f));
         n->add(std::move(lines));
         if (action) {
             NodePtr actions = row("div.page-head-actions", 8);
@@ -831,18 +726,19 @@ struct Views {
 
     // ---- settings
     NodePtr toggle(const std::string& id, bool on, const std::string& key) const {
+        const bool sent = key == "keepOpen" ? on : !on;  // (that switch shows the opposite of what it sets)
         NodePtr n = box("label.switch-wrap");
-        n->width = 42;
-        n->height = 24;
-        const Color track = ui.fade(id, on ? kBrandBtn : rgb(0x3a1d24));
+        n->width = 64;
+        n->height = 32;
+        const Color track = ui.fade(id, on ? kBrand : kOff);
         n->draw = [track, on](Painter& p, const Box& b) {
             const float x = std::round(b.x), y = std::round(b.y);
-            p.rect({x, y, 42, 24}, track, 12);
-            p.rect({x + (on ? 21.0f : 3.0f), y + 3, 18, 18}, on ? kWhite : rgb(0xf3e9eb), 9);
+            p.rect({x, y, 64, 32}, track);
+            p.rect({x + (on ? 36.0f : 4.0f), y + 4, 24, 24}, kKnob);
         };
-        send(*n, id, "setSetting", {{"key", key}, {"value", !on}});
+        send(*n, id, "setSetting", {{"key", key}, {"value", sent}});
         NodePtr control = column("div.setting-control");
-        control->height = 28;
+        control->height = 32;
         control->add(std::move(n));
         return control;
     }
@@ -888,13 +784,16 @@ struct Views {
         const json& account = at(state, "account");
         const json& values = at(state, "settings");
         NodePtr n = page("div.page.narrow", 780);
-        n->add(pageHead("Settings", "How the launcher updates, where its files live, and the account it uses."));
-        n->add(settingCard("General", rows(settingRow(settingText("Update Falcon automatically", "Check GitHub at startup and install verified updates for the launcher and bundled client."),
+        n->add(pageHead("Settings", "How the game starts, where the files are, and the account."));
+        n->add(settingCard("Game", rows(settingRow(settingText("Fullscreen", "Start the game in fullscreen."), toggle("fullscreen", flag(values, "fullscreen"), "fullscreen")),
+                                        settingRow(settingText("VSync", "Match the frame rate to your screen."), toggle("vsync", flag(values, "vsync"), "vsync")))));
+        n->add(settingCard("Launcher", rows(settingRow(settingText("Update Falcon automatically", "Check GitHub at startup and install verified updates for the launcher and bundled client."),
                                                       toggle("autoUpdate", flag(values, "autoUpdate"), "autoUpdate")),
-                                           settingRow(settingText("Keep the launcher open while Falcon runs", "Otherwise the launcher minimises when the game starts and comes back when you close it."),
-                                                      toggle("keepOpen", flag(values, "keepOpen"), "keepOpen")))));
+                                           settingRow(settingText("Minimise the launcher", "Get this window out of the way once the game starts. It comes back when you close the game."),
+                                                      toggle("closeLauncher", !flag(values, "keepOpen"), "keepOpen")))));
         const auto open = [&](const std::string& id, const std::string& which) { return with(column("div.setting-control"), button(id, {Plain, Small}, kFolder, "Open", calling("openFolder", {{"which", which}}))); };
-        n->add(settingCard("Files", rows(settingRow(settingText("Game files", str(app, "gameDir")), open("openFiles", "game")),
+        const std::string gameStatus = str(at(state, "game"), "status") == "missing" ? "Not downloaded yet. " : "";
+        n->add(settingCard("Files", rows(settingRow(settingText("Game files", gameStatus + str(app, "gameDir")), open("openFiles", "game")),
                                          settingRow(settingText("Client logs", "What the game did: latest.log while it runs, then a file named by the time it started."), open("openLogs", "logs")))));
         if (account.contains("name") && flag(account, "hasProfile")) {
             NodePtr who = row("div.setting-who", 12);
@@ -925,7 +824,7 @@ struct Views {
         buttons->add(button("logFolder", {Plain, Small}, kFolder, "Open folder", calling("openFolder", {{"which", "logs"}})));
         head->add(std::move(buttons));
         NodePtr view = column("pre.log-view");
-        view->height = 320;
+        view->height = std::max(200.0f, ui.height_ - 268);
         view->clipChildren = true;
         view->id = "log";
         frame(*view, kInset, 10, kLine);
@@ -990,7 +889,7 @@ struct Views {
             const float scroll = std::max(0.0f, at_(caret) - b.w + 1);
             p.save();
             p.clip(b);
-            if (focused && caret != anchor) p.rect({b.x + at_(std::min(caret, anchor)) - scroll, b.y + 8, at_(std::max(caret, anchor)) - at_(std::min(caret, anchor)), b.h - 16}, kBrandBtn);
+            if (focused && caret != anchor) p.rect({b.x + at_(std::min(caret, anchor)) - scroll, b.y + 8, at_(std::max(caret, anchor)) - at_(std::min(caret, anchor)), b.h - 16}, kBrand);
             p.text(style, value.empty() ? std::string_view(placeholder) : std::string_view(value), b.x - scroll, baseline);
             if (caretShown) p.rect({std::floor(b.x + at_(caret) - scroll), baseline - face.ascent, 1, face.ascent + face.descent}, kText);
             p.restore();
@@ -1019,7 +918,7 @@ struct Views {
         NodePtr n = box(cls);
         n->width = n->height = 64;
         n->shrink = 0;
-        if (!blocked) frame(*n, kPanel2, 12, kLine);
+        if (!blocked) frame(*n, kPanel2, 0);
         else n->pad[0] = n->pad[1] = n->pad[2] = n->pad[3] = 1;  // (the border, which is faded and greyed with the picture)
         if (uri.rfind("data:image/svg+xml", 0) == 0) {
             const std::string svg = dataUriBytes(uri);
@@ -1061,7 +960,7 @@ struct Views {
 
     static NodePtr listing(const std::string& cls, bool blocked, Color border) {
         NodePtr n = row(cls, 14);
-        frame(*n, blocked ? rgb(0x211014) : kPanel, 12, border);
+        frame(*n, blocked ? rgb(0x211014) : kPanel, 0, border);
         pad(*n, 14);
         return n;
     }
@@ -1183,7 +1082,7 @@ struct Views {
     NodePtr mods() const {
         const json& m = at(state, "mods");
         NodePtr n = page("div.page");
-        NodePtr open = button("openMods", {OnCrimson}, kFolder, "Open mods folder", calling("openFolder", {{"which", "mods"}}));
+        NodePtr open = button("openMods", {Plain}, kFolder, "Open mods folder", calling("openFolder", {{"which", "mods"}}));
         n->add(pageHead("Mods", "Browse Modrinth for mods of Minecraft \037" + str(m, "gameVersion") + "\037 and install them into Falcon\xe2\x80\x99s mods folder.", std::move(open)));
         NodePtr stack = column("div.stack", 18);
 
@@ -1275,7 +1174,7 @@ struct Views {
             const std::string id = std::string("loader.") + value;
             NodePtr item = row("option", 0);
             pad(*item, 4, 12);
-            item->background = over(id) ? kBrandBtn : 0;
+            item->background = over(id) ? kBrand : 0;
             item->add(text("", loaderName(value), font(13, kText, 600)));
             NativeUi* target = &ui;
             const std::string chosen = value;
@@ -1304,7 +1203,7 @@ struct Views {
         const json& installed = at(s, "installed");
         NodePtr n = page("div.page");
         n->add(pageHead("Shaders", "Full-screen effects for Falcon: its own native packs and Iris/OptiFine packs from Modrinth.",
-                        button("openShaders", {OnCrimson}, kFolder, "Open shader packs folder", calling("openFolder", {{"which", "shaderpacks"}}))));
+                        button("openShaders", {Plain}, kFolder, "Open shader packs folder", calling("openFolder", {{"which", "shaderpacks"}}))));
         NodePtr stack = column("div.stack", 18);
         NativeUi* target = &ui;
 
@@ -1321,7 +1220,7 @@ struct Views {
             NodePtr b = row(active ? "button.seg-btn.active" : "button.seg-btn", 7);
             b->height = 32;
             pad(*b, 0, 14);
-            frame(*b, ui.fade(id, active ? kBrandBtn : hot ? kPanel2 : 0), 7);
+            frame(*b, ui.fade(id, active ? kBrand : hot ? kPanel2 : 0), 7);
             const Color ink = active ? kWhite : hot ? kText : kMuted;
             b->add(icon(glyph, 15, ink));
             b->add(text("", label, font(13, ink, 600)));
@@ -1408,10 +1307,20 @@ struct Views {
             stack->add(std::move(list));
         }
         const bool empty = online ? ui.shaderHits_.empty() : installed.empty();
+        if (!online && empty && !ui.shadersLoading_ && ui.shadersError_.empty()) {
+            NodePtr none = column("div.empty", 16);
+            none->align = Align::Center;
+            none->justify = Justify::Center;
+            none->background = kPanel;
+            none->height = std::max(240.0f, ui.height_ - 360);
+            none->add(icon(kNavShaders, 48, kBrandDark, true));
+            none->add(text("span", "No shaders installed yet", font(14, kText, 600)));
+            none->add(button("emptyShaders", {Brand}, nullptr, "Open shaders folder", calling("openFolder", {{"which", "shaderpacks"}})));
+            stack->add(std::move(none));
+        }
         if (ui.shadersLoading_) stack->add(status(ui.shaderHits_.empty() ? "Looking on Modrinth\xe2\x80\xa6" : "Loading\xe2\x80\xa6", spinner(16, kMuted)));
-        if (!ui.shadersLoading_ && ui.shadersError_.empty() && empty) {
-            stack->add(status(!online ? "No shader packs installed. Download one from Modrinth or drop a .zip here."
-                                      : "No shader packs found\037" + (ui.shaderField_.text.empty() ? std::string() : " for \xe2\x80\x9c" + ui.shaderField_.text + "\xe2\x80\x9d") + "\037."));
+        if (!ui.shadersLoading_ && ui.shadersError_.empty() && empty && online) {
+            stack->add(status("No shader packs found\037" + (ui.shaderField_.text.empty() ? std::string() : " for \xe2\x80\x9c" + ui.shaderField_.text + "\xe2\x80\x9d") + "\037."));
         }
         if (!ui.shadersLoading_ && online && static_cast<int>(ui.shaderHits_.size()) < ui.shaderTotal_) {
             NodePtr more = buttonRow(14);
@@ -1424,28 +1333,40 @@ struct Views {
     }
 
     // ---- setup and sign-in
-    static NodePtr banner(std::string cls) {
-        NodePtr n = column(std::move(cls));
-        n->background = kCrimson;
+    // The sign-in and setup screens: the picture with the name on the left, the thing to do on the right.
+    NodePtr entrance(NodePtr card) const {
+        NodePtr n = row("main.entrance", 0, Align::Stretch);
+        n->height = ui.height_;
+        NodePtr side = column("div.side");
+        side->width = std::round(ui.width_ * 0.44f);
+        side->shrink = 0;
+        side->align = Align::Start;
+        side->draw = [](Painter& p, const Box& b) { drawPicture(p, Picture::LandscapeSide, b); };
+        NodePtr mark = row("div.brand", 16);
+        pad(*mark, 48);
+        mark->add(picture(Picture::Icon, 56));
+        mark->add(picture(Picture::Wordmark, 30));
+        side->add(std::move(mark));
+        NodePtr right = column("div.main");
+        right->grow = 1;
+        right->basis = 0;
+        right->add(titleBar(false));
+        NodePtr middle = column("div.center");
+        middle->grow = 1;
+        middle->align = Align::Center;
+        middle->justify = Justify::Center;
+        pad(*middle, 0, 0, 44, 0);
+        middle->add(std::move(card));
+        right->add(std::move(middle));
+        n->add(std::move(side));
+        n->add(std::move(right));
         return n;
     }
-    static NodePtr authCard(const std::string& cls) {
-        NodePtr n = column(cls);
-        frame(*n, kPanel, 14, kLine);
-        n->clipChildren = true;
-        n->shadowY = 18, n->shadowBlur = 44, n->shadowColor = rgba(0, 0, 0, 0.42f);
-        pad(*n, 0);
-        return n;
-    }
-    NodePtr entrance(NodePtr stack) const {
-        NodePtr n = page("main.page.centered");
-        pad(*n, 24);
-        n->centerX = false;
-        n->self = Align::Center;
-        n->align = Align::Stretch;
-        n->justify = Justify::Center;
-        n->height = 656;
-        return with(std::move(n), std::move(stack));
+    static NodePtr centeredText(const std::string& cls, const std::string& words, const TextStyle& style, float lineHeight = 0) {
+        NodePtr t = text(cls, words, style, lineHeight);
+        t->textAlign = TextAlign::Center;
+        t->self = Align::Stretch;
+        return t;
     }
 
     NodePtr setup() const {
@@ -1457,23 +1378,11 @@ struct Views {
             ++total;
             if (str(step, "status") == "done" || str(step, "status") == "skipped") ++finished;
         }
-        NodePtr stack = column("div.auth-stack.wide", 14);
-        stack->maxWidth = 560;
-        NodePtr c = authCard("section.setup-card");
-        NodePtr top = row("header.setup-banner", 14);
-        top->background = kCrimson;
-        pad(*top, 20, 22);
-        NodePtr lines = column("div");
-        lines->minWidth = 0;
-        lines->add(text("h1", "Setting up Falcon", font(20, kWhite, 760, -0.4f), 20 * 1.15f));
-        NodePtr words = text("p", !error.empty() ? "Fix what is below and try again." : "This only happens once and takes a few seconds.", font(13, kBand), 13 * 1.55f);
-        words->margin[0] = 2;
-        lines->add(std::move(words));
-        top->add(logo("img", 46, 7, 12, rgb(0x1c0a0e), rgba(255, 255, 255, 0.16f)));
-        top->add(std::move(lines));
-        NodePtr body = column("div.setup-body", 16);
-        pad(*body, 20, 22, 22, 22);
-        body->add(bar(total > 0 ? static_cast<float>(std::lround(100.0 * finished / total)) / 100 : 0));
+        NodePtr body = column("div.setup", 16);
+        body->width = 440;
+        body->add(centeredText("h1", "Setting up", heading(30, kText)));
+        body->add(centeredText("p", !error.empty() ? "Fix what is below and try again." : "This only happens once and takes a few seconds.", font(14, kMuted)));
+        body->add(bar(total > 0 ? static_cast<float>(finished) / static_cast<float>(total) : 0));
         NodePtr list = column("ul.steps", 2);
         for (const json& step : steps) {
             const std::string status_ = str(step, "status"), detail = str(step, "detail");
@@ -1511,84 +1420,54 @@ struct Views {
             list->add(std::move(item));
         }
         body->add(std::move(list));
-        c->add(std::move(top));
-        c->add(std::move(body));
-        stack->add(std::move(c));
-        if (!error.empty()) stack->add(errorCard(error, "setupError", "Retry setup", calling("retrySetup")));
-        return entrance(std::move(stack));
+        if (!error.empty()) body->add(errorCard(error, "setupError", "Retry setup", calling("retrySetup")));
+        return entrance(std::move(body));
     }
 
     NodePtr signin() const {
         const json& auth = at(state, "auth");
         const std::string status_ = str(auth, "status"), message = str(auth, "message");
         const bool waiting = status_ == "waiting", busy = status_ == "working", configured = flag(auth, "configured");
-        NodePtr stack = column("div.auth-stack", 14);
-        stack->maxWidth = 420;
-        NodePtr c = authCard("section.auth-card");
-        NodePtr top = column("header.auth-banner", 12);
-        top->background = kCrimson;
-        top->align = Align::Center;
-        pad(*top, 26, 24, 22, 24);
-        top->add(logo("img.auth-logo", 64, 9, 16, rgb(0x1c0a0e), rgba(255, 255, 255, 0.16f)));
-        NodePtr title = text("h1", waiting ? "Finish in the Microsoft window" : "Sign in to Falcon", font(22, kWhite, 760, -0.44f), 22 * 1.15f);
-        title->textAlign = TextAlign::Center;
-        top->add(std::move(title));
-        NodePtr body = column("div.auth-body", 12);
+        NodePtr body = column("div.card", 20);
+        body->width = 360;
         body->align = Align::Center;
-        pad(*body, 22, 24, 26, 24);
-        const auto centeredText = [](const std::string& cls, const std::string& words, const TextStyle& style, float lineHeight) {
-            NodePtr t = text(cls, words, style, lineHeight);
-            t->textAlign = TextAlign::Center;
-            t->self = Align::Stretch;
-            return t;
-        };
+        body->add(picture(Picture::Icon, 96));
         if (waiting) {
-            body->add(centeredText("p", "Sign in with the account you play Minecraft with. This page continues by itself.", font(13.5f, kText2), 13.5f * 1.55f));
-            NodePtr wait = row("div.auth-wait", 10);
-            wait->margin[0] = 4;
-            wait->add(spinner(18, kText));
-            wait->add(text("", "Waiting for Microsoft\xe2\x80\xa6", font(14, kText, 600)));
-            body->add(std::move(wait));
-            body->add(button("cancelSignIn", {Plain}, nullptr, "Cancel", calling("cancelSignIn")));
+            body->add(centeredText("h1", "Check the window", heading(30, kText)));
+            body->add(centeredText("p", "Finish signing in on the Microsoft page that opened, then come back here.", font(14, kMuted), 14 * 1.6f));
+            ui.animating_ = !ui.frozen;
+            NodePtr spin = blocks(12, -1, ui.now_, ui.frozen);
+            spin->self = Align::Stretch;
+            body->add(std::move(spin));
+            NodePtr cancel = button("cancelSignIn", {Plain, Large}, nullptr, "Cancel", calling("cancelSignIn"));
+            cancel->self = Align::Stretch;
+            body->add(std::move(cancel));
         } else {
-            body->add(centeredText("p", "Falcon needs a Microsoft account that owns Minecraft: Java Edition. A Microsoft window opens for you to sign in; Falcon never sees your password.", font(13.5f, kText2), 13.5f * 1.55f));
-            NodePtr ms = button("signIn", {Microsoft, Normal, busy || !configured}, busy ? kSpinner : kMicrosoftGlyph, busy ? (message.empty() ? "Signing you in\xe2\x80\xa6" : message) : "Sign in with Microsoft", calling("signIn"), busy);
+            body->add(centeredText("h1", "Sign in", heading(30, kText)));
+            body->add(centeredText("p", "Use the Microsoft account that owns Minecraft.", font(14, kMuted)));
+            NodePtr ms = button("signIn", {Microsoft, Normal, busy || !configured}, busy ? kSpinner : nullptr, busy ? (message.empty() ? "Signing you in\xe2\x80\xa6" : message) : "Sign in with Microsoft", calling("signIn"), busy);
             ms->self = Align::Stretch;
-            ms->margin[0] = 4;
             body->add(std::move(ms));
-            if (!busy && !message.empty()) body->add(centeredText("div.auth-note", message, font(12.5f, kAmber), 0));
-            NodePtr fine = row("div.auth-fine", 6);
-            fine->margin[0] = 2;
-            fine->add(icon(kLock, 13, kMuted));
-            fine->add(text("", "Your sign-in is stored encrypted for your Windows user only.", font(12, kMuted)));
-            body->add(std::move(fine));
+            if (!busy && !message.empty()) body->add(centeredText("div.auth-note", message, font(12.5f, kAmber)));
+            body->add(centeredText("p", "You type your password on Microsoft\xe2\x80\x99s own page. Falcon never sees it.", font(14, kMuted), 14 * 1.6f));
         }
-        c->add(std::move(top));
-        c->add(std::move(body));
-        stack->add(std::move(c));
-        if (const json& error = at(auth, "error"); !error.empty()) stack->add(errorCard(error, "authError", "Try again", configured ? calling("signIn") : std::function<void()>()));
-        return entrance(std::move(stack));
+        if (const json& error = at(auth, "error"); !error.empty()) {
+            NodePtr card = errorCard(error, "authError", "Try again", configured ? calling("signIn") : std::function<void()>());
+            card->self = Align::Stretch;
+            body->add(std::move(card));
+        }
+        return entrance(std::move(body));
     }
 
     NodePtr boot() const {
         NodePtr n = column("div.boot", 22);
         n->align = Align::Center;
         n->justify = Justify::Center;
-        n->height = 656;
-        pad(*n, 0, 0, 40, 0);
-        n->add(logo("img", 64, 9, 16, rgb(0x1c0a0e), kLine));
-        NodePtr track = box("div.boot-bar");
-        track->width = 64;
-        track->height = 4;
-        frame(*track, rgb(0x2a151b), 2);
-        const float phase = ui.frozen ? 0.0f : static_cast<float>(std::fmod(ui.now_, 1.1) / 1.1);
+        n->height = ui.height_;
+        n->add(picture(Picture::Icon, 96));
         ui.animating_ = !ui.frozen;
-        track->draw = [phase](Painter& p, const Box& b) {
-            p.save();
-            p.clip(b, 2);
-            p.rect({b.x + (-0.4f + 1.4f * phase * phase * (3 - 2 * phase)) * b.w, b.y, 0.4f * b.w, b.h}, kBrand);
-            p.restore();
-        };
+        NodePtr track = blocks(8, -1, ui.now_, ui.frozen);
+        track->width = 96;
         n->add(std::move(track));
         return n;
     }
@@ -1601,22 +1480,25 @@ void NativeUi::rebuild() {
     const std::string phase = state_.is_object() ? str(state_, "phase") : "";
     NodePtr app = column("div.app");
     app->background = kBg;
-    app->height = 700;
-    app->add(views.titleBar());
+    app->height = height_;
     if (phase == "home") {
+        // The sidebar the whole height of the window; beside it the title bar and the page.
         NodePtr body = row("div.body", 0, Align::Stretch);
-        body->height = 656;
+        body->height = height_;
         body->add(views.sidebar());
+        NodePtr right = column("div.main");
+        right->grow = 1;
+        right->basis = 0;
+        right->add(views.titleBar(true));
         NodePtr content = box("div.content");
-        content->grow = 1;
-        content->basis = 0;
-        content->background = kBg;
+        content->height = height_ - 44;
         content->clipChildren = true;
         // (the scrollbar's 12 pixels are kept free whether or not there is one)
         pad(*content, 0, 12, 0, 0);
         content->add(page_ == "mods" ? views.mods() : page_ == "shaders" ? views.shaders() : page_ == "logs" ? views.logs() : page_ == "settings" ? views.settings() : views.home());
         content->id = "content";
-        body->add(std::move(content));
+        right->add(std::move(content));
+        body->add(std::move(right));
         app->add(std::move(body));
     } else if (phase == "setup") {
         app->add(views.setup());
@@ -1628,11 +1510,11 @@ void NativeUi::rebuild() {
     root_ = std::move(app);
 
     Layout layout(fonts_);
-    layout.run(*root_, 0, 0, 1100, 700);
+    layout.run(*root_, 0, 0, width_, height_);
     // the page's scroll
     scrollMax_ = 0;
     if (phase == "home") {
-        Node& content = *root_->children[1]->children[1];
+        Node& content = *root_->children[0]->children[1]->children[1];
         Node& shown = *content.children[0];
         contentHeight_ = shown.box.h;
         scrollMax_ = std::max(0.0f, contentHeight_ - content.box.h);
@@ -1655,8 +1537,8 @@ void NativeUi::rebuild() {
     overlay_.reset();
     if (phase == "home" && accountOpen_) {
         overlay_ = views.popover();
-        layout.run(*overlay_, 12, 0, 207);
-        shift(*overlay_, 0, 630 - overlay_->box.h);
+        layout.run(*overlay_, 16, 0, 200);
+        shift(*overlay_, 0, height_ - 16 - 64 - 6 - overlay_->box.h);
     } else if (phase == "home" && page_ == "mods" && loaderOpen_) {
         const std::function<const Node*(const Node&)> find = [&](const Node& n) -> const Node* {
             if (n.cls == "select.select") return &n;

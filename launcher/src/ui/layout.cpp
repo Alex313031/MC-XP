@@ -394,10 +394,12 @@ void paintTree(Painter& painter, const Node& node) {
     const Box box = snap(node.box);
     if (node.shadowBlur > 0) painter.shadow(box, node.radius, node.shadowY, node.shadowBlur, node.shadowColor);
     painter.rect(box, node.background, node.radius);
+    if (node.lip > 0) painter.rect({box.x, box.y + box.h - node.lip, box.w, node.lip}, node.lipColor);
     if (node.borderWidth > 0) painter.border(box, node.borderColor, node.borderWidth, node.radius, node.dashed);
     if (node.borderSide[0] > 0) painter.rect({box.x, box.y, box.w, node.borderSide[0]}, node.sideColor);
     if (node.borderSide[1] > 0) painter.rect({box.x + box.w - node.borderSide[1], box.y, node.borderSide[1], box.h}, node.sideColor);
     if (node.borderSide[2] > 0) painter.rect({box.x, box.y + box.h - node.borderSide[2], box.w, node.borderSide[2]}, node.sideColor);
+    if (node.borderSide[3] > 0) painter.rect({box.x, box.y, node.borderSide[3], box.h}, node.sideColor);
     if (node.draw) node.draw(painter, node.box);
     if (node.clipChildren) {
         painter.save();

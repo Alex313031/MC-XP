@@ -26,6 +26,7 @@ struct TextStyle {
     float size = 14;
     int weight = 400;
     bool mono = false;
+    bool heading = false;  // Montserrat, the design's headings; otherwise Inter
     bool arial = false;  // (only the demo mode's made-up SVG icons: a browser's "sans-serif")
     float spacing = 0;  // letter spacing, in pixels
     Color color = 0xffceb9bd;
@@ -60,8 +61,6 @@ private:
 // How the window's surfaces are made for ClearType; free it with sk_surfaceprops_delete.
 sk::SurfaceProps* textProps(bool grey = false);
 
-struct Baked;
-
 // Ends one piece of a sentence that the web page puts together from several (see Fonts::shape).
 inline constexpr char kPiece = '\037';
 
@@ -72,6 +71,7 @@ public:
     sk::Canvas* canvas;
     Fonts& fonts;
 
+    // (Everything is square: the design has no rounded corners, and the radius arguments are not used.)
     void rect(const Box& box, Color color, float radius = 0);
     void border(const Box& box, Color color, float width, float radius, bool dashed = false);
     void shadow(const Box& box, float radius, float offsetY, float blur, Color color);
@@ -87,16 +87,7 @@ public:
 
     // The pixels the canvas draws into (BGRA, one row after the other), for text: it is blended here, not by Skia (see text()).
     void target(void* pixels, int width, int height);
-    // The app's logo, \`box\` rounded by \`radius\`: the browser's own downscaling of it where that was recorded.
-    void logo(const sk::Image* image, const Box& box, float radius);
-    // A small picture the browser drew, recorded over the colour it sits on (false: none for this size and colour).
-    bool recorded(const char* what, const Box& box, float radius);
-
 private:
-    // The pixels the browser drew for something (baked_data.hpp), or nothing: then Skia draws it.
-    const Baked* baked(const std::string& key) const;
-    void composite(const Baked& mask, int x, int y, Color color, bool flipX = false, bool flipY = false);
-    bool bakedRound(const Box& box, Color color, float radius, float border);
     bool blendText(const TextStyle& style, const Glyphs& glyphs, float x, float baseline);
     struct Saved {
         Box clip;

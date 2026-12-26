@@ -118,6 +118,7 @@ struct GlyphPosition {
     X(void, sk_path_delete, (Path*))                                                                                         \
     X(bool, sk_path_parse_svg_string, (Path*, const char*))                                                                  \
     X(FontMgr*, sk_fontmgr_create_default, ())                                                                               \
+    X(Typeface*, sk_fontmgr_create_from_data, (FontMgr*, Data*, int))                                                                                                                                       \
     X(Typeface*, sk_fontmgr_match_family_style, (FontMgr*, const char*, FontStyle*))                                         \
     X(FontStyle*, sk_fontstyle_new, (int, int, int))                                                                         \
     X(void, sk_fontstyle_delete, (FontStyle*))                                                                               \

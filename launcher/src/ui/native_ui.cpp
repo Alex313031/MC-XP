@@ -173,6 +173,8 @@ Color NativeUi::fade(const std::string& id, Color target) {
 }
 
 void NativeUi::paint(void* pixels, int width, int height, float scale) {
+    width_ = static_cast<float>(width) / scale;
+    height_ = static_cast<float>(height) / scale;
     rebuild();
     dirty_ = false;
     const sk::ImageInfo info{nullptr, width, height, 6 /* BGRA */, 1 /* opaque */};
@@ -184,17 +186,17 @@ void NativeUi::paint(void* pixels, int width, int height, float scale) {
     {
         Painter painter(canvas, fonts_);
         if (scale == 1.0f) painter.target(pixels, width, height);
-        sk::sk_canvas_clear(canvas, 0xff0c0708);
+        sk::sk_canvas_clear(canvas, 0xff120809);
         sk::sk_canvas_save(canvas);
         sk::sk_canvas_scale(canvas, scale, scale);
         paintTree(painter, *root_);
         // The page's scrollbar: 12 wide, its thumb inset by 3.
         thumb_ = {};
         if (scrollMax_ > 0) {
-            const float view = 656, length = std::max(30.0f, std::round(view * view / contentHeight_));
-            thumb_ = {1088, 44 + std::round((view - length) * scroll_ / scrollMax_), 12, length};
+            const float view = height_ - 44, length = std::max(30.0f, std::round(view * view / contentHeight_));
+            thumb_ = {width_ - 12, 44 + std::round((view - length) * scroll_ / scrollMax_), 12, length};
             const bool hot = draggingThumb_ || thumb_.contains(mouseX_, mouseY_);
-            painter.rect({thumb_.x + 3, thumb_.y + 3, 6, thumb_.h - 6}, hot ? rgb(0x552a33) : rgb(0x3a1d24), 3);
+            painter.rect({thumb_.x + 3, thumb_.y + 3, 6, thumb_.h - 6}, hot ? rgb(0x6a3a40) : rgb(0x4a2a2e));
         }
         if (overlay_) paintTree(painter, *overlay_);
         if (focusVisible_ && !focused_.empty()) {
@@ -208,13 +210,6 @@ void NativeUi::paint(void* pixels, int width, int height, float scale) {
             const Node* node = overlay_ ? find(*overlay_) : nullptr;
             if (node == nullptr) node = find(*root_);
             if (node != nullptr) painter.outline({node->box.x - 4, node->box.y - 4, node->box.w + 8, node->box.h + 8}, rgb(0xff8d97), 2, node->radius + 4);
-        }
-        // (the page's inset hairline round the window, on the pages with no panels of their own)
-        if (state_.is_object() && state_.value("phase", "") != "home") {
-            const Color hair = rgba(255, 255, 255, 0.06f);  // (the top of it is under the title bar)
-            painter.rect({0, 44, 1, 655}, hair);
-            painter.rect({1099, 44, 1, 655}, hair);
-            painter.rect({0, 699, 1100, 1}, hair);
         }
         sk::sk_canvas_restore(canvas);
     }
@@ -250,7 +245,7 @@ std::string NativeUi::tooltip() const {
 void NativeUi::mouseMove(float x, float y) {
     mouseX_ = x, mouseY_ = y;
     if (draggingThumb_ && thumb_.h > 0) {
-        scroll_ = std::clamp((y - thumbGrab_ - 44) / (656 - thumb_.h) * scrollMax_, 0.0f, scrollMax_);
+        scroll_ = std::clamp((y - thumbGrab_ - 44) / (height_ - 44 - thumb_.h) * scrollMax_, 0.0f, scrollMax_);
         dirty_ = true;
         platform_.redraw();
         return;
@@ -273,13 +268,13 @@ void NativeUi::mouseLeave() {
     platform_.redraw();
 }
 
-bool NativeUi::dragAt(float x, float y) const { return y < 44 && x < 1008 && x >= 0 && y >= 0; }
+bool NativeUi::dragAt(float x, float y) const { return y >= 0 && y < 44 && x >= 0 && x < width_ - 144; }
 
 void NativeUi::mouseDown(float x, float y) {
     mouseMove(x, y);
     focusVisible_ = false;
-    if (thumb_.h > 0 && x >= 1088 && y >= 44) {
-        if (!thumb_.contains(x, y)) scroll_ = std::clamp(scroll_ + (y < thumb_.y ? -590.0f : 590.0f), 0.0f, scrollMax_);
+    if (thumb_.h > 0 && x >= width_ - 12 && y >= 44) {
+        if (!thumb_.contains(x, y)) scroll_ = std::clamp(scroll_ + (y < thumb_.y ? -0.9f : 0.9f) * (height_ - 44), 0.0f, scrollMax_);
         else draggingThumb_ = true, thumbGrab_ = y - thumb_.y;
         platform_.redraw();
         return;
