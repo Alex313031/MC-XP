@@ -37,10 +37,10 @@ jobs:
         run: cmake --preset release -DCMAKE_PREFIX_PATH="$(brew --prefix openssl@3)" -DFALCON_BUILD_LAUNCHER=ON
 
       - name: Build the client
-        run: cmake --build --preset release -j 4
+        run: cmake --build --preset release -j 4 -- -k 0
 
       - name: Build the launcher (the client is embedded in it)
-        run: cmake --build --preset launcher -j 4
+        run: cmake --build --preset launcher -j 4 -- -k 0
 
       - name: Test
         run: cmake --build --preset check -j 4
