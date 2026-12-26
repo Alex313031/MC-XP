@@ -553,6 +553,9 @@ void updateLeafDistances(Tree& tree) {
     // Seven buckets, one per distance: the game's walk hands a leaf to the bucket of the distance it found, and only
     // distances under 7 are ever handed on.
     std::array<std::vector<std::array<int, 3>>, 7> buckets{};
+    // The game's buckets are SETS: a position waits in one only once. As plain lists a dense crown queued the same leaf from
+    // every side at every level, which multiplied into millions of entries (seconds for one tree).
+    std::vector<std::uint8_t> queued(filled.size(), 0);
     for (const auto& p : tree.logs) buckets[0].push_back(p);
     static constexpr int kDirections[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     int distance = 0;
@@ -562,12 +565,14 @@ void updateLeafDistances(Tree& tree) {
         // below, which is why the level is taken out first)
         std::vector<std::array<int, 3>> level = std::move(buckets[distance]);
         buckets[distance].clear();
+        const int levelAt = distance;
         for (const auto& p : level) {
             if (!inside(p[0], p[1], p[2])) continue;
             if (distance != 0) {
                 context.world.set(p[0], p[1], p[2], context.registry.with(context.world.get(p[0], p[1], p[2]), "distance", std::to_string(distance)));
             }
             filled[cell(p[0], p[1], p[2])] = 1;
+            queued[cell(p[0], p[1], p[2])] &= static_cast<std::uint8_t>(~(1u << levelAt));
             for (const auto& dir : kDirections) {
                 const int nx = p[0] + dir[0], ny = p[1] + dir[1], nz = p[2] + dir[2];
                 if (!inside(nx, ny, nz)) continue;
@@ -575,7 +580,10 @@ void updateLeafDistances(Tree& tree) {
                 const int held = distanceOf(context.world.get(nx, ny, nz));
                 if (held < 0) continue;
                 const int next = std::min(held, distance + 1);
-                if (next < 7) buckets[static_cast<std::size_t>(next)].push_back({nx, ny, nz});
+                if (next < 7 && (queued[cell(nx, ny, nz)] & (1u << next)) == 0) {
+                    queued[cell(nx, ny, nz)] |= static_cast<std::uint8_t>(1u << next);
+                    buckets[static_cast<std::size_t>(next)].push_back({nx, ny, nz});
+                }
                 distance = std::min(distance, next);  // (a leaf nearer than this level steps the walk back)
             }
         }
