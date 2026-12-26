@@ -134,6 +134,7 @@ if(WIN32)
 1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/src/launcher.manifest\"
 FALCON_CLIENT RCDATA \"$<TARGET_FILE:falcon_client_licensed>\"
 WEBVIEW2_LOADER RCDATA \"${WV2_LOADER}\"
+FALCON_SYNCH RCDATA \"$<TARGET_FILE:falcon_synch_shim>\"
 FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"
 FALCON_HARFBUZZ RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip\"
 
@@ -163,10 +164,18 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 }
 ")
     set_source_files_properties("${LAUNCHER_RC}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO}")
+        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO};${CMAKE_CURRENT_BINARY_DIR}/api-ms-win-core-synch-l1-2-0.dll")
     # (Its own target so windres gets no -I flags, as with the game's resource file.)
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
     add_dependencies(falcon_launcher_rc falcon_client_licensed falcon_icon)
+
+    # Windows 7: the two functions of Windows 8 that the drawing library imports (src/compat/synch_shim.c).
+    add_library(falcon_synch_shim SHARED EXCLUDE_FROM_ALL src/compat/synch_shim.c)
+    set_target_properties(falcon_synch_shim PROPERTIES PREFIX "" OUTPUT_NAME "api-ms-win-core-synch-l1-2-0")
+    if(MINGW)
+        target_link_options(falcon_synch_shim PRIVATE -static)
+    endif()
+    add_dependencies(falcon_launcher_rc falcon_synch_shim)
 
     # The design's pictures and fonts (assets/), turned into arrays in the program (src/ui/art.hpp).
     set(LAUNCHER_ASSET_SOURCES "")

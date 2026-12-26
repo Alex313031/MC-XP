@@ -1,4 +1,5 @@
 #include "webview_host.hpp"
+#include "dpi.hpp"
 
 #include "com.hpp"
 #include "util.hpp"
@@ -143,7 +144,7 @@ bool WebHost::create() {
     sc.lpszClassName = kSignInClass;
     RegisterClassExW(&sc);
 
-    const UINT dpi = GetDpiForSystem();
+    const UINT dpi = screenDpi();
     // A fixed-size window (the interface is designed for one size) with no system frame at all: no WS_CAPTION, so Windows has no title bar to draw
     // (hiding one with WM_NCCALCSIZE still left Windows' buttons and bar showing on some PCs). The interface draws its own title bar and moves the window.
     const DWORD style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
@@ -355,10 +356,10 @@ void WebHost::openSignIn(std::unique_ptr<SignInRequest> request) {
     win->done = std::move(request->done);
 
     // A fixed-size window of the usual kind (caption and all: it is Microsoft's page, the player should see it is a separate window), centred over the launcher.
-    const UINT dpi = GetDpiForWindow(hwnd_);
+    const UINT dpi = dpiOfWindow(hwnd_);
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     RECT frame{0, 0, MulDiv(480, static_cast<int>(dpi), 96), MulDiv(700, static_cast<int>(dpi), 96)};
-    AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
+    adjustWindowRect(frame, style, dpi);
     const int width = frame.right - frame.left, height = frame.bottom - frame.top;
     RECT owner{};
     GetWindowRect(hwnd_, &owner);

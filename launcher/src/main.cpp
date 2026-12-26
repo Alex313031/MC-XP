@@ -369,19 +369,14 @@ int launcherMain(Instance instance, const Args& args) {
 #endif
 
 #ifdef _WIN32
-    // Microsoft's sign-in page needs the WebView2 runtime. Nearly every PC has it; if this one does not, the player is asked and it is installed first.
-    if (!webView2RuntimeInstalled()) {
-        const int answer = MessageBoxW(nullptr,
-                                       L"Falcon Launcher shows Microsoft's sign-in page with the Microsoft Edge WebView2 runtime, which this PC does not have yet.\n\n"
-                                       L"Install it now? (A small download from Microsoft, nothing else is installed.)",
-                                       L"Falcon Launcher", MB_YESNO | MB_ICONQUESTION);
-        if (answer != IDYES) return 1;
-        SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-        const auto installed = installWebView2Runtime(*http);
-        if (!installed) {
-            MessageBoxW(nullptr, widen(installed.error.message).c_str(), L"Falcon Launcher", MB_ICONERROR);
-            return 1;
-        }
+    // Before the drawing library loads: Windows 7 lacks two functions it imports.
+    if (GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "WaitOnAddress") == nullptr) {
+        const Blob shim = embeddedResource(L"FALCON_SYNCH");
+        const fs::path dll = dataRoot() / "bin" / "api-ms-win-core-synch-l1-2-0.dll";
+        std::error_code ec;
+        fs::create_directories(dll.parent_path(), ec);
+        if (!shim.empty()) writeFileAtomic(dll, std::string_view(reinterpret_cast<const char*>(shim.data), shim.size));
+        if (LoadLibraryW(dll.c_str()) == nullptr) logLine("the Windows 7 stand-in library could not be loaded");
     }
 #endif
 

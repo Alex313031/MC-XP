@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "../dpi.hpp"
 
 #include "../util.hpp"
 #include "native_ui.hpp"
@@ -85,7 +86,7 @@ struct Window::Impl {
         SendMessageW(tip, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&info));
     }
 
-    float scale() const { return static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f; }
+    float scale() const { return static_cast<float>(dpiOfWindow(hwnd)) / 96.0f; }
 
     bool surface() {
         RECT rc{};
