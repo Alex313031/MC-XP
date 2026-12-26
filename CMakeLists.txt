@@ -412,6 +412,7 @@ target_link_libraries(falcon_base
 )
 if(WIN32)
     target_link_libraries(falcon_base PRIVATE user32 psapi dwmapi winmm winhttp)  # message boxes, console attach; memory use; dark title bar; the ownership check
+    include(cmake/legacy_tls.cmake)  # TLS 1.2 where WinHTTP has none (XP)
 elseif(APPLE)
     # A Mac: HTTPS (the ownership check, the session server, skins) and the cryptography of a server in online mode are OpenSSL's (Homebrew's); GLFW brings in the
     # Cocoa, IOKit and CoreVideo frameworks its window needs.

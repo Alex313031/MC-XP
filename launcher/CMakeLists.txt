@@ -86,7 +86,7 @@ target_compile_definitions(falcon_launcher_core PUBLIC
     FALCON_LAUNCHER_VERSION="${PROJECT_VERSION}")
 target_link_libraries(falcon_launcher_core PUBLIC nlohmann_json::nlohmann_json falcon_stb falcon_warnings falcon_core)
 if(WIN32)
-    target_sources(falcon_launcher_core PRIVATE src/http.cpp)  # WinHTTP
+    target_sources(falcon_launcher_core PRIVATE src/http.cpp src/http_posix.cpp)  # WinHTTP, and HTTP over Falcon's own TLS for XP
     target_compile_definitions(falcon_launcher_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     # (wintrust: the Authenticode check of the extracted client and of the WebView2 installer, src/setup.cpp; version: the version of a
     #  launcher file, src/update.cpp)

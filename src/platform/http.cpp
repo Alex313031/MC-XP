@@ -8,11 +8,11 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winhttp.h>
-#else
+#endif
+
 #include "falcon/platform/tls_http.hpp"
 
 #include <cstdlib>
-#endif
 
 namespace falcon {
 
@@ -24,7 +24,14 @@ std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end(
 
 }  // namespace
 
+namespace {
+
+HttpAnswer overOwnTls(const std::string& method, const std::string& host, const std::string& path, const std::string& bearer, const std::string& jsonBody);
+
+}  // namespace
+
 HttpAnswer httpsRequest(const std::string& method, const std::string& host, const std::string& path, const std::string& bearer, const std::string& jsonBody) {
+    if (needsOwnTls()) return overOwnTls(method, host, path, bearer, jsonBody);
     HttpAnswer answer;
     HINTERNET session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (session == nullptr) session = WinHttpOpen(L"Falcon", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -73,10 +80,12 @@ HttpAnswer httpsRequest(const std::string& method, const std::string& host, cons
     return answer;
 }
 
-#else
+#endif
 
-// HTTP/1.1 over OpenSSL (platform/tls_http.cpp), one connection for one request.
-HttpAnswer httpsRequest(const std::string& method, const std::string& host, const std::string& path, const std::string& bearer, const std::string& jsonBody) {
+namespace {
+
+// HTTP/1.1 over a TlsStream, one connection for one request.
+HttpAnswer overOwnTls(const std::string& method, const std::string& host, const std::string& path, const std::string& bearer, const std::string& jsonBody) {
     HttpAnswer answer;
     TlsStream stream;
     if (!stream.connect(host, 443, 5000, 8000, answer.error)) return answer;
@@ -101,6 +110,12 @@ HttpAnswer httpsRequest(const std::string& method, const std::string& host, cons
     return answer;
 }
 
+}  // namespace
+
+#ifndef _WIN32
+HttpAnswer httpsRequest(const std::string& method, const std::string& host, const std::string& path, const std::string& bearer, const std::string& jsonBody) {
+    return overOwnTls(method, host, path, bearer, jsonBody);
+}
 #endif
 
 HttpAnswer httpsRequestPatient(const std::string& method, const std::string& host, const std::string& path, const std::string& bearer, const std::string& jsonBody, int maxWaitSeconds) {

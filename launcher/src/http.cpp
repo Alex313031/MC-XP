@@ -1,5 +1,7 @@
 #include "http.hpp"
 
+#include "falcon/platform/tls_http.hpp"
+
 #include "util.hpp"
 
 #include <windows.h>
@@ -212,6 +214,6 @@ private:
 
 std::unique_ptr<HttpClient> makeWinHttpClient(const std::string& userAgent) { return std::make_unique<WinHttpClient>(userAgent); }
 
-std::unique_ptr<HttpClient> makeSystemHttpClient(const std::string& userAgent) { return makeWinHttpClient(userAgent); }
+std::unique_ptr<HttpClient> makeSystemHttpClient(const std::string& userAgent) { return falcon::needsOwnTls() ? makeSocketHttpClient(userAgent) : makeWinHttpClient(userAgent); }
 
 }  // namespace launcher
