@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/structure_template.hpp"
 
 #include <algorithm>
@@ -87,7 +88,11 @@ std::optional<StructureTemplate> StructureTemplate::read(const std::vector<unsig
 
 std::optional<StructureTemplate> StructureTemplate::readFile(const std::string& dataRoot, const std::string& relativePath) {
     namespace fs = std::filesystem;
-    const fs::path path = fs::path(dataRoot) / "data" / "minecraft" / fs::path(relativePath);
+    // "structure/<id>.nbt": an id with a namespace of its own is that namespace's file.
+    const std::size_t slash = relativePath.find('/');
+    const fs::path path = relativePath.find(':') == std::string::npos || slash == std::string::npos
+                              ? fs::path(dataRoot) / "data" / "minecraft" / fs::path(relativePath)
+                              : dataFile(fs::path(dataRoot) / "data", std::string_view(relativePath).substr(0, slash), std::string_view(relativePath).substr(slash + 1), "");
     std::ifstream file(path, std::ios::binary);
     if (!file) return std::nullopt;
     std::vector<unsigned char> bytes;

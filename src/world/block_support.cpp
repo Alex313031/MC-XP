@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/world/block_support.hpp"
 
 #include <nlohmann/json.hpp>
@@ -22,9 +23,15 @@ std::string stripNamespace(std::string name) {
 }
 
 // The blocks of a block tag, following `#minecraft:other_tag` references.
+// data/minecraft/tags/block/<tag>.json, or the same under the tag's own namespace (a data pack's).
+std::filesystem::path tagFile(const std::filesystem::path& minecraftDir, const std::string& tag) {
+    if (tag.find(':') == std::string::npos) return minecraftDir / (tag + ".json");
+    return worldgen::dataFile(minecraftDir.parent_path().parent_path().parent_path(), "tags/block", tag);
+}
+
 void collectTag(const fs::path& tagDir, const BlockRegistry& registry, const std::string& tag, std::vector<std::uint8_t>& out, std::set<std::string>& seen) {
     if (!seen.insert(tag).second) return;
-    std::ifstream in(tagDir / (tag + ".json"));
+    std::ifstream in(tagFile(tagDir, tag));
     if (!in) return;
     json doc = json::parse(in, nullptr, /*allow_exceptions=*/false);
     if (!doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return;

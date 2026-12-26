@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/world/structures.hpp"
 
 #include "falcon/util/log.hpp"
@@ -50,7 +51,8 @@ void collectBiomes(const std::filesystem::path& tagRoot, const std::string& ref,
     std::string name = ref;
     if (!name.empty() && name[0] == '#') name.erase(0, 1);
     if (name.rfind("minecraft:", 0) == 0) name = name.substr(10);
-    const auto doc = readJson(tagRoot / (name + ".json"));
+    // (tagRoot is data/minecraft/tags/worldgen/biome)
+    const auto doc = readJson(worldgen::dataFile(tagRoot.parent_path().parent_path().parent_path().parent_path(), "tags/worldgen/biome", name));
     if (!doc) return;
     const auto values = doc->find("values");
     if (values == doc->end() || !values->is_array()) return;
@@ -62,7 +64,7 @@ void collectBiomes(const std::filesystem::path& tagRoot, const std::string& ref,
             collectBiomes(tagRoot, entry, out, depth + 1);
             continue;
         }
-        out.push_back(entry.rfind("minecraft:", 0) == 0 ? entry : "minecraft:" + entry);
+        out.push_back(worldgen::fullId(entry));
     }
 }
 
@@ -305,7 +307,7 @@ std::vector<std::string> Structures::readBiomes(const std::string& structure) co
             collectBiomes(tagRoot, ref, names, 0);
             return;
         }
-        names.push_back(ref.rfind("minecraft:", 0) == 0 ? ref : "minecraft:" + ref);
+        names.push_back(worldgen::fullId(ref));
     };
     if (biomes->is_string()) one(biomes->get<std::string>());
     else if (biomes->is_array()) {
@@ -447,7 +449,7 @@ bool Structures::readRings(Rings& rings) const {
                 collectBiomes(tagRoot, ref, names, 0);
                 return;
             }
-            names.push_back(ref.rfind("minecraft:", 0) == 0 ? ref : "minecraft:" + ref);
+            names.push_back(worldgen::fullId(ref));
         };
         if (preferred->is_string()) one(preferred->get<std::string>());
         else if (preferred->is_array()) {

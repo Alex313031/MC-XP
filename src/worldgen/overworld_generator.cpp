@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/overworld_generator.hpp"
 
 #include "falcon/worldgen/beardifier.hpp"
@@ -80,10 +81,33 @@ void preloadGeneratorData(const std::filesystem::path& gameDataDir) {
     BiomeSource::preload(findParameterFile(worldgen, "minecraft:overworld"), BiomeRegistry::load(worldgen / "biome", ignored));
 }
 
+void applyDimensionFile(const std::filesystem::path& gameDataDir, std::string_view dimension, GeneratorOptions& options) {
+    const std::filesystem::path file = dataFile(gameDataDirOf(resolveWorldgenDir(gameDataDir)) / "data", "dimension", dimension);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) return;
+    JsonValue js;
+    std::string error;
+    if (!parseJsonFile(file, js, error)) return;
+    const JsonValue* gen = js.find("generator");
+    const JsonValue* type = gen ? gen->find("type") : nullptr;
+    if (!type || !type->isString() || type->text != "minecraft:noise") return;
+    if (const JsonValue* settings = gen->find("settings"); settings && settings->isString()) options.noiseSettings = settings->text;
+    const JsonValue* source = gen->find("biome_source");
+    const JsonValue* sourceType = source ? source->find("type") : nullptr;
+    if (!sourceType || !sourceType->isString()) return;
+    if (sourceType->text == "minecraft:fixed") {
+        if (const JsonValue* biome = source->find("biome"); biome && biome->isString()) options.singleBiome = biome->text;
+    } else if (sourceType->text == "minecraft:multi_noise") {
+        options.singleBiome.clear();
+        if (source->find("biomes")) options.biomeList = file;
+        else if (const JsonValue* p = source->find("preset"); p && p->isString()) options.biomePreset = p->text;
+    }
+}
+
 bool loadWorldPreset(const std::filesystem::path& gameDataDir, std::string_view preset, GeneratorOptions& out, std::string& error) {
     const std::filesystem::path worldgen = resolveWorldgenDir(gameDataDir);
     JsonValue js;
-    if (!parseJsonFile(worldgen / "world_preset" / (stripNamespace(preset) + ".json"), js, error)) return false;
+    if (!parseJsonFile(worldgenFile(worldgen, "world_preset", preset), js, error)) return false;
     const JsonValue* dims = js.find("dimensions");
     const JsonValue* overworld = dims ? dims->find("minecraft:overworld") : nullptr;
     const JsonValue* gen = overworld ? overworld->find("generator") : nullptr;
@@ -118,6 +142,7 @@ bool loadWorldPreset(const std::filesystem::path& gameDataDir, std::string_view 
         error = "unsupported biome source in world preset";
         return false;
     }
+    applyDimensionFile(gameDataDir, "minecraft:overworld", out);
     return true;
 }
 
@@ -241,7 +266,7 @@ std::unique_ptr<OverworldGenerator> OverworldGenerator::create(const std::filesy
 
     // The noise settings: which rule tree, which spawn target.
     JsonValue settingsJson;
-    if (!parseJsonFile(wg / "noise_settings" / (stripNamespace(options.noiseSettings) + ".json"), settingsJson, error)) return nullptr;
+    if (!parseJsonFile(worldgenFile(wg, "noise_settings", options.noiseSettings), settingsJson, error)) return nullptr;
     std::string ruleName = "minecraft:overworld";
     if (const JsonValue* mr = settingsJson.find("material_rule"); mr && mr->isString()) ruleName = mr->text;
 
@@ -276,6 +301,9 @@ std::unique_ptr<OverworldGenerator> OverworldGenerator::create(const std::filesy
             return nullptr;
         }
         g->biomeSource_ = BiomeSource::createFixed(g->biomeRegistry_, id, seed);
+    } else if (!options.biomeList.empty()) {
+        g->biomeSource_ = BiomeSource::create(options.biomeList, g->biomeRegistry_, *g->router_, seed, error);
+        if (!g->biomeSource_) return nullptr;
     } else if (options.biomePreset == "minecraft:nether") {
         g->biomeSource_ = BiomeSource::createNether(g->biomeRegistry_, *g->router_, seed, error);
         if (!g->biomeSource_) return nullptr;
@@ -549,6 +577,14 @@ void OverworldGenerator::generateDense(int chunkX, int chunkZ, Stage upTo, Dense
 }
 
 // ===============================================================================================================
+Block OverworldGenerator::surfaceBlock(int x, int y, int z, BiomeId biome, int gradX, int gradZ) const {
+    static thread_local MaterialSystem::Workspace* scratch = nullptr;  // (a pointer: see workspace())
+    if (scratch == nullptr) scratch = new MaterialSystem::Workspace();
+    return material_->topBlock(*scratch, x, y, z, biome, seaLevel(), gradX, gradZ);
+}
+
+std::vector<Block> OverworldGenerator::surfaceBlocks() const { return material_->ruleBlocks(); }
+
 int OverworldGenerator::surfaceHeightAt(int x, int z) const {
     const NoiseSettings& s = router_->settings();
     const int maxY = s.minY + s.height - 1;

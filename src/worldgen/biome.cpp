@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/biome.hpp"
 
 #include <mutex>
@@ -181,13 +182,11 @@ std::shared_ptr<const BiomeRegistry> BiomeRegistry::load(const std::filesystem::
     std::string stamp = biomeDir.generic_string();
     std::uintmax_t bytes = 0;
     fs::file_time_type newest{};
-    for (fs::recursive_directory_iterator it(biomeDir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (!it->is_regular_file() || it->path().extension() != ".json") continue;
-        bytes += it->file_size(ec);
-        newest = std::max(newest, it->last_write_time(ec));
-        std::string rel = fs::relative(it->path(), biomeDir, ec).generic_string();
-        rel.resize(rel.size() - 5);  // ".json"
-        files.emplace_back("minecraft:" + rel, it->path());
+    // <data>/minecraft/worldgen/biome: the other namespaces' biomes are beside it (a data pack's own).
+    for (auto& [id, path] : dataFiles(biomeDir.parent_path().parent_path().parent_path(), "worldgen/biome")) {
+        bytes += fs::file_size(path, ec);
+        newest = std::max(newest, fs::last_write_time(path, ec));
+        files.emplace_back(std::move(id), std::move(path));
     }
     if (files.empty()) {
         error = "no biome files in " + biomeDir.string();
@@ -273,6 +272,11 @@ bool readParameter(const JsonValue* v, Parameter& out) {
 
 bool parseParameterList(const JsonValue& json, const BiomeRegistry& registry, ParameterList& out, std::string& error) {
     const JsonValue* biomes = json.find("biomes");
+    if (!biomes) {  // (a dimension file: the list is its generator's biome source)
+        const JsonValue* generator = json.find("generator");
+        const JsonValue* source = generator ? generator->find("biome_source") : nullptr;
+        if (source) biomes = source->find("biomes");
+    }
     if (!biomes || !biomes->isArray()) {
         error = "biome parameter list: \"biomes\" array missing";
         return false;

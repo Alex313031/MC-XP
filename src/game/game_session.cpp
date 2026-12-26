@@ -205,6 +205,7 @@ std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::fil
         falcon::log::line("world preset %s unreadable (%s): using the simple terrain\n", preset, error.c_str());
         return nullptr;
     }
+    options.dataPacks = dataDir.parent_path().filename() == "datapacks";  // (the merged tree of worldDataRoot)
     std::unique_ptr<worldgen::OverworldGenerator> generator = worldgen::OverworldGenerator::create(dataDir, registry, info.seed, error, options);
     if (!generator) {
         falcon::log::line("the world generator could not start (%s): using the simple terrain\n", error.c_str());

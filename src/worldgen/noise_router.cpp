@@ -1,7 +1,9 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/noise_router.hpp"
 
 #include "falcon/worldgen/chunk_fill.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace falcon::worldgen {
@@ -39,7 +41,7 @@ bool blockName(const JsonValue* v, std::string& out) {
 std::unique_ptr<NoiseRouter> NoiseRouter::create(const std::filesystem::path& worldgenDir, std::int64_t seed, std::string& error,
                                                  std::string_view settingsName, const std::vector<std::string>& extraFunctions) {
     JsonValue js;
-    if (!parseJsonFile(worldgenDir / "noise_settings" / (stripNamespace(settingsName) + ".json"), js, error)) return nullptr;
+    if (!parseJsonFile(worldgenFile(worldgenDir, "noise_settings", settingsName), js, error)) return nullptr;
     if (!js.isObject()) {
         error = "noise settings: not an object";
         return nullptr;
@@ -59,6 +61,11 @@ std::unique_ptr<NoiseRouter> NoiseRouter::create(const std::filesystem::path& wo
     if (s.height <= 0 || s.height % 16 != 0 || s.minY % 16 != 0) {
         error = "noise settings: noise.min_y / noise.height must be positive multiples of 16";
         return nullptr;
+    }
+    // (a data pack may ask for more than a world holds, y -64 to 320: what is beyond is cut off)
+    if (const int low = std::max(s.minY, -64), high = std::min(s.minY + s.height, 320); high - low >= 16) {
+        s.minY = low;
+        s.height = (high - low) / 16 * 16;
     }
     if (const JsonValue* sl = js.find("sea_level")) {
         std::int32_t v = 0;
@@ -108,7 +115,9 @@ std::unique_ptr<NoiseRouter> NoiseRouter::create(const std::filesystem::path& wo
     }
     std::vector<std::pair<std::string, int>> extras;
     for (const std::string& ref : extraFunctions) {
-        const int id = builder.addRef(ref);
+        JsonValue written;  // (not an id: the function itself, see material_compiler.hpp)
+        std::string ignored;
+        const int id = parseJson(ref, written, ignored) && !written.isString() ? builder.addJson(written) : builder.addRef(ref);
         if (id < 0) {
             error = ref + ": " + builder.error();
             return nullptr;

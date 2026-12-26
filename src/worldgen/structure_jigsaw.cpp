@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/structure_jigsaw.hpp"
 
 #include "falcon/util/log.hpp"
@@ -196,7 +197,7 @@ struct Pool {
 
 Pool loadPool(const std::string& dataRoot, const std::string& name) {
     Pool pool;
-    const auto doc = readJson(fs::path(dataRoot) / "data" / "minecraft" / "worldgen" / "template_pool" / (pathOf(name) + ".json"));
+    const auto doc = readJson(dataFile(fs::path(dataRoot) / "data", "worldgen/template_pool", pathOf(name)));
     if (!doc) return pool;
     for (const json& entry : doc->value("elements", json::array())) {
         const int weight = entry.value("weight", 1);
@@ -395,7 +396,7 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
         if (!element.processorsName.empty()) {
             auto it = processorLists.find(element.processorsName);
             if (it == processorLists.end()) {
-                const auto doc = readJson(fs::path(dataRoot) / "data" / "minecraft" / "worldgen" / "processor_list" / (element.processorsName + ".json"));
+                const auto doc = readJson(dataFile(fs::path(dataRoot) / "data", "worldgen/processor_list", element.processorsName));
                 it = processorLists.emplace(element.processorsName, doc ? loadProcessors(*doc, registry, dataRoot) : Processors{}).first;
             }
             return it->second;
@@ -564,7 +565,7 @@ JigsawResult buildJigsaw(const JigsawSpec& spec, const std::string& dataRoot, co
 }  // namespace
 
 std::optional<JigsawSpec> readJigsawSpec(const std::string& dataRoot, const std::string& structureName) {
-    const auto doc = readJson(fs::path(dataRoot) / "data" / "minecraft" / "worldgen" / "structure" / (pathOf(structureName) + ".json"));
+    const auto doc = readJson(dataFile(fs::path(dataRoot) / "data", "worldgen/structure", pathOf(structureName)));
     if (!doc) return std::nullopt;
     if (pathOf(doc->value("type", std::string{})) != "jigsaw") return std::nullopt;
     JigsawSpec spec;
