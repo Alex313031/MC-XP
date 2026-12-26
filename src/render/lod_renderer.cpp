@@ -538,14 +538,72 @@ std::pair<float, float> LodRenderer::fogRange(int radiusChunks, int nearChunks) 
     return {start, end};
 }
 
-LodRenderer::LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models)
+// The columns of a data pack's sky islands. A chunk's columns are what it and the eight round it put there, and each chunk's own features are run once.
+struct LodRenderer::Islands {
+    struct Span {
+        std::int16_t top = -1, bottom = 0;  // (top -1: no island over this column)
+    };
+    using Blocks = std::vector<std::array<int, 3>>;
+    using Spans = std::array<Span, 256>;
+    IslandSource source;
+    std::mutex mutex;
+    std::unordered_map<std::uint64_t, std::shared_ptr<const Blocks>> made;
+    std::unordered_map<std::uint64_t, std::shared_ptr<const Spans>> columns;
+
+    static std::uint64_t key(int x, int z) { return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z); }
+
+    std::shared_ptr<const Blocks> blocksOf(int cx, int cz) {
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            if (const auto it = made.find(key(cx, cz)); it != made.end()) return it->second;
+        }
+        auto blocks = std::make_shared<Blocks>();
+        source(cx, cz, *blocks);  // (outside the lock: two threads may make the same one, which gives the same answer)
+        const std::lock_guard<std::mutex> lock(mutex);
+        return made.emplace(key(cx, cz), std::move(blocks)).first->second;
+    }
+
+    Span at(int x, int z) {
+        const int cx = x >> 4, cz = z >> 4;
+        std::shared_ptr<const Spans> spans;
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            if (const auto it = columns.find(key(cx, cz)); it != columns.end()) spans = it->second;
+        }
+        if (!spans) {
+            auto fresh = std::make_shared<Spans>();
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    for (const auto& b : *blocksOf(cx + dx, cz + dz)) {
+                        if ((b[0] >> 4) != cx || (b[2] >> 4) != cz) continue;
+                        Span& span = (*fresh)[static_cast<std::size_t>((b[2] & 15) * 16 + (b[0] & 15))];
+                        if (span.top < 0) span.top = span.bottom = static_cast<std::int16_t>(b[1]);
+                        span.top = std::max<std::int16_t>(span.top, static_cast<std::int16_t>(b[1]));
+                        span.bottom = std::min<std::int16_t>(span.bottom, static_cast<std::int16_t>(b[1]));
+                    }
+                }
+            }
+            const std::lock_guard<std::mutex> lock(mutex);
+            spans = columns.emplace(key(cx, cz), std::move(fresh)).first->second;
+        }
+        return (*spans)[static_cast<std::size_t>((z & 15) * 16 + (x & 15))];
+    }
+};
+
+void LodRenderer::setIslands(IslandSource source) {
+    islands_ = std::make_shared<Islands>();
+    islands_->source = std::move(source);
+}
+
+LodRenderer::LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models,
+                         std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers)
     : dimension_([&generator] {
           const std::string& n = generator->options().noiseSettings;
           return n.find("nether") != std::string::npos ? 1 : n.find("end") != std::string::npos ? 2 : 0;
       }()),
       surface_(std::make_shared<const worldgen::LodSurface>(
           std::move(generator), std::move(trees),
-          worldgen::LodColourMaps{[&models](float t, float d) { return models.grassColor(t, d); }, [&models](float t, float d) { return models.foliageColor(t, d); }}, seed)),
+          worldgen::LodColourMaps{[&models](float t, float d) { return models.grassColor(t, d); }, [&models](float t, float d) { return models.foliageColor(t, d); }, std::move(layers)}, seed)),
       pool_(pool),
       shared_(std::make_shared<Shared>()),
       models_(models),
@@ -726,7 +784,7 @@ void LodRenderer::select(double camX, double camZ, double nearBlocks, double max
 // A tile as columns: for every cell a flat top, and a wall wherever the next cell is lower (walls between the cells of a tile are made by the higher one, so none is made
 // twice); a run of cells with the same top, picture and tint is one quad, so flat country (the sea above all) is a few quads. The edge of the tile also gets a wall that hangs a
 // good way under it whatever its neighbour is, which hides the gaps where it meets a tile of another level (their cells do not line up).
-std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth) {
+std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth, bool floatingIslands) {
     std::vector<Vertex> out;
     out.reserve(2048);
     // Diagnostic: paint what each column was made from (real red, predicted blue) instead of its texture/tint, so a
@@ -860,7 +918,7 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
     };
     // How far a tile's edge wall hangs: the next tile is sampled at its own cells, and between spikes its ground can be far lower than the ring here says.
     // (The End's islands float over nothing: theirs end at the island's underside.)
-    const bool islands = textures.stone == textures.endStone;
+    const bool islands = floatingIslands || textures.stone == textures.endStone;
     const int skirt = islands ? std::min(2 * cell + 4, 48) : std::min(2 * cell + 64, 320);
     // The shade of each way a face looks, as the game gives its blocks: up 1, north and south 0.8, east and west 0.6.
     const auto shaded = [](const Colour& rgb, float shade) {
@@ -1152,7 +1210,7 @@ std::vector<LodRenderer::Vertex> LodRenderer::buildColumns(const worldgen::LodGr
     if (islands) {
         const Colour under{150, 150, 150};
         const Colour side{170, 170, 170};
-        const std::uint16_t stone = textures.endStone;
+        const std::uint16_t stone = textures.stone;
         for (int j = 0; j < kCells; ++j) {
             for (int i = 0; i < kCells;) {
                 if (isEmpty(i, j)) {
@@ -1778,7 +1836,7 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
     // One job for the whole tile. Splitting it into bands of rows made every band read again the sample rows its neighbour had read (the sparse grid of exact heights, the
     // preliminary surface, the grid points of the density), which cost about as much again as the tile itself; with many tiles waiting, every thread has one of its own anyway.
     {
-        pool_.submit(static_cast<float>(priority), [surface = surface_, shared = shared_, textures = textures_, build, mode, first = 0, last = side] {
+        pool_.submit(static_cast<float>(priority), [surface = surface_, islands = islands_, shared = shared_, textures = textures_, build, mode, first = 0, last = side] {
             const bool live = shared->epoch.load() == build->epoch;
             if (live) {
                 const auto started = std::chrono::steady_clock::now();
@@ -1854,7 +1912,48 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                     // The visible path uses the column surface mesher: it preserves the sampled block
                     // bands and produces one top/wall surface per cell without inventing a filled voxel
                     // volume between sparse LOD samples.
+                    // A data pack's sky islands are a second layer over the first, meshed as the End's are, with their undersides. A column read from real
+                    // chunks holds the island in one piece with whatever is below it (it would be drawn as a cliff down to the sea), so it moves up to
+                    // that layer and the ground under it is predicted.
+                    worldgen::LodGrid sky;
+                    bool any = false;
+                    if (islands && build->cell <= 16) {
+                        sky = build->grid;
+                        for (std::size_t n = 0; n < sky.columns.size(); ++n) {
+                            const int gi = static_cast<int>(n % static_cast<std::size_t>(sky.side)), gj = static_cast<int>(n / static_cast<std::size_t>(sky.side));
+                            const int wx = build->originX + (gi - 1) * build->cell + build->cell / 2;
+                            const int wz = build->originZ + (gj - 1) * build->cell + build->cell / 2;
+                            const worldgen::LodColumn held = sky.columns[n];
+                            sky.columns[n] = worldgen::LodColumn{};
+                            sky.columns[n].empty = true;
+                            const Islands::Span span = islands->at(wx, wz);
+                            if (held.real) {
+                                // Part of an island: inside its span, or (what hangs off its rim, which the island feature alone does not make) far
+                                // above any ground the noise has there.
+                                const bool inSpan = span.top >= 0 && held.height > span.bottom;
+                                if (!inSpan && held.height < 150) continue;
+                                const worldgen::LodColumn ground = surface->column(wx, wz, worldgen::LodPredictor::Density);
+                                if (!inSpan && held.height < ground.height + 40) continue;
+                                sky.columns[n] = held;
+                                sky.columns[n].bottom = static_cast<std::int16_t>(inSpan ? span.bottom : held.height - 4);
+                                build->grid.columns[n] = ground;
+                            } else {
+                                if (span.top < 0) continue;
+                                sky.columns[n] = surface->islandColumn(wx, wz, span.top, span.bottom);
+                            }
+                            any = true;
+                        }
+                    }
                     r.vertices = buildColumns(build->grid, build->cell, textures, r.minY, r.maxY, build->smooth);
+                    if (any) {
+                        float low = 0.0f, high = 0.0f;
+                        const std::vector<Vertex> more = buildColumns(sky, build->cell, textures, low, high, build->smooth, true);
+                        if (!more.empty()) {
+                            r.minY = r.vertices.empty() ? low : std::min(r.minY, low);
+                            r.maxY = r.vertices.empty() ? high : std::max(r.maxY, high);
+                            r.vertices.insert(r.vertices.end(), more.begin(), more.end());
+                        }
+                    }
                     r.faces = groupByFace(r.vertices);
                 } catch (const std::exception&) {
                     r.vertices.clear();

@@ -7,6 +7,8 @@
 #include "falcon/worldgen/lod_real.hpp"
 #include "falcon/worldgen/overworld_generator.hpp"
 
+#include <utility>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -38,6 +40,8 @@ enum class LodGround : std::uint8_t { Grass, Sand, Terracotta, Snow, Stone, Myce
 // The game's colour maps (the grass and the foliage picture of the resource pack), asked by temperature and downfall for 0xRRGGBB; empty: the corners of the maps, interpolated.
 struct LodColourMaps {
     std::function<std::uint32_t(float, float)> grass, foliage;
+    // The pictures of a block's top and side (layers of the block texture array), for the ground a data pack's rules name.
+    std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers;
 };
 
 // The runs of material a column keeps, from its surface down, so that the wall of a cliff is built from the column's
@@ -120,6 +124,8 @@ public:
     // One column of a real chunk summary as the renderer's LodColumn (worldgen/lod_real.hpp): the same fields the
     // predicted columns have, with the real block, height, water/ice/snow/tree, biome tint and light. False for an
     // all-air column, which the caller leaves predicted.
+    // A column of a floating island (the features make it, not the noise): `top` is its highest block, `bottom` its lowest.
+    [[nodiscard]] LodColumn islandColumn(int x, int z, int top, int bottom) const;
     [[nodiscard]] int endHeight(int x, int z, int* bottom = nullptr) const;  // the End's top (and underside), from cached columns of its noise grid
     // The End's chorus plants over a grid just made (the nearer cells only): each cell takes the tallest plant standing in it, as the runs of its column.
     void addChorus(LodGrid& grid, int originX, int originZ, int cell, int cells, std::uint16_t plantLayer, std::uint16_t flowerLayer) const;
@@ -136,6 +142,8 @@ public:
 
 private:
     using Kind = LodGround;
+    void packGround(LodColumn& out, int x, int z, int floor, BiomeId biome) const;
+    std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers_;
     struct Look {
         Kind kind = Kind::Grass;
         float temperature = 0.5f;

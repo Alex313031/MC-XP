@@ -92,7 +92,8 @@ public:
     // `trees`: what each biome grows, by biome id (Decorator::treeFacts), so that forests are drawn; `seed`: the world's, which scatters the far crowns. (The chunks' own
     // trees are the game's placed features; the far crowns are this client's approximation of them, not their positions.)
     // `models` has the pictures (and the colour maps) the faces are drawn with.
-    LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models);
+    LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models,
+                std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers = {});
     ~LodRenderer();
     LodRenderer(const LodRenderer&) = delete;
     LodRenderer& operator=(const LodRenderer&) = delete;
@@ -185,7 +186,10 @@ public:
     static constexpr std::uint8_t kFlatPictureBit = 32;
     static constexpr int kAoShift = 6;
     // The columns of a tile as vertices (four to a quad), and the lowest and highest y among them. (Public for the tests.)
-    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth = true);
+    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth = true, bool floatingIslands = false);
+    // The blocks one chunk's island features make (world/features.hpp), for a data pack's sky islands. Set before the first tile is asked for.
+    using IslandSource = std::function<void(int chunkX, int chunkZ, std::vector<std::array<int, 3>>& blocks)>;
+    void setIslands(IslandSource source);
     // The same tile as full 3D voxel sections (solid/water cells over the tile's vertical range), greedy-meshed face by face.
     [[nodiscard]] static std::vector<Vertex> buildVoxels(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY);
     // Puts the quads in the order of the way they look (tops, north, south, west, east), so that the ways the camera cannot see are left out of the draw.
@@ -311,6 +315,8 @@ private:
 
     int dimension_ = 0;  // 0 Overworld, 1 Nether, 2 End: which ground the predicted columns are drawn as
     std::shared_ptr<const worldgen::LodSurface> surface_;
+    struct Islands;  // what the island features have made, kept a chunk at a time
+    std::shared_ptr<Islands> islands_;
     PriorityPool& pool_;
     std::shared_ptr<Shared> shared_;
     LodSettings settings_;

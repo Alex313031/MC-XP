@@ -1462,7 +1462,36 @@ void WorldRenderer::setLods(const LodSettings& settings) {
             trees.resize(overworld_->biomes().size());
             for (std::size_t i = 0; i < trees.size(); ++i) trees[i] = decorator_->treeFacts(static_cast<worldgen::BiomeId>(i));
         }
-        lod_ = std::make_unique<LodRenderer>(overworld_, std::move(trees), overworld_->seed(), pool_, models_);
+        // A data pack's ground is drawn with the blocks its own surface rules name: their pictures are looked up here, on this
+        // thread, and the LOD workers only read the table.
+        std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers;
+        if (overworld_->options().dataPacks) {
+            worldgen::LodChunkSummary probe{};
+            auto table = std::make_shared<std::unordered_map<std::uint16_t, std::pair<std::uint16_t, std::uint16_t>>>();
+            for (const Block block : overworld_->surfaceBlocks()) {
+                for (worldgen::LodRealColumn& column : probe.columns) column = {};
+                worldgen::LodRealColumn& one = *std::begin(probe.columns);
+                one.topBlock = static_cast<std::uint16_t>(stateId(block));
+                resolveLodLayers(probe, models_);
+                (*table)[one.topBlock] = {one.topLayer, one.sideLayer};
+            }
+            layers = [table](Block block) {
+                const auto it = table->find(static_cast<std::uint16_t>(stateId(block)));
+                return it != table->end() ? it->second : std::pair<std::uint16_t, std::uint16_t>{};
+            };
+        }
+        lod_ = std::make_unique<LodRenderer>(overworld_, std::move(trees), overworld_->seed(), pool_, models_, std::move(layers));
+        if (decorator_ && overworld_->options().dataPacks) {
+            const std::shared_ptr<const Features> features = decorator_->featureTable();
+            if (features && features->hasSkyIslands()) {
+                lod_->setIslands([features](int chunkX, int chunkZ, std::vector<std::array<int, 3>>& blocks) {
+                    std::vector<Features::Write> writes;
+                    features->skyIslands(chunkX, chunkZ, writes);
+                    blocks.reserve(writes.size());
+                    for (const Features::Write& w : writes) blocks.push_back({w.x, w.y, w.z});
+                });
+            }
+        }
     }
     if (lod_) lod_->setSettings(lodSettings_);
     if (lod_) lod_->setSmoothLighting(smoothLighting_);
