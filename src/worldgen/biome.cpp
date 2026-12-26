@@ -199,7 +199,7 @@ std::shared_ptr<const BiomeRegistry> BiomeRegistry::load(const std::filesystem::
     }
     std::sort(files.begin(), files.end());
     // Every dimension of every world reads the same files, so what was parsed last is kept for as long as they stay as they were.
-    stamp += '|' + std::to_string(files.size()) + '|' + std::to_string(bytes) + '|' + std::to_string(newest.time_since_epoch().count());
+    stamp += '|' + std::to_string(files.size()) + '|' + std::to_string(bytes) + '|' + std::to_string(static_cast<long long>(newest.time_since_epoch().count()));
     static std::mutex mutex;  // (held while parsing: a world opened while the menu is still reading ahead waits for that read)
     static std::string cachedStamp;
     static std::shared_ptr<const BiomeRegistry> cached;
@@ -698,7 +698,7 @@ std::shared_ptr<const ParameterData> parameterData(const std::filesystem::path& 
     std::error_code ec;
     const std::uintmax_t bytes = std::filesystem::file_size(file, ec);
     const auto written = std::filesystem::last_write_time(file, ec);
-    const std::string stamp = file.generic_string() + '|' + std::to_string(bytes) + '|' + std::to_string(written.time_since_epoch().count());
+    const std::string stamp = file.generic_string() + '|' + std::to_string(bytes) + '|' + std::to_string(static_cast<long long>(written.time_since_epoch().count()));
     static std::mutex mutex;
     static std::vector<std::shared_ptr<const ParameterData>> cache;
     const std::lock_guard<std::mutex> lock(mutex);
