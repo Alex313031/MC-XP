@@ -30,9 +30,16 @@ struct SpeleothemBlocks {
 };
 
 SpeleothemBlocks readSpeleothemBlocks(Context& context, const nlohmann::json& config) {
+    // A block here is a name, or a written-out state (a data pack's way).
+    const auto nameOf = [&config](const char* key) {
+        const auto held = config.find(key);
+        if (held == config.end()) return std::string();
+        if (held->is_string()) return held->get<std::string>();
+        return held->is_object() ? held->value("id", held->value("Name", std::string())) : std::string();
+    };
     SpeleothemBlocks out;
-    out.base = blockNamed(context, config.value("base_block", std::string()));
-    out.pointed = blockNamed(context, config.value("pointed_block", std::string()));
+    out.base = blockNamed(context, nameOf("base_block"));
+    out.pointed = blockNamed(context, nameOf("pointed_block"));
     out.water = blockNamed(context, "minecraft:water");
     out.lava = blockNamed(context, "minecraft:lava");
     const auto replaceableJson = config.find("replaceable_blocks");

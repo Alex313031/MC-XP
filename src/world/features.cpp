@@ -1,10 +1,15 @@
+#include "falcon/util/log.hpp"
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/world/features.hpp"
 
 #include "feature_kinds_internal.hpp"
 
 #include "falcon/world/block_support.hpp"
 #include "falcon/world/block_tags.hpp"
+#include "falcon/worldgen/json_tree.hpp"
 #include "falcon/worldgen/legacy_noise.hpp"
+#include "falcon/worldgen/noise.hpp"
+#include "falcon/worldgen/random.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +20,8 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <string_view>
 #include <unordered_map>
@@ -76,7 +83,7 @@ std::string withoutNamespace(std::string_view id) {
 std::string withNamespace(std::string_view id) {
     std::string out(id);
     if (out.empty()) return out;
-    if (out.rfind("minecraft:", 0) == 0) return out;
+    if (out.find(':') != std::string::npos) return out;  // (a data pack's ids keep their own)
     return "minecraft:" + out;
 }
 
@@ -245,6 +252,58 @@ Block stateFromJson(const nlohmann::json& entry, const BlockRegistry& registry, 
 
 namespace {
 
+// Where the block being asked for goes: the noise providers answer by the place (plain ints: nothing to initialise per thread).
+thread_local int g_providerAt[3] = {0, 0, 0};
+
+Block blockOfState(const nlohmann::json& entry, const BlockRegistry& registry);
+
+// NoiseBasedStateProvider: a NormalNoise of the provider's own seed, made once a node.
+struct ProviderNoise {
+    std::unique_ptr<worldgen::NormalNoise> noise;
+    float scale = 1.0f;
+    [[nodiscard]] float at(int dx, int dz) const {
+        return noise ? noise->get(static_cast<double>(static_cast<float>(g_providerAt[0] + dx) * scale), static_cast<double>(static_cast<float>(g_providerAt[1]) * scale),
+                                  static_cast<double>(static_cast<float>(g_providerAt[2] + dz) * scale))
+                     : 0.0f;
+    }
+};
+
+const ProviderNoise& providerNoise(const nlohmann::json& entry, const char* parameters, const char* scale) {
+    static std::mutex mutex;
+    static std::map<std::string, std::unique_ptr<ProviderNoise>> made;  // (by what it is made of: the same text is the same noise)
+    // Asked for every block a feature places: a thread remembers the node it asked for, so the text is only built once.
+    thread_local std::map<std::pair<const void*, const char*>, const ProviderNoise*> known;
+    thread_local std::uint64_t epoch = 0;
+    if (epoch != dataEpoch()) known.clear(), epoch = dataEpoch();
+    const ProviderNoise*& remembered = known[{&entry, parameters}];
+    if (remembered != nullptr) return *remembered;
+    const auto found = entry.find(parameters);
+    const std::string text = found == entry.end() ? std::string() : found->dump();
+    const std::string key = text + '|' + std::to_string(entry.value("seed", std::int64_t{0})) + '|' + std::to_string(entry.value(scale, 1.0f));
+    const std::lock_guard<std::mutex> lock(mutex);
+    std::unique_ptr<ProviderNoise>& slot = made[key];
+    if (slot) return *(remembered = slot.get());
+    slot = std::make_unique<ProviderNoise>();
+    slot->scale = entry.value(scale, 1.0f);
+    worldgen::JsonValue json;
+    worldgen::NoiseParameters params;
+    std::string error;
+    if (worldgen::parseJson(text, json, error) && worldgen::parseNoiseParameters(json, params, error)) {
+        worldgen::LegacyRandomSource source(entry.value("seed", std::int64_t{0}));
+        slot->noise = std::make_unique<worldgen::NormalNoise>(worldgen::NormalNoise::create(source, params));
+    } else {
+        falcon::log::line("a block provider's noise cannot be read: %s\n", error.c_str());
+    }
+    return *(remembered = slot.get());
+}
+
+// NoiseProvider.getRandomState: the list's entry the noise points at.
+const nlohmann::json* byNoise(const nlohmann::json& list, float value) {
+    if (!list.is_array() || list.empty()) return nullptr;
+    const float d = std::clamp((1.0f + value) / 2.0f, 0.0f, 0.9999f);
+    return &list[static_cast<std::size_t>(d * static_cast<float>(list.size()))];
+}
+
 std::atomic<std::uint64_t> g_dataEpoch{1};
 
 // The plain (no provider type: nothing to draw, nothing to test) states of the loaded table, resolved once a node.
@@ -265,7 +324,36 @@ bool plainStateNode(const nlohmann::json& entry) {
     return type == entry.end() || !type->is_string() || type->get_ref<const std::string&>().empty();
 }
 
+// A written-out state: {"id": ..., "properties": {...}} (26.x) or {"Name": ..., "Properties": {...}}.
+Block blockOfState(const nlohmann::json& entry, const BlockRegistry& registry) {
+    std::string text;
+    for (const char* key : {"id", "Name", "state"}) {
+        if (const auto held = entry.find(key); held != entry.end() && held->is_string() && text.empty()) text = held->get<std::string>();
+    }
+    const nlohmann::json* props = nullptr;
+    for (const char* key : {"properties", "Properties"}) {
+        if (const auto held = entry.find(key); held != entry.end() && held->is_object()) props = &*held;
+    }
+    if (props != nullptr && !props->empty()) {
+        text += '[';
+        bool first = true;
+        for (auto it = props->begin(); it != props->end(); ++it) {
+            if (!first) text += ',';
+            first = false;
+            text += it.key() + "=" + (it.value().is_string() ? it.value().get<std::string>() : it.value().dump());
+        }
+        text += ']';
+    }
+    return registry.parse(text).value_or(Block::Air);
+}
+
 }  // namespace
+
+void setProviderPosition(int x, int y, int z) {
+    g_providerAt[0] = x;
+    g_providerAt[1] = y;
+    g_providerAt[2] = z;
+}
 
 std::uint64_t dataEpoch() { return g_dataEpoch.load(std::memory_order_relaxed); }
 void bumpDataEpoch() { g_dataEpoch.fetch_add(1, std::memory_order_relaxed); }
@@ -285,6 +373,41 @@ Block stateFromJson(const nlohmann::json& entry, const BlockRegistry& registry, 
         if (entry.is_string()) return registry.parse(entry.get<std::string>()).value_or(Block::Air);
         if (!entry.is_object()) return Block::Air;
         const std::string type = entry.value("type", std::string());
+        const auto states = entry.find("states");
+        const auto chosen = [&](const nlohmann::json* state) { return state != nullptr ? stateFromJson(*state, registry, random) : Block::Air; };
+        if ((type == "minecraft:noise" || type == "minecraft:noise_provider") && states != entry.end()) {
+            return chosen(byNoise(*states, providerNoise(entry, "noise", "scale").at(0, 0)));
+        }
+        if ((type == "minecraft:dual_noise" || type == "minecraft:dual_noise_provider") && states != entry.end()) {
+            // DualNoiseProvider: a slow noise says how many of the states are in play and which, the other picks among those.
+            const ProviderNoise& slow = providerNoise(entry, "slow_noise", "slow_scale");
+            int low = 1, high = 1;
+            if (const auto variety = entry.find("variety"); variety != entry.end()) {
+                if (variety->is_array() && variety->size() == 2) low = (*variety)[0].get<int>(), high = (*variety)[1].get<int>();
+                else if (variety->is_object()) low = variety->value("min_inclusive", 1), high = variety->value("max_inclusive", 1);
+            }
+            const double part = std::clamp((static_cast<double>(slow.at(0, 0)) + 1.0) / 2.0, 0.0, 1.0);
+            const int count = static_cast<int>(static_cast<double>(low) + part * static_cast<double>(high + 1 - low));
+            nlohmann::json inPlay = nlohmann::json::array();
+            for (int j = 0; j < count; ++j) {
+                if (const nlohmann::json* state = byNoise(*states, slow.at(j * 54545, j * 34234))) inPlay.push_back(*state);
+            }
+            const nlohmann::json* pick = byNoise(inPlay, providerNoise(entry, "noise", "scale").at(0, 0));
+            if (pick == nullptr) return Block::Air;
+            const nlohmann::json copy = *pick;  // (a passing list: nothing may be remembered by its address)
+            return copy.is_string() ? registry.parse(copy.get<std::string>()).value_or(Block::Air) : blockOfState(copy, registry);
+        }
+        if (type == "minecraft:noise_threshold" || type == "minecraft:noise_threshold_provider") {
+            const auto from = [&](const char* key) -> Block {
+                const auto list = entry.find(key);
+                if (list == entry.end() || !list->is_array() || list->empty()) return Block::Air;
+                return stateFromJson((*list)[static_cast<std::size_t>(random.nextInt(static_cast<int>(list->size())))], registry, random);
+            };
+            if (providerNoise(entry, "noise", "scale").at(0, 0) < entry.value("threshold", 0.0f)) return from("low_states");
+            if (random.nextFloat() < entry.value("high_chance", 0.0f)) return from("high_states");
+            const auto fallback = entry.find("default_state");
+            return fallback == entry.end() ? Block::Air : stateFromJson(*fallback, registry, random);
+        }
         if (type == "minecraft:weighted_state_provider" || type == "minecraft:weighted") {
             const auto entries = entry.find("entries");
             int total = 0;
@@ -328,30 +451,14 @@ Block stateFromJson(const nlohmann::json& entry, const BlockRegistry& registry, 
         // A plain state: {"id": ..., "properties": {...}} (26.x) or {"Name": ..., "Properties": {...}}.
         std::string name = entry.value("id", std::string());
         if (name.empty()) name = entry.value("Name", std::string());
-        if (name.empty()) name = entry.value("state", std::string());
+        if (const auto held = entry.find("state"); name.empty() && held != entry.end() && held->is_string()) name = held->get<std::string>();
         if (name.empty()) {
             // (to_place sometimes holds the state object itself under "state")
             const auto state = entry.find("state");
             if (state != entry.end() && state->is_object()) return stateFromJson(*state, registry, random);
             return Block::Air;
         }
-        std::string text = name;
-        const nlohmann::json* props = nullptr;
-        const auto p = entry.find("properties");
-        if (p != entry.end() && p->is_object()) props = &*p;
-        const auto capP = entry.find("Properties");
-        if (capP != entry.end() && capP->is_object()) props = &*capP;
-        if (props != nullptr && !props->empty()) {
-            text += '[';
-            bool first = true;
-            for (auto it = props->begin(); it != props->end(); ++it) {
-                if (!first) text += ',';
-                first = false;
-                text += it.key() + "=" + (it.value().is_string() ? it.value().get<std::string>() : it.value().dump());
-            }
-            text += ']';
-        }
-        return registry.parse(text).value_or(Block::Air);
+        return blockOfState(entry, registry);
     }();
     if (plainStateNode(entry)) g_states->add(&entry) = answer;
     return answer;
@@ -1540,7 +1647,6 @@ bool configuredTypeSupported(const std::string& type) {
     return kDone.count(type) != 0;
 }
 
-std::string stem(const fs::path& p) { return p.stem().string(); }
 
 // The ids a HolderSet of placed features names: a plain id, a list of ids, or "#tag".
 void appendPlacedIds(const nlohmann::json& entry, const fs::path& tagDir, std::vector<std::string>& out, int depth) {
@@ -1548,7 +1654,7 @@ void appendPlacedIds(const nlohmann::json& entry, const fs::path& tagDir, std::v
     if (entry.is_string()) {
         std::string id = entry.get<std::string>();
         if (!id.empty() && id[0] == '#') {
-            const auto doc = readJson(tagDir / (withoutNamespace(id) + ".json"));
+            const auto doc = readJson(worldgen::dataFile(tagDir.parent_path().parent_path().parent_path().parent_path(), "tags/worldgen/placed_feature", id));
             if (!doc) return;
             const auto values = doc->find("values");
             if (values == doc->end() || !values->is_array()) return;
@@ -1675,9 +1781,9 @@ std::shared_ptr<const Features> Features::load(const worldgen::OverworldGenerato
     // naming a file here ("minecraft:soil_beneath_tree") rather than a block state. Resolved once, at load, so the feature
     // code reads the provider's own rule_based JSON.
     std::unordered_map<std::string, nlohmann::json> providers;
-    for (const auto& entry : std::filesystem::directory_iterator(worldgen / "block_state_provider", ec)) {
-        if (entry.path().extension() != ".json") continue;
-        if (auto doc = features::readJson(entry.path())) providers.emplace("minecraft:" + features::stem(entry.path()), std::move(*doc));
+    const std::filesystem::path data = root / "data";
+    for (const auto& [id, path] : worldgen::dataFiles(data, "worldgen/block_state_provider")) {
+        if (auto doc = features::readJson(path)) providers.emplace(id, std::move(*doc));
     }
     const auto resolveProvider = [&providers](nlohmann::json& node, const char* key) {
         auto value = node.find(key);
@@ -1685,39 +1791,58 @@ std::shared_ptr<const Features> Features::load(const worldgen::OverworldGenerato
         const auto provider = providers.find(features::withNamespace(value->get<std::string>()));
         if (provider != providers.end()) *value = provider->second;
     };
-    for (const auto& entry : std::filesystem::directory_iterator(worldgen / "feature", ec)) {
-        if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
-        auto doc = features::readJson(entry.path());
-        if (!doc) continue;
+    const auto addConfigured = [&](const std::string& id, std::optional<nlohmann::json> doc) {
         resolveProvider(*doc, "below_trunk_provider");
         if (const auto decorators = doc->find("decorators"); decorators != doc->end() && decorators->is_array()) {
             for (auto& decorator : *decorators) resolveProvider(decorator, "provider");
         }
         features::ConfiguredFeature configured;
-        configured.id = "minecraft:" + features::stem(entry.path());
+        configured.id = id;
         configured.type = doc->value("type", std::string());
         configured.doc = std::make_shared<const nlohmann::json>(std::move(*doc));
         configured.supported = features::configuredTypeSupported(configured.type);
         configuredByName[configured.id] = static_cast<int>(impl->configured.size());
         impl->configuredId[configured.id] = static_cast<std::int32_t>(impl->configured.size());
         impl->configured.push_back(std::move(configured));
+    };
+    for (const auto& [id, path] : worldgen::dataFiles(data, "worldgen/feature")) {
+        try {
+            if (auto doc = features::readJson(path)) addConfigured(id, std::move(doc));
+        } catch (const nlohmann::json::exception& e) {  // (a data pack's file written in a way this does not read: the rest goes on)
+            falcon::log::line("feature %s cannot be read: %s\n", id.c_str(), e.what());
+        }
     }
     // Placed features.
     std::unordered_map<std::string, int> placedByName;
-    for (const auto& entry : std::filesystem::directory_iterator(worldgen / "placed_feature", ec)) {
-        if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
-        const auto doc = features::readJson(entry.path());
+    for (const auto& [id, path] : worldgen::dataFiles(data, "worldgen/placed_feature")) {
+        const auto doc = features::readJson(path);
         if (!doc) continue;
         features::PlacedFeature placed;
-        placed.id = "minecraft:" + features::stem(entry.path());
-        const std::string featureId = doc->value("feature", std::string());
+        placed.id = id;
+        std::string featureId;
+        if (const auto held = doc->find("feature"); held != doc->end() && held->is_object()) {  // (written out in place)
+            featureId = id + "#feature";
+            try {
+                addConfigured(featureId, *held);
+            } catch (const nlohmann::json::exception& e) {
+                falcon::log::line("feature of %s cannot be read: %s\n", id.c_str(), e.what());
+            }
+        } else if (held != doc->end() && held->is_string()) {
+            featureId = held->get<std::string>();
+        }
         const auto it = configuredByName.find(features::withNamespace(featureId));
         if (it == configuredByName.end()) continue;
         placed.configured = it->second;
         const auto placement = doc->find("placement");
         if (placement != doc->end() && placement->is_array()) {
             for (const auto& m : *placement) {
-                features::Modifier modifier = features::parseModifier(m, impl->bounds);
+                features::Modifier modifier;
+                try {
+                    modifier = features::parseModifier(m, impl->bounds);
+                } catch (const nlohmann::json::exception& e) {
+                    falcon::log::line("placed feature %s: %s\n", id.c_str(), e.what());
+                    modifier.kind = features::Modifier::Kind::Unsupported;
+                }
                 if (modifier.kind == features::Modifier::Kind::Unsupported) placed.supported = false;
                 features::resolvePredicateStates(modifier.predicate, registry);
                 features::resolvePredicateStates(modifier.allowed, registry);
@@ -1743,8 +1868,7 @@ std::shared_ptr<const Features> Features::load(const worldgen::OverworldGenerato
     impl->biomeHasFeature.assign(impl->placed.size(), std::vector<std::uint8_t>(generator.biomes().size(), 0));
     std::vector<std::vector<std::vector<int>>> biomeStepLists;
     for (worldgen::BiomeId biome : order) {
-        const std::string name = features::withoutNamespace(generator.biomes().name(biome));
-        const auto doc = features::readJson(worldgen / "biome" / (name + ".json"));
+        const auto doc = features::readJson(worldgen::worldgenFile(worldgen, "biome", generator.biomes().name(biome)));
         if (!doc) continue;
         // The biome's generation settings: one list per decoration step. 26.3 writes `features` as an array of eleven
         // lists (older data keyed them "0".."10"); both are read.
@@ -1915,7 +2039,16 @@ void runFeaturePass(const Features::Impl& impl, features::FeatureWorld& world, c
             // (the origin's y is the dimension's own bottom: every feature of this data sets its y through a
             // heightmap or a height range, so only a feature without one would read it)
             const int changedBefore = world.changes();
-            const bool placed = impl.place(placedIndex, context, pass.cx * 16, impl.bounds.minY, pass.cz * 16);
+            bool placed = false;
+            try {
+                placed = impl.place(placedIndex, context, pass.cx * 16, impl.bounds.minY, pass.cz * 16);
+            } catch (const nlohmann::json::exception& e) {
+                // A data pack may write a feature in a way this port does not read: that one is left out, the game goes on.
+                static std::mutex mutex;
+                static std::set<std::int32_t> told;
+                const std::lock_guard<std::mutex> lock(mutex);
+                if (told.insert(placedIndex).second) falcon::log::line("feature %s cannot be placed: %s\n", impl.placed[static_cast<std::size_t>(placedIndex)].id.c_str(), e.what());
+            }
             const int placedBlocks = world.changes() - changedBefore;
             if (report != nullptr && pass.own) report->back().placed += placed ? 1 : 0;
             // FALCON_FEATURE_TRACE=1: every placed feature of the chunk that is being decorated, whether it wrote
@@ -1942,6 +2075,64 @@ void Features::decorateOnce(const Nine& nine, int chunkX, int chunkZ, std::vecto
     // the chunk runs and every block it writes is kept (features.hpp).
     const std::vector<worldgen::BiomeId> biomes = ownBiomes(*extras);
     runFeaturePass(impl, world, PassTarget{chunkX, chunkZ, &biomes, true, false, chunkX * 16, chunkZ * 16}, nullptr, report);
+}
+
+namespace {
+
+// A geode placed at a fixed height well over the sea: an island in the sky.
+bool isSkyIsland(const Features::Impl& impl, std::size_t placedIndex) {
+    if (placedIndex >= impl.placed.size() || !impl.placed[placedIndex].supported) return false;
+    const features::PlacedFeature& placed = impl.placed[placedIndex];
+    if (impl.configuredOf(placed).type != "minecraft:geode") return false;
+    return std::any_of(placed.placement.begin(), placed.placement.end(),
+                       [](const features::Modifier& m) { return m.kind == features::Modifier::Kind::HeightRange && m.height.min >= 128; });
+}
+
+}  // namespace
+
+bool Features::hasSkyIslands() const {
+    for (std::size_t i = 0; i < impl_->placed.size(); ++i) {
+        if (isSkyIsland(*impl_, i)) return true;
+    }
+    return false;
+}
+
+void Features::skyIslands(int chunkX, int chunkZ, std::vector<Write>& writes) const {
+    const Impl& impl = *impl_;
+    // The island features of the biomes at this chunk, with the step and position that seed them.
+    struct Found {
+        int step;
+        std::int32_t position, placed;
+    };
+    std::vector<Found> found;
+    for (int corner = 0; corner < 4; ++corner) {
+        const worldgen::BiomeId biome =
+            impl.generator->biomes().find(impl.generator->biomeNameAt(chunkX * 16 + 4 + (corner & 1) * 8, 180, chunkZ * 16 + 4 + (corner >> 1) * 8));
+        if (biome >= impl.generator->biomes().size()) continue;
+        for (int step = 0; step < kSteps; ++step) {
+            const Impl::BiomeStep& range = impl.biomeSteps[static_cast<std::size_t>(biome) * static_cast<std::size_t>(kSteps) + static_cast<std::size_t>(step)];
+            for (std::uint32_t i = 0; i < range.count; ++i) {
+                const std::int32_t placedIndex = impl.biomeFeatures[range.first + i];
+                if (!isSkyIsland(impl, static_cast<std::size_t>(placedIndex))) continue;
+                const auto it = impl.stepIndex[static_cast<std::size_t>(step)].find(placedIndex);
+                if (it == impl.stepIndex[static_cast<std::size_t>(step)].end()) continue;
+                if (std::none_of(found.begin(), found.end(), [&](const Found& k) { return k.placed == placedIndex; })) found.push_back({step, it->second, placedIndex});
+            }
+        }
+    }
+    if (found.empty()) return;
+    static const Chunk empty{};  // (nothing under them: an island does not look at the ground)
+    Nine nine;
+    nine.chunks.fill(&empty);
+    features::FeatureWorld world(nine, chunkX, chunkZ, *impl.generator, *impl.registry, *impl.tags, &writes);
+    features::DecorationRandom random(0);
+    features::Context context{world, random, *impl.generator, *impl.registry, *impl.support, *impl.tags, impl};
+    context.bounds = impl.bounds;
+    const std::int64_t decorationSeed = random.setDecorationSeed(impl.generator->seed(), chunkX * 16, chunkZ * 16);
+    for (const Found& f : found) {
+        random.setFeatureSeed(decorationSeed, f.position, f.step);
+        impl.place(f.placed, context, chunkX * 16, impl.bounds.minY, chunkZ * 16);
+    }
 }
 
 void Features::decorateFiltered(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::vector<StepReport>* report,

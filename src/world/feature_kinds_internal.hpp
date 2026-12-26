@@ -63,6 +63,7 @@ inline constexpr GrowthFace kGrowthFaces[6] = {{0, -1, 0, "down"}, {0, 1, 0, "up
 // ---- The placement functions, in the order feature_kinds.cpp tries them
 
 // feature_simple.cpp
+void setProviderPosition(int x, int y, int z);  // where the next provider's answer goes (features.cpp)
 bool placeSimpleBlock(Context& context, const nlohmann::json& config, int x, int y, int z);
 bool placeBlockColumn(Context& context, const nlohmann::json& config, int x, int y, int z);
 bool placeBlockPile(Context& context, const nlohmann::json& config, int x, int y, int z);

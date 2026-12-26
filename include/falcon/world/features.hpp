@@ -106,6 +106,12 @@ public:
     // decorates with the whole table through decorate()).
     void decorateOnly(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras, std::string_view configuredType) const;
 
+    // A data pack's floating islands (geodes placed at a fixed height far above the sea: Terralith's skylands) are not in the noise, so a level of detail
+    // cannot read them there. skyIslands runs one chunk's island features alone, over nothing, and says which blocks they make (they reach into the
+    // eight chunks around it). hasSkyIslands: whether the data has any.
+    [[nodiscard]] bool hasSkyIslands() const;
+    void skyIslands(int chunkX, int chunkZ, std::vector<Write>& writes) const;
+
     // What a biome grows, for the levels of detail (worldgen/lod_trees.hpp): the commonest tree kind (0 none, 1 oak,
     // 2 birch, 3 spruce, 4 acacia, 5 jungle, 6 cherry, 7 dark oak), the kinds in the order the data picks one, and how
     // many trees a chunk. False when the biome grows none (or the data has no tree feature for it).
