@@ -45,6 +45,22 @@ using json = nlohmann::json;
 
 namespace {
 
+#ifdef _WIN32
+std::string clipboardText() {
+    std::string out;
+    if (!OpenClipboard(nullptr)) return out;
+    if (const HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto* text = static_cast<const wchar_t*>(GlobalLock(data))) {
+            out = narrow(std::wstring(text, wcsnlen(text, 8192)));
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+    while (!out.empty() && static_cast<unsigned char>(out.back()) <= ' ') out.pop_back();
+    return out;
+}
+#endif
+
 constexpr int kSetupVersion = 1;  // raise it when setup does something new: it then runs again once
 
 
@@ -630,12 +646,8 @@ void App::setupJob() {
 
     setStep("runtime", "active");
     pause();
-    if (!webView2RuntimeInstalled()) {  // (it normally is: the UI is shown by it. The window installs it before it opens when it is not.)
-        setStep("runtime", "error", "The Microsoft Edge WebView2 runtime is missing.");
-        mutate([&](json& s) { s["setup"]["error"] = errorJson({"webview", "The Microsoft Edge WebView2 runtime is missing."}); });
-        return;
-    }
-    setStep("runtime", "done", kRuntimeDone);
+    // (Without WebView2, as on Windows 7, Microsoft's sign-in page opens in the player's own browser: nothing is missing.)
+    setStep("runtime", "done", webView2RuntimeInstalled() ? kRuntimeDone : "No WebView2: you sign in with your browser");
 
     setStep("folders", "active");
     pause();
@@ -715,7 +727,12 @@ void App::signInJob() {
         std::error_code ec;
         fs::remove(accountFile(), ec);
     }
-    if (!hooks_.beginSignIn) return setAuthError({"window", "There is no window to sign in with."});
+    bool inBrowser = false;
+#ifdef _WIN32
+    // Without the web view (Windows 7, some cut-down Windows 10) the page opens in the player's own browser. (The variable is for trying it.)
+    inBrowser = std::getenv("FALCON_BROWSER_SIGNIN") != nullptr || !webView2RuntimeInstalled();
+#endif
+    if (!inBrowser && !hooks_.beginSignIn) return setAuthError({"window", "There is no window to sign in with."});
 
     // Microsoft's own page, in a window of the launcher. It ends at the redirect address with a code, which the window hands back here.
     struct Wait {
@@ -729,8 +746,32 @@ void App::signInJob() {
     mutate([&](json& s) {
         s["auth"]["status"] = "waiting";
         s["auth"]["message"] = "Finish signing in in the Microsoft window.";
-        s["auth"]["message"] = "Finish signing in in the Microsoft window.";
+        s["auth"]["browser"] = inBrowser;
+        s["auth"]["url"] = inBrowser ? auth_.authorizeUrl(state) : std::string();
     });
+#ifdef _WIN32
+    if (inBrowser) {
+        // This client id only redirects to Microsoft's own blank page, never back to the launcher, so the player copies that page's address:
+        // the clipboard is watched while waiting, and only an address of that page carrying this attempt's state is taken.
+        openInBrowser(auth_.authorizeUrl(state));
+        while (!cancel_.load() && !stopping_.load()) {
+            const std::string copied = clipboardText();
+            const AuthRedirect seen = AuthService::parseRedirect(copied);
+            if (seen.state == state && (!seen.code.empty() || !seen.error.empty())) {
+                wait->url = copied;
+                wait->done = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        if (!wait->done) {
+            return mutate([&](json& s) {
+                s["auth"]["status"] = "signedOut";
+                s["auth"]["message"] = "";
+            });
+        }
+    } else
+#endif
     hooks_.beginSignIn(auth_.authorizeUrl(state), kRedirectUri, [wait](const std::string& url, const std::string& error) {
         std::lock_guard<std::mutex> lock(wait->mutex);
         wait->url = url;
@@ -1080,9 +1121,13 @@ void App::applyMockState(const std::string& which) {
             const char* status[] = {"done", "done", "active", "pending", "pending"};
             for (int i = 0; i < 5; ++i) s["setup"]["steps"][static_cast<std::size_t>(i)]["status"] = status[i];
             s["setup"]["steps"][1]["detail"] = "C:\\Users\\you\\AppData\\Local\\Falcon";
-        } else if (which == "signin" || which == "waiting" || which == "device" || which == "error") {
+        } else if (which == "signin" || which == "waiting" || which == "device" || which == "error" || which == "browser") {
             s["phase"] = "signin";
-            if (which == "waiting" || which == "device") {
+            if (which == "browser") {
+                s["auth"]["status"] = "waiting";
+                s["auth"]["browser"] = true;
+                s["auth"]["url"] = "https://login.live.com/oauth20_authorize.srf";
+            } else if (which == "waiting" || which == "device") {
                 s["auth"]["status"] = "waiting";
                 s["auth"]["message"] = "Finish signing in in the Microsoft window.";
             } else if (which == "error") {

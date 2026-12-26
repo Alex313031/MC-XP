@@ -1432,13 +1432,20 @@ struct Views {
         body->width = 360;
         body->align = Align::Center;
         body->add(picture(Picture::Icon, 96));
+        const bool inBrowser = waiting && flag(auth, "browser");
         if (waiting) {
-            body->add(centeredText("h1", "Check the window", heading(30, kText)));
-            body->add(centeredText("p", "Finish signing in on the Microsoft page that opened, then come back here.", font(14, kMuted), 14 * 1.6f));
+            body->add(centeredText("h1", inBrowser ? "Check your browser" : "Check the window", heading(30, kText)));
+            body->add(centeredText("p", inBrowser ? "Sign in on Microsoft\xe2\x80\x99s page. When it ends on a blank page, copy that page\xe2\x80\x99s address (Ctrl+L, then Ctrl+C) and Falcon carries on by itself."
+                                                  : "Finish signing in on the Microsoft page that opened, then come back here.", font(14, kMuted), 14 * 1.6f));
             ui.animating_ = !ui.frozen;
             NodePtr spin = blocks(12, -1, ui.now_, ui.frozen);
             spin->self = Align::Stretch;
             body->add(std::move(spin));
+            if (inBrowser) {
+                NodePtr again = button("signInPage", {Brand, Large}, nullptr, "Open the page again", calling("openUrl", {{"url", str(auth, "url")}}));
+                again->self = Align::Stretch;
+                body->add(std::move(again));
+            }
             NodePtr cancel = button("cancelSignIn", {Plain, Large}, nullptr, "Cancel", calling("cancelSignIn"));
             cancel->self = Align::Stretch;
             body->add(std::move(cancel));
