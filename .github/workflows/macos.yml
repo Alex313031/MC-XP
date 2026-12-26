@@ -45,6 +45,15 @@ jobs:
       - name: Test
         run: cmake --build --preset check -j 4
 
+      # A test that crashes says nothing by itself: run it again under the debugger for the stack.
+      - name: Where a test crashed
+        if: failure()
+        run: |
+          for t in $(ctest --test-dir build -N --rerun-failed | sed -n 's/.*Test *#[0-9]*: //p'); do
+            exe=$(find build -type f -name "$t" | head -1)
+            [ -n "$exe" ] && (cd "$(dirname "$exe")" && lldb -b -o run -k "bt 30" -k quit -- "./$t" 2>&1 | tail -60)
+          done
+
       - name: What the programs link against
         run: |
           otool -L build/Falcon || true
