@@ -227,7 +227,13 @@ std::filesystem::path worldDataRoot(const ScreenServices& services, const Resour
     if (info.remote) return resources.dataRoot();
     const std::filesystem::path worldDir = services.gameDir / "saves" / pathFromUtf8(info.folder);
     const std::vector<DataPack> available = findDataPacks(services.gameDir, worldDir);
-    return dataRootWithPacks(resources.dataRoot(), enabledDataPacks(available, info.dataPacks), services.gameDir / "falcon_cache");
+    // As the game does when it opens a world: a pack that has turned up in the world's own folder, and was not turned off, is on.
+    std::vector<std::string> enabled = info.dataPacks;
+    for (const DataPack& pack : available) {
+        const auto listed = [&pack](const std::vector<std::string>& ids) { return std::find(ids.begin(), ids.end(), pack.id) != ids.end(); };
+        if (!pack.builtin && pack.path.parent_path() == worldDir / "datapacks" && !listed(enabled) && !listed(info.disabledDataPacks)) enabled.push_back(pack.id);
+    }
+    return dataRootWithPacks(resources.dataRoot(), enabledDataPacks(available, enabled), services.gameDir / "falcon_cache");
 }
 
 void preloadWorldData(const std::filesystem::path& dataRoot, const std::filesystem::path& cacheDir) {
@@ -259,7 +265,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       overworld_(makeOverworld(dataRoot_, *registry_, info)),
       // The pool holds every core the Highest FPS Test may activate; setActiveWorkers() decides how many
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
-      renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_) {
+      renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_, dataRoot_) {
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
     // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
     // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.

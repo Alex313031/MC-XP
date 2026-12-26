@@ -541,11 +541,11 @@ void WorldRenderer::selectWorldPrograms(bool endPortal) {
 }
 
 WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads,
-                             std::shared_ptr<const worldgen::OverworldGenerator> overworld)
+                             std::shared_ptr<const worldgen::OverworldGenerator> overworld, const std::filesystem::path& dataRoot)
     : models_(models),
       generator_(seed, style),
       overworld_(std::move(overworld)),
-      decorator_(overworld_ ? std::make_shared<Decorator>(*overworld_, models.registry(), seed, models.resources().dataRoot()) : nullptr),
+      decorator_(overworld_ ? std::make_shared<Decorator>(*overworld_, models.registry(), seed, dataRoot.empty() ? models.resources().dataRoot() : dataRoot) : nullptr),
       world_("world", worldShaderSource(kWorldVertexBody).c_str(), worldShaderSource(kWorldFragmentBody).c_str()),
       sky_("sky", kSkyVertex, kSkyFragment),
       lines_("lines", kLineVertex, kLineFragment),

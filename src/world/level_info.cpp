@@ -41,6 +41,11 @@ std::optional<LevelInfo> readLevelInfo(const std::filesystem::path& worldDir) {
                 if (item.type == NbtTag::Type::String) info.dataPacks.push_back(item.text);
             }
         }
+        if (const NbtTag* disabled = packs->get("Disabled"); disabled != nullptr && disabled->type == NbtTag::Type::List) {
+            for (const NbtTag& item : disabled->items) {
+                if (item.type == NbtTag::Type::String) info.disabledDataPacks.push_back(item.text);
+            }
+        }
     }
 
     // Falcon's own note: the world type the player picked.

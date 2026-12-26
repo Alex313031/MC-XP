@@ -119,7 +119,8 @@ class IrisPipeline;
 class WorldRenderer {
 public:
     // `overworld`: the game-exact generator (null: the simple built-in terrain, which Superflat always uses).
-    WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr);
+    WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr,
+                  const std::filesystem::path& dataRoot = {});  // the world's data (with its data packs); empty: the game's own
     ~WorldRenderer();
     WorldRenderer(const WorldRenderer&) = delete;
     WorldRenderer& operator=(const WorldRenderer&) = delete;

@@ -30,6 +30,7 @@ struct LevelInfo {
     // The data packs the world has on (Data.DataPacks.Enabled, the game's own tag): "vanilla" first, then the packs by the
     // id they are known by ("file/MyPack.zip"). Empty for a world made before it had any.
     std::vector<std::string> dataPacks;
+    std::vector<std::string> disabledDataPacks;  // (Data.DataPacks.Disabled: turned off, so not taken up again)
 };
 
 // Reads <worldDir>/level.dat; nullopt if it is missing or damaged.
