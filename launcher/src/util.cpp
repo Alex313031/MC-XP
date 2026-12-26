@@ -107,7 +107,9 @@ fs::path dataRoot() {
     if (const char* home = std::getenv("FALCON_LAUNCHER_HOME"); home != nullptr && *home != '\0') return fs::path(widen(home));
 #ifdef _WIN32
     wchar_t buffer[MAX_PATH * 2];
-    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, static_cast<DWORD>(std::size(buffer)));
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, static_cast<DWORD>(std::size(buffer)));
+    // (XP has no LOCALAPPDATA: the client uses APPDATA there too.)
+    if (n == 0 || n >= std::size(buffer)) n = GetEnvironmentVariableW(L"APPDATA", buffer, static_cast<DWORD>(std::size(buffer)));
     fs::path base = n > 0 && n < std::size(buffer) ? fs::path(buffer) : fs::temp_directory_path();
     return base / "Falcon";
 #else

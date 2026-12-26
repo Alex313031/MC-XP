@@ -47,6 +47,16 @@ if(WIN32)
     endfunction()
     falcon_fetch_native(skiasharp skiasharp.nativeassets.win32 4.159.0 a0cdf3230afccac5200eb4a982c9dfb203b599606e07a307f5554f98cc876b74 libSkiaSharp.dll)
     falcon_fetch_native(harfbuzzsharp harfbuzzsharp.nativeassets.win32 15.0.0.100 e50fc6fba69db07dcea3ae33939a03709a0a0c7f4693184c3d4ad9071a6c8027 libHarfBuzzSharp.dll)
+    # Windows XP draws with the 2019 release (src/ui/xp.hpp): the current one needs Vista.
+    FetchContent_Declare(skiasharp_xp
+        URL           https://api.nuget.org/v3-flatcontainer/skiasharp/1.68.0/skiasharp.1.68.0.nupkg
+        URL_HASH      SHA256=a2314b21c582401d637df24c50f5570cfd0a6cf17b0056768745c693b8d3fd6e
+        DOWNLOAD_NAME skiasharp.1.68.0.zip)
+    FetchContent_MakeAvailable(skiasharp_xp)
+    if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip" --format=zip libSkiaSharp.dll
+                        WORKING_DIRECTORY "${skiasharp_xp_SOURCE_DIR}/runtimes/win-x64/native" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -137,6 +147,8 @@ WEBVIEW2_LOADER RCDATA \"${WV2_LOADER}\"
 FALCON_SYNCH RCDATA \"$<TARGET_FILE:falcon_synch_shim>\"
 FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"
 FALCON_HARFBUZZ RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip\"
+FALCON_SKIA_XP RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip\"
+FALCON_XPSHIM RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/fxkrnl32.dll\"
 
 1 VERSIONINFO
 FILEVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0
@@ -164,7 +176,7 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 }
 ")
     set_source_files_properties("${LAUNCHER_RC}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO};${CMAKE_CURRENT_BINARY_DIR}/api-ms-win-core-synch-l1-2-0.dll")
+        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO};${CMAKE_CURRENT_BINARY_DIR}/api-ms-win-core-synch-l1-2-0.dll;${CMAKE_CURRENT_BINARY_DIR}/fxkrnl32.dll;${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip")
     # (Its own target so windres gets no -I flags, as with the game's resource file.)
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
     add_dependencies(falcon_launcher_rc falcon_client_licensed falcon_icon)
@@ -176,6 +188,14 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
         target_link_options(falcon_synch_shim PRIVATE -static)
     endif()
     add_dependencies(falcon_launcher_rc falcon_synch_shim)
+
+    # Windows XP: what the drawing libraries need that XP lacks (src/compat/xp_shim.c).
+    add_library(falcon_xp_shim SHARED EXCLUDE_FROM_ALL src/compat/xp_shim.c src/compat/xp_shim.def)
+    set_target_properties(falcon_xp_shim PROPERTIES PREFIX "" OUTPUT_NAME "fxkrnl32")
+    if(MINGW)
+        target_link_options(falcon_xp_shim PRIVATE -static)
+    endif()
+    add_dependencies(falcon_launcher_rc falcon_xp_shim)
 
     # The design's pictures and fonts (assets/), turned into arrays in the program (src/ui/art.hpp).
     set(LAUNCHER_ASSET_SOURCES "")
@@ -202,6 +222,7 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
         src/ui/native_ui.cpp
         src/ui/window.cpp
         src/ui/art.cpp
+        src/ui/xp.cpp
         ${LAUNCHER_ASSET_SOURCES}
         $<TARGET_OBJECTS:falcon_launcher_rc>)
     target_include_directories(falcon_launcher SYSTEM PRIVATE "${WV2_INCLUDE}")

@@ -2,9 +2,12 @@
 
 #include "../util.hpp"
 #include "art.hpp"
+#include "xp.hpp"
 
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <tuple>
 
@@ -30,15 +33,19 @@ bool load(const std::filesystem::path& skia, const std::filesystem::path& harfbu
         return false;
     }
     bool all = true;
+    if (legacy) xp::setUpThreadStorage(s);
 #define FALCON_LOAD(module, name)                                                             \
     name = reinterpret_cast<decltype(name)>(reinterpret_cast<void*>(GetProcAddress(module, #name))); \
-    if (name == nullptr) {                                                                    \
+    if (name == nullptr && !(legacy && module == s)) { /* (the old Skia has no fonts to offer: those are not used) */ \
         logLine("missing from the drawing libraries: " #name);                                 \
         all = false;                                                                          \
     }
 #define FALCON_SK(result, name, args) FALCON_LOAD(s, name)
 #define FALCON_HB(result, name, args) FALCON_LOAD(h, name)
     FALCON_SKIA(FALCON_SK)
+    if (legacy) {
+        FALCON_SKIA_LEGACY(FALCON_SK)
+    }
     FALCON_HARFBUZZ(FALCON_HB)
 #undef FALCON_SK
 #undef FALCON_HB
@@ -63,11 +70,53 @@ sk::HbBlob* tableOf(sk::HbFace*, std::uint32_t tag, void* typeface) {
 
 constexpr float kShapeScale = 65536.0f;  // HarfBuzz positions are whole numbers: this many to a pixel
 
+// XP: the font's bytes handed to HarfBuzz, which measures it and gives each letter's outline.
+sk::HbFont* legacyShaper(const TextStyle& style) {
+    const unsigned char* bytes = kInterRegular;
+    std::size_t size = kInterRegularSize;
+    if (style.heading) bytes = kMontserratExtraBold, size = kMontserratExtraBoldSize;
+    else if (style.weight >= 700) bytes = kInterBold, size = kInterBoldSize;
+    else if (style.weight >= 500) bytes = kInterSemiBold, size = kInterSemiBoldSize;
+    if (style.mono) {
+        static const std::string console = [] {
+            std::ifstream in("C:\\Windows\\Fonts\\consola.ttf", std::ios::binary);
+            if (!in) in.open("C:\\Windows\\Fonts\\lucon.ttf", std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }();
+        if (!console.empty()) bytes = reinterpret_cast<const unsigned char*>(console.data()), size = console.size();
+    }
+    sk::HbBlob* blob = sk::hb_blob_create(reinterpret_cast<const char*>(bytes), static_cast<unsigned>(size), 1 /* read only */, nullptr, nullptr);
+    return sk::hb_font_create(sk::hb_face_create(blob, 0));
+}
+
+// The outline of one letter at its font's size, y downwards.
+sk::Path* letter(sk::HbFont* font, std::uint16_t glyph) {
+    static std::map<std::pair<sk::HbFont*, std::uint16_t>, sk::Path*> made;
+    sk::Path*& path = made[{font, glyph}];
+    if (path != nullptr) return path;
+    static sk::HbDrawFuncs* funcs = [] {
+        sk::HbDrawFuncs* f = sk::hb_draw_funcs_create();
+        sk::hb_draw_funcs_set_move_to_func(f, [](sk::HbDrawFuncs*, void* p, void*, float x, float y, void*) { sk::sk_path_move_to(static_cast<sk::Path*>(p), x / kShapeScale, -y / kShapeScale); }, nullptr, nullptr);
+        sk::hb_draw_funcs_set_line_to_func(f, [](sk::HbDrawFuncs*, void* p, void*, float x, float y, void*) { sk::sk_path_line_to(static_cast<sk::Path*>(p), x / kShapeScale, -y / kShapeScale); }, nullptr, nullptr);
+        sk::hb_draw_funcs_set_quadratic_to_func(f, [](sk::HbDrawFuncs*, void* p, void*, float cx, float cy, float x, float y, void*) {
+            sk::sk_path_quad_to(static_cast<sk::Path*>(p), cx / kShapeScale, -cy / kShapeScale, x / kShapeScale, -y / kShapeScale);
+        }, nullptr, nullptr);
+        sk::hb_draw_funcs_set_cubic_to_func(f, [](sk::HbDrawFuncs*, void* p, void*, float ax, float ay, float bx, float by, float x, float y, void*) {
+            sk::sk_path_cubic_to(static_cast<sk::Path*>(p), ax / kShapeScale, -ay / kShapeScale, bx / kShapeScale, -by / kShapeScale, x / kShapeScale, -y / kShapeScale);
+        }, nullptr, nullptr);
+        sk::hb_draw_funcs_set_close_path_func(f, [](sk::HbDrawFuncs*, void* p, void*, void*) { sk::sk_path_close(static_cast<sk::Path*>(p)); }, nullptr, nullptr);
+        return f;
+    }();
+    path = sk::sk_path_new();
+    sk::hb_font_draw_glyph(font, glyph, funcs, path);
+    return path;
+}
+
 }  // namespace
 
 const Face& Fonts::face(const TextStyle& style) {
-    if (manager_ == nullptr) {
-        manager_ = sk::sk_fontmgr_create_default();
+    if (faces_ == nullptr) {
+        if (!sk::legacy) manager_ = sk::sk_fontmgr_create_default();
         faces_ = new FaceMap();
         shaped_ = new ShapeMap();
     }
@@ -75,6 +124,17 @@ const Face& Fonts::face(const TextStyle& style) {
     const auto key = std::make_tuple(static_cast<int>(style.size * 100), style.weight, static_cast<int>(style.mono) + 2 * static_cast<int>(style.arial) + 4 * static_cast<int>(style.heading));
     if (const auto found = faces.find(key); found != faces.end()) return found->second;
     Face face;
+    if (sk::legacy) {
+        face.shaper = legacyShaper(style);
+        sk::hb_ot_font_set_funcs(face.shaper);
+        const int size = static_cast<int>(style.size * kShapeScale);
+        sk::hb_font_set_scale(face.shaper, size, size);
+        sk::HbExtents extents{};
+        sk::hb_font_get_h_extents(face.shaper, &extents);
+        face.ascent = std::round(static_cast<float>(extents.ascender) / kShapeScale);
+        face.descent = std::round(static_cast<float>(-extents.descender) / kShapeScale);
+        return faces.emplace(key, face).first->second;
+    }
     sk::FontStyle* fontStyle = sk::sk_fontstyle_new(style.weight, 5, 0);
     if (style.arial) face.typeface = sk::sk_fontmgr_match_family_style(manager_, "Arial", fontStyle);
     if (style.mono) {
@@ -175,7 +235,7 @@ namespace {
 class Precise {
 public:
     Precise(sk::Paint* paint, Color color, bool text = false) : paint_(paint) {
-        if (!text && (color >> 24) == 255) {  // (opaque colours come out the same from the quick 8-bit pipeline)
+        if (sk::legacy || (!text && (color >> 24) == 255)) {  // (opaque colours come out the same from the quick 8-bit pipeline)
             sk::sk_paint_set_color(paint_, color);
             return;
         }
@@ -366,7 +426,14 @@ void Painter::image(const sk::Image* picture, const Box& box, float, bool pixela
     }
     sk::sk_paint_set_color(paint_, static_cast<Color>(alpha * 255.0f + 0.5f) << 24);
     const sk::Rect destination = toRect(to);
-    sk::sk_canvas_draw_image_rect(canvas, picture, &from, &destination, &sampling, paint_);
+    if (sk::legacy) {
+        using Old = void (*)(sk::Canvas*, const sk::Image*, const sk::Rect*, const sk::Rect*, const sk::Paint*);
+        sk::sk_paint_set_filter_quality(paint_, pixelated ? 0 : 2);
+        reinterpret_cast<Old>(reinterpret_cast<void*>(sk::sk_canvas_draw_image_rect))(canvas, picture, &from, &destination, paint_);
+        sk::sk_paint_set_filter_quality(paint_, 0);
+    } else {
+        sk::sk_canvas_draw_image_rect(canvas, picture, &from, &destination, &sampling, paint_);
+    }
     if (gray != nullptr) {
         sk::sk_paint_set_colorfilter(paint_, nullptr);
         sk::sk_colorfilter_unref(gray);
@@ -378,6 +445,16 @@ void Painter::text(const TextStyle& style, std::string_view content, float x, fl
     const Glyphs& glyphs = fonts.shape(style, content);
     if (glyphs.ids.empty()) return;
     const Face& f = fonts.face(style);
+    if (sk::legacy) {  // each letter as a filled shape
+        sk::sk_paint_set_color(paint_, style.color);
+        for (std::size_t i = 0; i < glyphs.ids.size(); ++i) {
+            sk::sk_canvas_save(canvas);
+            sk::sk_canvas_translate(canvas, x + glyphs.x[i], std::round(baseline) + glyphs.y[i]);
+            sk::sk_canvas_draw_path(canvas, letter(f.shaper, glyphs.ids[i]), paint_);
+            sk::sk_canvas_restore(canvas);
+        }
+        return;
+    }
     sk::BlobBuilder* builder = sk::sk_textblob_builder_new();
     sk::RunBuffer run{};
     sk::sk_textblob_builder_alloc_run_pos(builder, f.font, static_cast<int>(glyphs.ids.size()), nullptr, &run);
@@ -540,7 +617,8 @@ void Painter::restore() {
 sk::Image* decodeImage(const std::string& bytes) {
     if (bytes.empty()) return nullptr;
     sk::Data* data = sk::sk_data_new_with_copy(bytes.data(), bytes.size());
-    sk::Image* image = sk::sk_image_new_from_encoded(data);
+    using Old = sk::Image* (*)(const sk::Data*, const void*);  // (the old library takes a part of the picture too)
+    sk::Image* image = sk::legacy ? reinterpret_cast<Old>(reinterpret_cast<void*>(sk::sk_image_new_from_encoded))(data, nullptr) : sk::sk_image_new_from_encoded(data);
     sk::sk_data_unref(data);
     return image;
 }

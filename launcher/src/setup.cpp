@@ -143,27 +143,35 @@ Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& clie
 
 namespace {
 
+// A user or shared folder. (XP has only the older call.)
+fs::path knownFolder(const KNOWNFOLDERID& id, int older) {
+    using Fn = HRESULT(WINAPI*)(REFKNOWNFOLDERID, DWORD, HANDLE, PWSTR*);
+    static const auto fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"shell32.dll"), "SHGetKnownFolderPath")));
+    if (fn != nullptr) {
+        PWSTR path = nullptr;
+        const HRESULT result = fn(id, 0, nullptr, &path);
+        const fs::path out = SUCCEEDED(result) && path != nullptr ? fs::path(path) : fs::path();
+        CoTaskMemFree(path);
+        return out;
+    }
+    wchar_t path[MAX_PATH];
+    return SUCCEEDED(SHGetFolderPathW(nullptr, older, nullptr, 0, path)) ? fs::path(path) : fs::path();
+}
+
 // Where a "Falcon Launcher" shortcut can be: the two Start menus (and a folder of its own in them, as some installers
 // make), the user's desktop and the public one. Nothing else is looked at.
 std::vector<fs::path> shortcutFolders() {
     std::vector<fs::path> folders;
-    for (const KNOWNFOLDERID* id : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
-        PWSTR path = nullptr;
-        if (FAILED(SHGetKnownFolderPath(*id, 0, nullptr, &path))) continue;
-        const fs::path menu(path);
-        CoTaskMemFree(path);
+    for (const fs::path& menu : {knownFolder(FOLDERID_Programs, CSIDL_PROGRAMS), knownFolder(FOLDERID_CommonPrograms, CSIDL_COMMON_PROGRAMS)}) {
+        if (menu.empty()) continue;
         folders.push_back(menu);
         std::error_code ec;
         for (fs::directory_iterator it(menu, ec), end; !ec && it != end; it.increment(ec)) {
             if (it->is_directory(ec)) folders.push_back(it->path());
         }
     }
-    for (const KNOWNFOLDERID* id : {&FOLDERID_Desktop, &FOLDERID_PublicDesktop}) {
-        PWSTR path = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &path))) {
-            folders.emplace_back(path);
-            CoTaskMemFree(path);
-        }
+    for (const fs::path& desktop : {knownFolder(FOLDERID_Desktop, CSIDL_DESKTOPDIRECTORY), knownFolder(FOLDERID_PublicDesktop, CSIDL_COMMON_DESKTOPDIRECTORY)}) {
+        if (!desktop.empty()) folders.push_back(desktop);
     }
     return folders;
 }
@@ -265,10 +273,9 @@ bool writeShortcut(const fs::path& link, const fs::path& exe) {
 bool ensureStartMenuShortcut(const fs::path& exe) {
     std::error_code ec;
     if (exe.empty() || !fs::is_regular_file(exe, ec)) return false;  // (nothing to point at)
-    PWSTR programs = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &programs))) return false;
-    const fs::path link = fs::path(programs) / L"Falcon Launcher.lnk";
-    CoTaskMemFree(programs);
+    const fs::path programs = knownFolder(FOLDERID_Programs, CSIDL_PROGRAMS);
+    if (programs.empty()) return false;
+    const fs::path link = programs / L"Falcon Launcher.lnk";
     // The Start menu entry is written once. An existing one is left alone: loading and saving shell links goes through
     // shell extensions and COM, which can block a start for good on a busy shell.
     if (fs::is_regular_file(link, ec)) return true;
