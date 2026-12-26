@@ -417,7 +417,7 @@ elseif(APPLE)
     # Cocoa, IOKit and CoreVideo frameworks its window needs.
     find_package(Threads REQUIRED)
     find_package(OpenSSL 1.1.1 REQUIRED)
-    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp)  # HTTPS: the part the game and the launcher share
+    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp src/platform/http1.cpp)  # HTTPS: the part the game and the launcher share
     target_link_libraries(falcon_base PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
     target_link_libraries(falcon_base PRIVATE "-framework CoreFoundation" "-framework Security")
 else()
@@ -429,7 +429,7 @@ else()
         set(OPENSSL_USE_STATIC_LIBS TRUE)
     endif()
     find_package(OpenSSL 1.1.1 REQUIRED)
-    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp)  # HTTPS: the part the game and the launcher share
+    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp src/platform/http1.cpp)  # HTTPS: the part the game and the launcher share
     target_link_libraries(falcon_base PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 

@@ -98,6 +98,7 @@ else()
     target_sources(falcon_launcher_core PRIVATE
         src/http_posix.cpp
         "${CMAKE_SOURCE_DIR}/src/platform/tls_http.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/http1.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/dirs.cpp")
     target_link_libraries(falcon_launcher_core PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 endif()
