@@ -185,3 +185,7 @@ add_executable(falcon_net_pack_tests EXCLUDE_FROM_ALL test_net_server_packs.cpp)
 target_link_libraries(falcon_net_pack_tests PRIVATE falcon::core falcon_warnings)
 add_test(NAME falcon_net_pack_tests COMMAND falcon_net_pack_tests)
 add_dependencies(check falcon_net_pack_tests)
+
+# What a data pack makes of the terrain and of the LODs, without a window: tools/pack_probe.cpp
+add_executable(falcon_pack_probe EXCLUDE_FROM_ALL ../tools/pack_probe.cpp)
+target_link_libraries(falcon_pack_probe PRIVATE falcon::core falcon_warnings)
