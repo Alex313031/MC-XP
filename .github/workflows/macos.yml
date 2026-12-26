@@ -17,20 +17,21 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
+    timeout-minutes: 60  # (a stuck step must fail, not run for six hours)
     steps:
       - uses: actions/checkout@v4
 
-      - name: Packages
-        run: brew install openssl@3 ninja ccache
+      # Nothing is installed with Homebrew: it has stopped building ready-made packages for Intel Macs, so "brew install" compiles them (ccache brought in LLVM
+      # and Rust, past the six-hour limit). The image already has CMake, Ninja and OpenSSL 3, which is all the build needs.
+      - name: Tools on the image
+        run: |
+          cmake --version
+          ninja --version
+          ls "$(brew --prefix openssl@3)/lib"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      - uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: macos-${{ github.sha }}
-          restore-keys: macos-
 
       - name: Configure
         run: cmake --preset release -DCMAKE_PREFIX_PATH="$(brew --prefix openssl@3)" -DFALCON_BUILD_LAUNCHER=ON
