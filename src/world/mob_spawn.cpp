@@ -177,6 +177,7 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 made->equipment = {};
                 setAge(made->id, kAnimalBabyAge);
             }
+            if (id == "polar_bear" && placed > 1) setAge(made->id, kAnimalBabyAge);  // (PolarBear.finalizeSpawn: the rest of a group are cubs)
             if (id == "frog") {  // (FrogVariants.selectVariant: by the biome's warmth)
                 const bool warm = biome.ends_with("mangrove_swamp") || biome.ends_with("desert") || biome.find("jungle") != std::string::npos || biome.find("savanna") != std::string::npos;
                 const bool cold = biome.find("snowy") != std::string::npos || biome.find("frozen") != std::string::npos;
