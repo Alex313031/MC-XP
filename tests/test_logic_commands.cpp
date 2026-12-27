@@ -52,4 +52,13 @@ void testSelectors() {
     LCHECK(selectorMatches(parseSelector("@e[y_rotation=170..-170]"), who, {}));
     who.yaw = 0.0f;
     LCHECK(!selectorMatches(parseSelector("@e[y_rotation=170..-170]"), who, {}));
+    // advancements= is for players, by advancement and by criterion.
+    const Selector done = parseSelector("@a[advancements={minecraft:story/root=true,story/mine_stone={get_stone=false}}]");
+    LCHECK(!done.failed());
+    LCHECK(!selectorMatches(done, who, {}));
+    who.player = true;
+    who.done = [](const std::string& key) { return key == "story/root"; };
+    LCHECK(selectorMatches(done, who, {}));
+    who.done = [](const std::string& key) { return key == "story/root" || key == "story/mine_stone#get_stone"; };
+    LCHECK(!selectorMatches(done, who, {}));
 }
