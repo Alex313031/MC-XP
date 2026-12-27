@@ -21,6 +21,9 @@ int stateAnalogSignal(const BlockRegistry& registry, Block block) {
     if (name == "lava_cauldron") return 3;
     if (name == "cauldron") return 0;
     if (name == "beehive" || name == "bee_nest") return number(registry, block, "honey_level");  // BeehiveBlock
+    // RespawnAnchorBlock.getScaledChargeLevel(state, 15): floor(charges / 4 * 15). EndPortalFrameBlock: fifteen with its eye in.
+    if (name == "respawn_anchor") return number(registry, block, "charges") * 15 / 4;
+    if (name == "end_portal_frame") return registry.get(block, "eye") == "true" ? 15 : 0;
     return -1;
 }
 
