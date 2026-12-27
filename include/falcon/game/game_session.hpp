@@ -814,6 +814,7 @@ private:
     void runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& origin, int depth);
     void applyGameRule(const std::string& rule, const std::string& value);
     void tickBurning();
+    void tickContact();  // magma, cactus and the other blocks that hurt what touches them (game_session_contact.cpp)
     // Powder snow (world/powder_snow.hpp): the cold a body takes inside it (Entity.freezeTime), the boots that keep it off, and the flames it puts
     // out. Runs with the other health ticks.
     void tickFreezing();
