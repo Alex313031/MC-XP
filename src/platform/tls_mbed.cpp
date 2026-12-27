@@ -5,6 +5,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <wincrypt.h>
 
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
@@ -21,12 +22,15 @@
 
 extern "C" {
 
-// Mbed TLS's source of randomness (MBEDTLS_ENTROPY_HARDWARE_ALT): RtlGenRandom, which advapi32 exports by this name.
-BOOLEAN WINAPI SystemFunction036(PVOID buffer, ULONG size);
+// Mbed TLS's source of randomness (MBEDTLS_ENTROPY_HARDWARE_ALT): CryptoAPI's, which Windows 2000 has too (it has no RtlGenRandom).
 
 int mbedtls_hardware_poll(void*, unsigned char* output, size_t length, size_t* written) {
     *written = 0;
-    if (!SystemFunction036(output, static_cast<ULONG>(length))) return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+    HCRYPTPROV provider = 0;
+    if (!CryptAcquireContextW(&provider, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT)) return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+    const BOOL filled = CryptGenRandom(provider, static_cast<DWORD>(length), output);
+    CryptReleaseContext(provider, 0);
+    if (!filled) return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
     *written = length;
     return 0;
 }

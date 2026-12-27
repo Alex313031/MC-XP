@@ -304,7 +304,14 @@ bool webView2RuntimeInstalled() {
     for (const auto& p : places) {
         wchar_t version[64] = {};
         DWORD size = sizeof(version);
-        if (RegGetValueW(p.root, p.key, L"pv", RRF_RT_REG_SZ, nullptr, version, &size) == ERROR_SUCCESS && version[0] != L'\0' && std::wstring(version) != L"0.0.0.0") return true;
+        // (RegGetValueW is newer than Windows 2000)
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(p.root, p.key, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) continue;
+        DWORD type = 0;
+        size -= sizeof(wchar_t);  // (a stored string need not be terminated: the last character stays 0)
+        const LSTATUS status = RegQueryValueExW(key, L"pv", nullptr, &type, reinterpret_cast<BYTE*>(version), &size);
+        RegCloseKey(key);
+        if (status == ERROR_SUCCESS && type == REG_SZ && version[0] != L'\0' && std::wstring(version) != L"0.0.0.0") return true;
     }
     return false;
 }
