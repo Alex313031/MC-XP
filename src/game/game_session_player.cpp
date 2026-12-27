@@ -901,7 +901,7 @@ void GameSession::tickAir() {
 }
 
 void GameSession::causeExhaustion(float amount) {
-    if (survivalBars() && !dead_ && !remote_) exhaustion_ += amount;
+    if (survivalBars() && !dead_ && !remote_) exhaustion_ = std::min(exhaustion_ + amount, 40.0f);  // (FoodData.addExhaustion caps it at 40)
 }
 
 // The part of a game tick that is about health: the protection and the tilt run down, then the way food is spent: what the player does tires them (exhaustion: jumping,
