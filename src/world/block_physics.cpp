@@ -172,8 +172,15 @@ void BlockPhysics::columnPrecipitation(int x, int z) {
     }
     // The first layer of a snowfall lies on the ground itself, where something solid stands under an open sky.
     if (falls != weather::Precipitation::Snow || maxSnowAccumulation_ <= 0 || y + 1 >= kMaxY) return;
+    // Biome.shouldSnow and SnowLayerBlock.canSurvive: not by a lamp, not on ice, packed ice or a barrier; on honey, soul sand and mud it does lie.
+    int sky = 0, lamp = 0;
+    if (host_.light) host_.light(x, y + 1, z, sky, lamp);
+    if (lamp >= 10) return;
+    const std::string& groundName = registry_.type(top).name;
+    if (groundName == "ice" || groundName == "packed_ice" || groundName == "barrier") return;
     const StateInfo& ground = registry_.state(top);
-    if (!ground.has(kStateFullCollision) && !ground.has(kStateOpaqueCube)) return;
+    const bool takesSnow = groundName == "honey_block" || groundName == "soul_sand" || groundName == "mud";
+    if (!takesSnow && !ground.has(kStateFullCollision) && !ground.has(kStateOpaqueCube)) return;
     if (!registry_.isAir(block(x, y + 1, z))) return;
     if (const auto snow = registry_.find("snow")) {
         host_.setBlock(x, y + 1, z, registry_.with(*snow, "layers", "1"));
