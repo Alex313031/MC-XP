@@ -9,6 +9,7 @@
 #include "falcon/util/log.hpp"
 #include "falcon/world/block_containers.hpp"
 #include "falcon/world/block_physics.hpp"
+#include "falcon/world/breeding.hpp"
 #include "falcon/world/dispenser.hpp"
 #include "falcon/world/mob.hpp"
 #include "falcon/world/potions.hpp"
@@ -229,6 +230,17 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::Shear:
+            // ShearsDispenseItemBehavior is optional: with nothing to shear it only clicks, and the shears stay as they were.
+            if (shearFromDispenser(plan.cell)) {
+                if (held.isDamageable()) {
+                    held.damage += plan.wear;
+                    if (held.damage >= held.maxDamage()) held = ItemStack();
+                }
+            } else {
+                playWorldSound("block.dispenser.fail", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            }
+            break;
         case DispenseKind::Equip:
             // EquipmentDispenseItemBehavior: the first body in the cell in front with that slot free wears it.
             if (!equipFromDispenser(plan.stack, plan.cell)) throwOut();
@@ -243,6 +255,40 @@ void GameSession::dispenseFrom(int x, int y, int z) {
     if (held.isEmpty()) held = ItemStack();
     // One line a fire, so a scripted run can see what each redstone pulse did (and which slot it came from).
     falcon::log::line("%s at %d %d %d: %s from slot %d\n", blockName.c_str(), x, y, z, dispenseKindName(plan.kind), slot);  // (a test aid)
+}
+
+// ShearsDispenseItemBehavior: tryShearBeehive (a full hive drops three combs and is empty again), else tryShearEntity.
+bool GameSession::shearFromDispenser(const std::array<int, 3>& cell) {
+    const Block front = renderer_.level().block(cell[0], cell[1], cell[2]);
+    const std::array<double, 3> at = {cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5};
+    if (fullBeehive(front)) {
+        playWorldSound("block.beehive.shear", SoundSource::Blocks, 1.0f, 1.0f, &at);
+        if (const auto comb = itemRegistry().find("honeycomb")) {
+            itemEntities_.spawn(ItemStack(*comb, 3), at[0], at[1] + 0.6, at[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        setBlock(cell[0], cell[1], cell[2], registry_->with(front, "honey_level", "0"));
+        return true;
+    }
+    if (mobSim_ == nullptr) return false;
+    const Aabb space{static_cast<double>(cell[0]), static_cast<double>(cell[1]), static_cast<double>(cell[2]), cell[0] + 1.0, cell[1] + 1.0, cell[2] + 1.0};
+    for (const Mob& m : mobSim_->mobs()) {
+        if (m.dead() || !space.intersects(m.box())) continue;
+        const int colour = m.woolColor;
+        const std::array<double, 3> body = {m.x, m.y + 0.5, m.z};
+        const int wool = mobSim_->shear(m.id);
+        if (wool <= 0) continue;
+        playWorldSound("entity.sheep.shear", SoundSource::Blocks, 1.0f, 1.0f, &body);
+        if (const auto item = itemRegistry().find(woolItemName(colour))) {
+            itemEntities_.spawn(ItemStack(*item, wool), body[0], body[1], body[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool GameSession::fullBeehive(Block b) const {
+    const std::string& name = registry_->type(b).name;
+    return (name == "beehive" || name == "bee_nest") && registry_->get(b, "honey_level") == "5";
 }
 
 // LivingEntity.canEquipWithDispenser: the player, an armour stand, or a mob that takes things off the ground, with the slot empty.

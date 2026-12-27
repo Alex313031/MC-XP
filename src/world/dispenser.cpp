@@ -55,6 +55,7 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"bone_meal", DispenseKind::BoneMeal},
     {"flint_and_steel", DispenseKind::LightFire},
     {"tnt", DispenseKind::PrimeTnt},
+    {"shears", DispenseKind::Shear},
 };
 
 // The velocity of a shot from a dispenser facing `face`: the facing, a tenth of a block up, normalised, scattered and
@@ -254,6 +255,10 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             }
             break;
         }
+        case DispenseKind::Shear:
+            plan.kind = DispenseKind::Shear;  // (a sheep is the caller's to find)
+            plan.wear = 1;
+            return plan;
         case DispenseKind::Equip:
             plan.kind = DispenseKind::Equip;  // (who is there is the caller's to see)
             return plan;
@@ -292,6 +297,7 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Boat: return "set a boat down";
         case DispenseKind::Minecart: return "set a minecart down";
         case DispenseKind::Equip: return "equipped armour";
+        case DispenseKind::Shear: return "used shears";
     }
     return "nothing (fail)";
 }

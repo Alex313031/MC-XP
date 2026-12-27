@@ -31,6 +31,7 @@ enum class DispenseKind : std::uint8_t {
     PlaceBlock,   // a shulker box put down in front (ShulkerBoxDispenseBehavior)
     Boat,         // a boat or raft set on the water in front (BoatDispenseItemBehavior)
     Minecart,     // a minecart set on the rail in front (MinecartDispenseItemBehavior)
+    Shear,        // shears: a full beehive gives its comb, or a sheep its wool (ShearsDispenseItemBehavior)
     Equip,        // armour put on the player or a mob in front (EquipmentDispenseItemBehavior); thrown out with nobody there
 };
 
