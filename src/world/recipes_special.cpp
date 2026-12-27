@@ -156,6 +156,31 @@ bool repair(const CraftingInput& input, ItemStack& out) {
     return true;
 }
 
+// ShieldDecorationRecipe: a plain shield and a banner give the shield the banner's colour and patterns.
+bool shield(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
+    const std::vector<int> cells = filledCells(input);
+    if (cells.size() != 2) return false;
+    const ItemStack* target = nullptr;
+    const ItemStack* banner = nullptr;
+    for (const int cell : cells) {
+        const ItemStack& s = cellOf(input, cell);
+        if (r.slots[0].test(s.item)) target = &s;
+        else if (r.slots[1].test(s.item)) banner = &s;
+    }
+    if (target == nullptr || banner == nullptr) return false;
+    if (!componentValue(target->components, "base_color").empty() || !componentValue(target->components, "banner_patterns").empty()) return false;
+    std::string_view color = banner->type().name;
+    if (!color.ends_with("_banner")) return false;
+    color.remove_suffix(7);
+    out = *target;
+    out.count = 1;
+    out.components = withComponent(target->components, "base_color", "\"" + std::string(color) + "\"");
+    if (const std::string_view patterns = componentValue(banner->components, "banner_patterns"); !patterns.empty()) {
+        out.components = withComponent(out.components, "banner_patterns", patterns);
+    }
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
@@ -165,6 +190,7 @@ bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& ke
         case SpecialKind::Star: return slots.size() == 8 && star(*this, input, out);
         case SpecialKind::StarFade: return slots.size() == 2 && starFade(*this, input, out);
         case SpecialKind::Repair: return repair(input, out);
+        case SpecialKind::Shield: return slots.size() == 2 && shield(*this, input, out);
     }
     return false;
 }
