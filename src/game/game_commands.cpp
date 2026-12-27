@@ -1328,34 +1328,41 @@ void CommandRunner::randomCommand() {
 }
 
 // ---- /tag (TagCommand) ------------------------------------------------------------------------------------------
-// tag <targets> add|remove <name> | tag <targets> list. The tags live on the session (GameSession::tags_): the game keeps them in the scoreboard,
-// which Falcon does not have, and they are not in the save yet, so they last as long as the world is open.
+// tag <targets> add|remove <name> | tag <targets> list. The player's tags live on the session (GameSession::tags_), a mob's on the mob.
 void CommandRunner::tagCommand() {
     const std::vector<Target> picked = targets(arg("targets"));
     if (picked.empty()) return;
+    const auto tagsOf = [&](const Target& t) -> std::set<std::string>* {
+        if (t.player) return &s.tags_;
+        Mob* mob = s.mobSim_ != nullptr ? s.mobSim_->find(t.mobId) : nullptr;
+        return mob != nullptr ? &mob->tags : nullptr;
+    };
+    const bool one = picked.size() == 1;
+    const std::string who = one ? picked.front().name : std::to_string(picked.size());
     if (has("list")) {
-        if (s.tags_.empty()) return say(tr(picked.size() == 1 ? "commands.tag.list.single.empty" : "commands.tag.list.multiple.empty",
-                                           {picked.size() == 1 ? s.services_.playerName : std::to_string(picked.size())}));
+        std::set<std::string> all;
+        for (const Target& t : picked) {
+            if (const std::set<std::string>* tags = tagsOf(t)) all.insert(tags->begin(), tags->end());
+        }
+        if (all.empty()) return say(tr(one ? "commands.tag.list.single.empty" : "commands.tag.list.multiple.empty", {who}));
         std::string list;
-        for (const std::string& tag : s.tags_) list += (list.empty() ? "" : ", ") + tag;
-        return say(tr(picked.size() == 1 ? "commands.tag.list.single.success" : "commands.tag.list.multiple.success",
-                      {picked.size() == 1 ? s.services_.playerName : std::to_string(picked.size()), std::to_string(s.tags_.size()), list}));
+        for (const std::string& tag : all) list += (list.empty() ? "" : ", ") + tag;
+        return say(tr(one ? "commands.tag.list.single.success" : "commands.tag.list.multiple.success", {who, std::to_string(all.size()), list}));
     }
     std::string name = arg("name");
     if (name.size() >= 2 && name.front() == '"' && name.back() == '"') name = name.substr(1, name.size() - 2);
     if (name.empty()) return fail("A tag needs a name");
-    if (has("add")) {
-        if (s.tags_.count(name) != 0) return fail(tr("commands.tag.add.failed"));
-        s.tags_.insert(name);
-        return say(tr(picked.size() == 1 ? "commands.tag.add.success.single" : "commands.tag.add.success.multiple",
-                      {name, picked.size() == 1 ? s.services_.playerName : std::to_string(picked.size())}));
+    const bool add = has("add");
+    if (!add && !has("remove")) return unsupported("/tag with that form");
+    int changed = 0;
+    for (const Target& t : picked) {
+        std::set<std::string>* tags = tagsOf(t);
+        if (tags == nullptr) continue;
+        // Entity.addTag: no more than 1024 of them.
+        if (add ? tags->size() < 1024 && tags->insert(name).second : tags->erase(name) != 0) ++changed;
     }
-    if (has("remove")) {
-        if (s.tags_.erase(name) == 0) return fail(tr("commands.tag.remove.failed"));
-        return say(tr(picked.size() == 1 ? "commands.tag.remove.success.single" : "commands.tag.remove.success.multiple",
-                      {name, picked.size() == 1 ? s.services_.playerName : std::to_string(picked.size())}));
-    }
-    unsupported("/tag with that form");
+    if (changed == 0) return fail(tr(add ? "commands.tag.add.failed" : "commands.tag.remove.failed"));
+    say(tr(std::string("commands.tag.") + (add ? "add" : "remove") + (one ? ".success.single" : ".success.multiple"), {name, who}));
 }
 
 // ---- /locate (LocateCommand) ------------------------------------------------------------------------------------

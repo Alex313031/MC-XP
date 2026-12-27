@@ -2725,6 +2725,11 @@ NbtTag Mobs::toNbt() const {
         t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
         t.put("Tame", NbtTag::ofBool(m.tamed));
         t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
+        if (!m.tags.empty()) {
+            std::vector<NbtTag> tags;
+            for (const std::string& tag : m.tags) tags.push_back(NbtTag::ofString(tag));
+            t.put("Tags", NbtTag::ofList(std::move(tags)));
+        }
         if (!m.customName.empty()) t.put("CustomName", NbtTag::ofString(m.customName));
         t.put("Sitting", NbtTag::ofBool(m.sitting));
         t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
@@ -2831,6 +2836,9 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->tamed = t.getBool("Tame");
             m->playerCreated = t.getBool("PlayerCreated");
+            if (const NbtTag* tags = t.get("Tags"); tags != nullptr) {
+                for (const NbtTag& entry : tags->items) m->tags.insert(entry.text);
+            }
             m->customName = t.getString("CustomName");
             if (!m->customName.empty()) m->persistent = true;
             m->sitting = t.getBool("Sitting");

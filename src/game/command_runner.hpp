@@ -171,6 +171,7 @@ struct CommandRunner {
         out.yaw = m.yaw;
         out.pitch = m.headPitch;
         out.score = scoreOf(mobHolder(m));
+        out.tags = &m.tags;
         return out;
     }
     // The name a mob's scores are kept under.

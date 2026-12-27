@@ -162,6 +162,7 @@ struct Mob {
     bool persistent = false;  // never despawns (a /summoned mob, a mob that was named)
     bool playerCreated = false;  // a golem the player built (IronGolem.isPlayerCreated): it never turns on them
     std::string customName;       // a name tag's, shown over it when looked at
+    std::set<std::string> tags;  // /tag (the game's "Tags")
     std::optional<VillagerTrader> trader;  // a villager's job and offers; nothing for every other species
     // What it wears and holds, rolled at spawn from its species' kit (see rollMobKit) and changed as it takes better things off the ground. The
     // armour counts in hurt() exactly as the player's does, the weapon adds to its blow, and what it has is dropped when it dies.
