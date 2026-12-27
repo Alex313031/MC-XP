@@ -200,6 +200,12 @@ void Mobs::despawn(const MobTick& in) {
             m.deathTime = 100;  // (gone: despawn in unrendered chunks)
             continue;
         }
+        // WanderingTrader.maybeDespawn: forty minutes and it moves on.
+        if (std::string_view(m.species->id) == "wandering_trader" && !m.persistent && m.age > 48000) {
+            m.health = 0.0f;
+            m.deathTime = 100;
+            continue;
+        }
         // (an animal stays, and so does a named, summoned or tamed one; bats and the water's creatures go like monsters do)
         if (m.persistent || m.tamed || m.carried != Block::Air || (m.species->kind != MobKind::Hostile && spawnCategoryOf(m.species->id) == SpawnCategory::Creature)) continue;
         const double dx = m.x - in.player[0], dy = m.y - in.player[1], dz = m.z - in.player[2];
