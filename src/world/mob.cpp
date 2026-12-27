@@ -674,7 +674,7 @@ void Mobs::die(Mob& m) {
         }
     }
     // An animal that has not grown up drops no loot and pays no experience; a baby monster pays 12 (Zombie.getBaseExperienceReward, two and a half times).
-    if (m.baby() && (m.species->kind == MobKind::Passive || animalRule(m.species->id) != nullptr)) return;
+    if (m.baby() && m.species->kind != MobKind::Hostile && std::string_view(m.species->id) != "piglin" && std::string_view(m.species->id) != "zombified_piglin") return;
     bool loot = true;
     if ((m.species->traits & kMobCube) != 0) {
         // AbstractCubeMob.remove: a big one breaks into two to four of half its size. Their loot tables: a slime's ball only from the smallest, a magma
@@ -1871,7 +1871,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     // ---- AgeableMob's age, and Animal's love ----
     // The age counts towards 0: a baby's up to being grown (twenty minutes), a parent's down through the five minutes it takes to be ready again. At 0
     // it has grown up, and its box is the species' again.
-    const bool monster = sp.kind != MobKind::Passive && animalRule(sp.id) == nullptr;  // (a baby monster never grows up)
+    const bool monster = sp.kind == MobKind::Hostile || std::string_view(sp.id) == "piglin" || std::string_view(sp.id) == "zombified_piglin";  // (a baby monster never grows up)
     if (m.growingAge != 0 && !(monster && m.growingAge < 0)) {
         const bool young = m.growingAge < 0;
         m.growingAge += young ? 1 : -1;
