@@ -347,6 +347,7 @@ std::vector<std::string> argumentCandidates(const CommandNode& node, const Comma
         if (p == "minecraft:team") return ctx.names("falcon:team");
         if (p == "minecraft:score_holder") return ctx.names("falcon:score_holder");
         if (p == "minecraft:function") return ctx.names("minecraft:function");
+        if (const std::string set = node.property("suggest"); !set.empty()) return ctx.names(set);
         if (p == "minecraft:resource_location" && node.name == "sound") return ctx.names("minecraft:sound_event");
     }
     if (p == "minecraft:item_stack" && ctx.names) return ctx.names("minecraft:item");
@@ -473,6 +474,14 @@ std::shared_ptr<const CommandTree> CommandTree::loadFromGameData(const std::file
         for (auto& child : n.children) mark(*child);
     };
     mark(tree->root_);
+    // Which of the plain ids name something of the world's own: those under /bossbar, and those that follow the word "storage".
+    const std::function<void(CommandNode&, const std::string&, bool)> ids = [&](CommandNode& n, const std::string& set, bool storage) {
+        for (auto& child : n.children) {
+            if (child->parser == "minecraft:resource_location" && (storage || !set.empty())) child->properties["suggest"] = storage ? "falcon:storage" : set;
+            ids(*child, n.kind == CommandNode::Kind::Root && child->name == "bossbar" ? "falcon:bossbar" : set, child->kind == CommandNode::Kind::Literal && child->name == "storage");
+        }
+    };
+    ids(tree->root_, std::string(), false);
     return tree;
 }
 

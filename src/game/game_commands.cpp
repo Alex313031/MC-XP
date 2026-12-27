@@ -805,7 +805,7 @@ void CommandRunner::setblock() {
     const std::string written = arg("block");
     const std::size_t brace = written.find('{');
     const std::optional<NbtTag> nbt = brace != std::string::npos ? parseSnbt(written.substr(brace)) : std::nullopt;
-    if (brace != std::string::npos && (!nbt || nbt->type != NbtTag::Type::Compound)) return fail(tr("arguments.nbtpath.node.invalid"));
+    if (brace != std::string::npos && (!nbt || nbt->type != NbtTag::Type::Compound)) return fail(tr("commands.setblock.failed"));
     if (mode == "destroy" && !s.registry_->isAir(old)) s.breakBlockAt(x, y, z, false);
     if (old == *block && mode != "destroy" && !nbt) return fail(tr("commands.setblock.failed"));
     s.setBlock(x, y, z, *block);
@@ -2029,6 +2029,10 @@ CommandContext GameSession::commandContext() const {
                 }
                 error.clear();
             }
+        } else if (registry == "falcon:bossbar") {
+            for (const auto& entry : customBossBars_) names.push_back(entry.first);
+        } else if (registry == "falcon:storage") {
+            for (const auto& entry : storage_) names.push_back(entry.first);
         } else if (registry == "falcon:team") {
             for (const auto& entry : teams_) names.push_back(entry.first);
         } else if (registry == "falcon:score_holder") {
