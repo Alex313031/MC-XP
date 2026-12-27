@@ -116,6 +116,7 @@ void CommandRunner::run() {
     if (command == "clone") return cloneBlocks();
     if (command == "random") return randomCommand();
     if (command == "tag") return tagCommand();
+    if (command == "data") return dataCommand();
     if (command == "team") return teamCommand();
     if (command == "trigger") return triggerCommand();
     if (command == "teammsg" || command == "tm") return teamMessage();

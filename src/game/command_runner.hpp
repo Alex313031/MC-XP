@@ -14,6 +14,7 @@
 #include "falcon/world/mob.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -418,6 +419,21 @@ struct CommandRunner {
         }
         return true;
     }
+
+    // ---- /data (game_commands_data.cpp) ----
+    struct DataTarget {
+        std::string kind;  // "entity", "block" or "storage"
+        Target entity;
+        std::array<int, 3> pos{0, 0, 0};
+        std::string id;
+    };
+    [[nodiscard]] std::optional<DataTarget> dataTarget(const std::string& kind, const std::string& argument);
+    [[nodiscard]] std::optional<NbtTag> dataOf(const DataTarget& target);
+    bool setData(const DataTarget& target, const NbtTag& data);
+    static int mergeNbt(NbtTag& into, const NbtTag& from);  // CompoundTag.merge; how many entries changed
+    void dataCommand();
+
+    int result = 1;  // what the command returns (/execute store, /return)
 
     // ---- the commands ----
     void run();

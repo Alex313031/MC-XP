@@ -2,6 +2,7 @@
 // data/scoreboard.dat and custom_boss_events). Falcon writes them as falcon_commands.json beside its save.
 
 #include "falcon/game/game_session.hpp"
+#include "falcon/game/snbt.hpp"
 #include "falcon/util/log.hpp"
 
 #include <nlohmann/json.hpp>
@@ -44,6 +45,7 @@ void GameSession::saveCommandData() const {
         root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}};
     }
     root["sidebar"] = sidebarObjective_;
+    for (const auto& [id, tag] : storage_) root["storage"][id] = toSnbt(tag);
     for (const auto& [name, t] : teams_) {
         root["teams"][name] = {{"display", t.display},
                                {"color", t.color},
@@ -92,6 +94,9 @@ void GameSession::loadCommandData() {
             o.enabled = v.value("enabled", std::set<std::string>());
         }
         sidebarObjective_ = root.value("sidebar", std::string());
+        for (const auto& [id, v] : root.value("storage", json::object()).items()) {
+            if (const std::optional<NbtTag> tag = parseSnbt(v.get<std::string>())) storage_[id] = *tag;
+        }
         for (const auto& [name, v] : root.value("teams", json::object()).items()) {
             Team& t = teams_[name];
             t.display = v.value("display", name);

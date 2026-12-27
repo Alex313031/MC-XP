@@ -1616,6 +1616,7 @@ private:
     [[nodiscard]] std::string teamedName(const std::string& holder) const;  // the name in the team's colour, with its prefix and suffix
     void saveCommandData() const;  // falcon_commands.json (game_commands_save.cpp)
     void loadCommandData();
+    std::map<std::string, NbtTag> storage_;  // /data storage, by id
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)
