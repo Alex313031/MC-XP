@@ -438,8 +438,8 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
     if (mobSim_) {
         for (const Projectile& shot : mobSim_->projectiles()) {
             if (std::abs(shot.x - fromX) > 2.0 || std::abs(shot.z - fromZ) > 2.0) continue;
-            kind = shot.kind == Projectile::Kind::Arrow || shot.kind == Projectile::Kind::ShulkerBullet || shot.kind == Projectile::Kind::WindCharge || shot.kind == Projectile::Kind::WitherSkull || shot.kind == Projectile::Kind::Spit ? DamageKind::Projectile : DamageKind::Fire;
-            cause = shot.kind == Projectile::Kind::Spit ? "spit" : shot.kind == Projectile::Kind::Arrow ? "arrow" : shot.kind == Projectile::Kind::Fangs ? "indirectMagic" : "fireball";
+            kind = shot.kind == Projectile::Kind::Arrow || shot.kind == Projectile::Kind::ShulkerBullet || shot.kind == Projectile::Kind::WindCharge || shot.kind == Projectile::Kind::WitherSkull || shot.kind == Projectile::Kind::Spit || shot.kind == Projectile::Kind::Trident ? DamageKind::Projectile : DamageKind::Fire;
+            cause = shot.kind == Projectile::Kind::Trident ? "trident" : shot.kind == Projectile::Kind::Spit ? "spit" : shot.kind == Projectile::Kind::Arrow ? "arrow" : shot.kind == Projectile::Kind::Fangs ? "indirectMagic" : "fireball";
             if (shot.ownerId > 0) source = mobSim_->find(shot.ownerId);
             break;
         }

@@ -1324,6 +1324,28 @@ struct MobBrain final : MobActs {
         m.target = 0;
     }
 
+    // DrownedTridentAttackGoal: a drowned holding a trident keeps within ten blocks and throws it every two seconds, and never strikes with it.
+    void thrower(double dist) {
+        const bool sees = canSeePlayer();
+        if (dist > 10.0 || !sees) walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
+        else {
+            stop();
+            turnBody(yawTo(dx, dz), 30.0f);
+        }
+        if (m.shootCooldown > 0) --m.shootCooldown;
+        if (!sees || dist > 10.0 || m.shootCooldown > 0) return;
+        m.shootCooldown = 40;
+        // Drowned.performRangedAttack: aimed as a skeleton's arrow is, 1.6 a tick, with a scatter of 14 less four a difficulty.
+        const double sy = m.eyeY() - 0.1;
+        const double aimX = in.player[0] - m.x, aimZ = in.player[2] - m.z;
+        const double aimY = in.player[1] + static_cast<double>(in.playerHeight) / 3.0 - sy + std::sqrt(aimX * aimX + aimZ * aimZ) * 0.2;
+        const double length = std::max(1.0e-6, std::sqrt(aimX * aimX + aimY * aimY + aimZ * aimZ));
+        const double scatter = 0.0172275 * static_cast<double>(14 - in.difficulty * 4);
+        const auto spread = [this, scatter] { return (static_cast<double>(mobs.random()) - static_cast<double>(mobs.random())) * scatter; };
+        mobs.shoot(Projectile::Kind::Trident, m.x, sy, m.z, (aimX / length + spread()) * 1.6, (aimY / length + spread()) * 1.6, (aimZ / length + spread()) * 1.6, 8.0f, m.id);
+        sound("entity.drowned.shoot", 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f));
+    }
+
     // ---- hostile and neutral ----
     void hostile() {
         const bool wants = wantsPlayer();
@@ -1347,6 +1369,7 @@ struct MobBrain final : MobActs {
         if (has(kMobFireballs)) return;  // (the flying brains steer themselves)
         if (has(kMobFangs)) caster(dist);
         if (std::string_view(sp().id) == "llama") return spitter(dist);
+        if (std::string_view(sp().id) == "drowned" && !m.equipment[kMobHand].isEmpty() && m.equipment[kMobHand].type().name == "trident") return thrower(dist);
         // Melee: along a path to the player, and a blow when it is near enough (MeleeAttackGoal). What it holds adds to the blow: the weapon's own
         // attack damage, as the game's ATTACK_DAMAGE attribute adds the item's modifier to the mob's base.
         walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
@@ -2498,6 +2521,31 @@ void Mobs::tickShots(const MobTick& in) {
             p.vx *= 0.99;
             p.vy = p.vy * 0.99 - 0.06;
             p.vz *= 0.99;
+            continue;
+        }
+        if (p.kind == Projectile::Kind::Trident) {
+            // ThrownTrident from a mob: eight points to what it meets, and it stands where it lands (nobody may pick it up).
+            if (p.stuck > 0) {
+                ++p.stuck;
+                continue;
+            }
+            const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.25;
+            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.25 &&
+                             p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.25;
+            if (met) {
+                if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.3f);
+                if (host_.sound) host_.sound("item.trident.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                p.age = 100000;
+            } else if (hitBlock) {
+                p.stuck = 1;
+                p.inBlock = {hitX, hitY, hitZ};
+                p.vx = p.vy = p.vz = 0.0;
+                if (host_.sound) host_.sound("item.trident.hit_ground", p.x, p.y, p.z, 1.0f, 1.0f, true);
+            } else {
+                p.vx *= 0.99;
+                p.vy = p.vy * 0.99 - 0.05;
+                p.vz *= 0.99;
+            }
             continue;
         }
         if (p.kind == Projectile::Kind::Snowball) {
