@@ -14,6 +14,7 @@
 #include "falcon/world/light.hpp"
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/recipes.hpp"
+#include "falcon/world/analog_output.hpp"
 #include "falcon/world/water_fog.hpp"
 #include "falcon/worldgen/underground.hpp"
 
@@ -451,6 +452,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.analogSignal = [this](int x, int y, int z) {
                     const Block block = renderer_.level().block(x, y, z);
                     const BlockStorage* storage = storages_.find({x, y, z});
+                    if (const int own = stateAnalogSignal(*registry_, block); own >= 0) return own;
                     // CopperBulbBlock.getAnalogOutputSignal: fifteen while the bulb is lit, and it has no block entity of its own.
                     if (registry_->type(block).name.find("copper_bulb") != std::string::npos) return registry_->get(block, "lit") == "true" ? 15 : 0;
                     if (storage == nullptr) return 0;

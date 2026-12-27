@@ -547,6 +547,7 @@ add_library(falcon_core
     src/world/block_behaviours.cpp
     src/world/block_physics.cpp
     src/world/redstone.cpp
+    src/world/analog_output.cpp
     src/world/dispenser.cpp
     src/world/loot.cpp
     src/world/trading.cpp
