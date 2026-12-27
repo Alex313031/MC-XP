@@ -61,6 +61,11 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // Animal.mobInteract: the food of the species. A grown animal falls in love (and goes looking for a partner); a baby grows a tenth of the way it
     // had left to grow. One that is in its cooldown, or already in love, takes nothing and does not use the food. A hurt wolf is healed two points a
     // piece by the meat it is fed, in love or not (Wolf.mobInteract).
+    if (isHorseKind(species) && !empty && mountFood(species, itemName).edible()) {
+        if (!mobSim_->feedMount(mobId, itemName)) return false;
+        useOne();
+        return true;
+    }
     if (rule != nullptr && !empty && foods->isFood(species, held.item)) {
         const Mobs::Fed fed = mobSim_->feed(mobId);
         const bool healed = species == "wolf" && mob->tamed && mob->health < mob->healthValue();

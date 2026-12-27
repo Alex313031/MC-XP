@@ -17,6 +17,60 @@ constexpr float kChestedSpeed = 0.175f, kChestedJump = 0.5f;  // AbstractChested
 
 bool isHorseKind(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "llama"; }
 
+MountFood mountFood(std::string_view species, std::string_view item) {
+    if (species == "llama") {
+        if (item == "wheat") return {2.0f, 10, 3, false};
+        if (item == "hay_block") return {10.0f, 90, 6, true};
+        return {};
+    }
+    if (!isHorseKind(species)) return {};
+    if (item == "wheat") return {2.0f, 20, 3, false};
+    if (item == "sugar") return {1.0f, 30, 3, false};
+    if (item == "hay_block") return {20.0f, 180, 0, false};
+    if (item == "apple" || item == "carrot") return {3.0f, 60, 3, false};
+    if (item == "red_mushroom") return {3.0f, 0, 3, false};
+    if (item == "golden_carrot") return {4.0f, 60, 5, true};
+    if (item == "golden_apple" || item == "enchanted_golden_apple") return {10.0f, 240, 10, true};
+    return {};
+}
+
+bool mountSpeciesMate(std::string_view first, std::string_view second) {
+    const auto equine = [](std::string_view s) { return s == "horse" || s == "donkey"; };
+    return (equine(first) && equine(second)) || (first == "llama" && second == "llama");
+}
+
+bool mountCanParent(const Mob& m) { return m.tamed && !m.baby() && m.health >= m.healthValue(); }
+
+bool Mobs::feedMount(int id, std::string_view item) {
+    Mob* m = find(id);
+    if (m == nullptr || m->dead()) return false;
+    const MountFood food = mountFood(m->species->id, item);
+    if (!food.edible()) return false;
+    bool used = false;
+    const bool llama = std::string_view(m->species->id) == "llama";
+    if (food.love && m->tamed && std::string_view(m->species->id) != "mule" && animalCanFallInLove(m->growingAge, m->love)) {
+        m->love = kAnimalLoveTicks;
+        emitAround(*m, "heart", 7);
+        used = true;
+    }
+    if (food.heal > 0.0f && m->health < m->healthValue()) {
+        m->health = std::min(m->healthValue(), m->health + food.heal);
+        used = true;
+    }
+    if (m->baby() && food.growSeconds > 0) {  // AgeableMob.ageUp: seconds, twenty ticks each
+        emitAround(*m, "happy_villager", 1);
+        m->growingAge = std::min(0, m->growingAge + food.growSeconds * 20);
+        if (m->growingAge == 0) applyAgeSize(*m);
+        used = true;
+    }
+    if (food.temper > 0 && (used || !m->tamed) && m->mount.temper < mountMaxTemper(llama)) {
+        m->mount.temper = std::min(mountMaxTemper(llama), m->mount.temper + food.temper);
+        used = true;
+    }
+    if (used && host_.sound) host_.sound(llama ? std::string("entity.llama.eat") : std::string("entity.") + m->species->id + ".eat", m->x, m->y + 0.5, m->z, 1.0f, 1.0f + (random() - random()) * 0.2f, false);
+    return used;
+}
+
 void rollMountAttributes(Mob& m, const std::function<float()>& random) {
     if (m.species == nullptr || !isHorseKind(m.species->id)) return;
     const auto below = [&](int bound) { return static_cast<float>(std::min(bound - 1, static_cast<int>(random() * static_cast<float>(bound)))); };

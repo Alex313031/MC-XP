@@ -23,6 +23,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -350,6 +351,8 @@ public:
     void setAge(int id, int growingAge);
     // Animal.mobInteract with a food. The caller uses one item up when this is not Nothing.
     Fed feed(int id);
+    // AbstractHorse.fedFood: what a horse, a donkey, a mule or a llama gets from this item. False when it takes nothing and the item is not used.
+    bool feedMount(int id, std::string_view item);
     // TamableAnimal.tame, with the species' own chance (the caller has already used up the bone, the cod or the seeds). True when it worked.
     bool tame(int id);
     void emitAround(const Mob& m, const char* name, int count);

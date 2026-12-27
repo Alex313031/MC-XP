@@ -766,9 +766,10 @@ void Mobs::finishBirths() {
     for (const std::array<int, 2>& birth : births_) {
         const Mob* a = find(birth[0]);
         const Mob* b = find(birth[1]);
-        if (a == nullptr || b == nullptr || a->dead() || b->dead() || a->species != b->species) continue;
+        if (a == nullptr || b == nullptr || a->dead() || b->dead()) continue;
+        if (a->species != b->species && !mountSpeciesMate(a->species->id, b->species->id)) continue;
         // Everything the baby needs of its parents is read before it is put into the list: that list is what holds them, and it may move.
-        const std::string type = a->species->id;
+        const std::string type = a->species != b->species ? std::string("mule") : std::string(a->species->id);  // (a horse and a donkey make a mule)
         const int idA = a->id, idB = b->id;
         const float speed = animalInherit(a->speedValue(), b->speedValue(), random());
         const float healthMax = animalInherit(a->healthValue(), b->healthValue(), random());
@@ -782,7 +783,6 @@ void Mobs::finishBirths() {
         if (isHorseKind(type)) {  // (find again: spawning may have moved the parents)
             const Mob* first = find(idA);
             const Mob* second = find(idB);
-            baby = &mobs_.back();
             if (first != nullptr && second != nullptr) inheritMountAttributes(*baby, *first, *second, [this] { return random(); });
         }
         applyAgeSize(*baby);
@@ -919,7 +919,7 @@ struct MobBrain {
         if (animalRule(sp().id) == nullptr) return false;
         if (m.baby()) return followParent();
         if (m.love > 0) return seekPartner();
-        if (m.tamed) return followOwner();
+        if (m.tamed && !isHorseKind(sp().id)) return followOwner();  // (a tamed horse stays where it was left)
         return false;
     }
 
@@ -930,7 +930,12 @@ struct MobBrain {
         const double reach = kAnimalLoveRange * kAnimalLoveRange;
         double best = reach;
         for (Mob& other : mobs.mobs_) {
-            if (&other == &m || other.dead() || other.species != m.species) continue;
+            if (&other == &m || other.dead()) continue;
+            if (isHorseKind(sp().id)) {  // Horse.canMate: a horse and a donkey too, and only tamed, unhurt ones
+                if (!mountSpeciesMate(sp().id, other.species->id) || !mountCanParent(m) || !mountCanParent(other)) continue;
+            } else if (other.species != m.species) {
+                continue;
+            }
             if (!animalCanMate(m.growingAge, m.love, other.growingAge, other.love)) continue;
             if (std::abs(other.y - m.y) > 4.0) continue;
             const double ddx = other.x - m.x, ddz = other.z - m.z;
@@ -2219,6 +2224,7 @@ NbtTag Mobs::toNbt() const {
         t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
         t.put("Sheared", NbtTag::ofBool(m.sheared));
+        if (m.mount.temper > 0) t.put("Temper", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.temper));
         if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
         if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
         if (m.mount.jumpStrength > 0.0f) t.put("JumpStrength", flt(static_cast<double>(m.mount.jumpStrength)));
@@ -2298,6 +2304,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->collarColor = std::clamp(static_cast<int>(t.getInt("CollarColor", kWolfCollarRed)), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->sheared = t.getBool("Sheared");
+            m->mount.temper = std::clamp(static_cast<int>(t.getInt("Temper")), 0, 100);
             if (m->sheared) m->woolTimer = kSheepRegrowTicks / 2;
             m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));
             // (a horse saved before it rolled its own numbers keeps the ones spawn() has just rolled for it)
