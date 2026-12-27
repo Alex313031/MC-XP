@@ -57,6 +57,16 @@ void GameSession::fluidReact(int x, int y, int z) {
                 return;
             }
         }
+        // LiquidBlock.shouldSpreadLiquid: lava on soul soil with blue ice above or beside it sets to basalt.
+        const auto soil = registry_->find("soul_soil"), ice = registry_->find("blue_ice"), basalt = registry_->find("basalt");
+        if (soil && ice && basalt && registry_->state(level.block(x, y - 1, z)).block == registry_->state(*soil).block) {
+            for (const auto& d : kSides) {
+                if (registry_->state(level.block(x + d[0], y + d[1], z + d[2])).block != registry_->state(*ice).block) continue;
+                setBlock(x, y, z, *basalt);
+                fizzAt(x, y, z);
+                return;
+            }
+        }
     } else if (water) {
         for (const auto& d : kSides) {  // the lava round the water that has this water above it or beside it
             const int lx = x - d[0], ly = y - d[1], lz = z - d[2];
