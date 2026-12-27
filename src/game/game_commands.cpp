@@ -977,7 +977,10 @@ void CommandRunner::difficulty() {
     }
     if (level.empty()) return say(tr("commands.difficulty.query", {tr(std::string("options.difficulty.") + kNames[s.difficulty_])}));
     for (int i = 0; i < 4; ++i) {
-        if (level == kNames[i]) s.difficulty_ = i;
+        if (level != kNames[i]) continue;
+        if (s.difficulty_ == i) return fail(tr("commands.difficulty.failure", {tr("options.difficulty." + level)}));
+        s.difficulty_ = i;
+        result = i;
     }
     say(tr("commands.difficulty.success", {tr("options.difficulty." + level)}));
 }
@@ -1050,6 +1053,8 @@ void CommandRunner::spawnpoint(bool world) {
     Pos at = find("pos") != nullptr ? position(arg("pos"), true) : Pos{std::floor(s.player_.x), std::floor(s.player_.y), std::floor(s.player_.z), true};
     if (!at.ok) return;
     if (!world && find("targets") != nullptr && !picksPlayer(arg("targets"))) return;
+    // The one spawn kept is the Overworld's (where a death sends the player home to).
+    if (s.dimension_ != 0) return fail(tr("commands.setworldspawn.failure.not_overworld"));
     s.spawn_ = {at.x + 0.5, at.y, at.z + 0.5};
     s.spawnDimension_ = s.dimension_;
     s.spawnSet_ = true;
