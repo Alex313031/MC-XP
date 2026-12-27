@@ -301,6 +301,17 @@ bool tickGoals(MobActs& a) {
             }
         }
     }
+    // EatBlockGoal: now and then an unshorn sheep grazes, eating the grass at its feet or turning the grass block under it to dirt; a lamb grazes often
+    // and grows a minute each time (Sheep.ate). (A shorn one's wool has its own timer, in world/mob.cpp.)
+    if (id == "sheep" && !m.sheared && m.onGround && a.randomInt(m.baby() ? 50 : 1000) == 0 && a.in.mobGriefing) {
+        const BlockRegistry& registry = blockRegistry();
+        const int x = static_cast<int>(std::floor(m.x)), y = static_cast<int>(std::floor(m.y + 0.1)), z = static_cast<int>(std::floor(m.z));
+        const auto dirt = registry.find("dirt");
+        bool ate = std::string_view(registry.type(a.level.block(x, y, z)).name) == "short_grass" && a.setBlock(x, y, z, Block::Air);
+        if (!ate && dirt && std::string_view(registry.type(a.level.block(x, y - 1, z)).name) == "grass_block") ate = a.setBlock(x, y - 1, z, *dirt);
+        if (ate && m.baby()) m.growingAge = std::min(0, m.growingAge + 1200);
+        if (ate && m.growingAge == 0) a.mobs.setAge(m.id, 0);
+    }
     return false;
 }
 
