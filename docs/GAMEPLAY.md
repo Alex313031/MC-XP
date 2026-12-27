@@ -221,7 +221,7 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
   the water cauldron, `SNOW` for the powder one). A **lava cauldron sets whatever stands in it alight** for fifteen seconds (`LavaCauldronBlock
   .entityInside` calls `Entity.lavaHurt`), without the four points a tick of actual lava. In creative nothing is used up. **Not done**: a potion or a
   water bottle poured into a cauldron (they were taken out of the game's cauldrons long ago and are not in the interaction table here either), dyeing
-  water, washing the dye off a leather tunic, a cauldron being emptied by a dispenser, and a mob being hurt by a lava cauldron.
+  water, washing the dye off a leather tunic, and a mob being hurt by a lava cauldron.
 * **Powder snow** (`powder_snow`, `world/powder_snow.hpp`) is not a solid cube — its collision shape is the game's own empty one, so a body that walks
   into it **sinks** — and inside it a player **freezes**: `Entity.freezeTime` climbs a tick at a time, and at **140 ticks (seven seconds)** the body is
   frozen and takes **1 point of damage every 40 ticks (two seconds)** from then on, while the game rule **`freeze_damage`** is on (a hit's armor
@@ -412,7 +412,7 @@ game's data), and `game/game_session_potions.cpp` (`BrewingStandBlockEntity`'s w
   * Water is not what it breaks on (it falls through and breaks on the floor).
   * A splash potion thrown in creative is not used up (the game takes it); a glass bottle in creative is kept and the bottle of water is added, as the game does.
   * Brewing recipes that name a potion *tag* or a list of potions (a data pack's) are read as the first name only. The game's own 279 files each name one potion.
-  * Tipped arrows (a potion and eight arrows) are not made: the crafting recipe exists in the data, but an arrow's potion has no effect here.
+  * Tipped arrows are made from eight arrows round a lingering potion (`crafting_imbue`), and their effect (an eighth of the potion's length) applies on a hit.
   * Potion effects that Falcon keeps but does not act on (weakness, nausea, glowing ...) still do nothing, as the section above says.
 * Checked: the potion table, the colours, the recipe matching, the stand's arithmetic (400 ticks, 20 brews a powder, three bottles at once, a brew that loses its bottles), the splash's falloff, and the stand's save
   round trip in `falcon_logic_tests`; the 279 real brewing recipes read from the game's files in `falcon_item_tests`. Hidden captures: a stand placed in a world and opened with a right click (the window and its
@@ -725,8 +725,8 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
   block up before normalising, with up to six degrees of scatter (`AbstractProjectileDispenseBehavior`: `Projectile.shoot` with power 1.1 and inaccuracy 6). A dropped item gets the small toss an
   `ItemEntity`'s constructor gives it, not a throw along the facing -- that is the game's `DefaultDispenseItemBehavior` too.
 * **What fires** (`DispenserBlock.registerBehavior`, the table in `dispenseKindOf`):
-  * `arrow`, `spectral_arrow`, `tipped_arrow`: a real arrow (`Mobs::shoot`), which lands, sticks, and (unlike a thrown item) can hit the player. A tipped arrow's effect is not carried into the
-    shot: the projectile has no potion of its own here. `block.dispenser.launch`.
+  * `arrow`, `spectral_arrow`, `tipped_arrow`: a real arrow (`Mobs::shoot`), which lands, sticks, and (unlike a thrown item) can hit the player. A tipped or spectral arrow keeps its
+    effect (the glowing outline itself is not drawn). `block.dispenser.launch`.
   * `splash_potion`, `lingering_potion`: a thrown bottle (the same `LocalPotion` a player's throw makes), which breaks where it lands and gives its effects within four blocks. A lingering potion
     leaves no cloud of its own. `block.dispenser.launch`.
   * `water_bucket`, `lava_bucket`: a source of that fluid in the cell in front, the empty bucket left in the slot, with `item.bucket.empty` (water in the Nether boils away, as a bucket emptied
@@ -738,10 +738,12 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
   * `tnt`: a primed TNT with its 80-tick fuse in the middle of the cell in front (`BlockPhysics::primeTnt`, `entity.tnt.primed`), whatever block is there -- unlike the
     shulker box, the game's TNT behaviour tests no replaceability and leaves the block in front alone (the TNT is an entity).
   * a shulker box: put down in the cell in front (its default facing, as `ShulkerBoxDispenseBehavior` uses `Blocks.SHULKER_BOX.defaultBlockState()`); against a solid block, thrown out.
-  * **everything else** -- and every item in a **dropper**, which has only this one behaviour (`DropperBlock.getDispenseBehavior`) -- is thrown out as an item entity. That includes what the game
-    shoots or launches and this client cannot yet: snowballs, eggs, ender pearls (which would need a throwable projectile with its own effects), fire charges, firework rockets, experience bottles,
-    boats and minecarts, and the saddle/armour-onto-a-horse and cauldron behaviours. It is an honest drop, not a pretend shot. Adding one later is one line in `dispenseKindOf`, a `DispenseKind`
-    and a case in `GameSession::dispenseFrom`.
+  * boats and rafts on water, minecarts on a rail; armour onto the player or a mob that takes things; shears on a sheep or a full beehive; a glass bottle from water or a full
+    beehive; a water bottle onto dirt (mud); honeycomb on copper; glowstone into a respawn anchor; spawn eggs and armour stands; powder snow and fish buckets; snowballs, eggs,
+    experience bottles, wind charges, fire charges and firework rockets.
+  * **everything else** -- and every item in a **dropper**, which has only this one behaviour (`DropperBlock.getDispenseBehavior`) -- is thrown out as an item entity. Not done:
+    a saddle or armour onto a horse, a chest onto a donkey, a brush on an armadillo, a pumpkin or wither skull that would build a golem or wither. (The game's dispenser does not
+    fill or empty a cauldron.)
 * **Sounds**: `block.dispenser.dispense` (level event 1000), `block.dispenser.fail` (1001) and `block.dispenser.launch` (1002, for a shot), at the block.
 * **A log line a firing**: `<dispenser|dropper> at X Y Z: <what it did> from slot N`, and `<...> at X Y Z: no item to dispense` for a fail.
 * Test aid: `FALCON_TEST_DISPENSER=dispenser:arrow[:<count>]` puts that block three blocks in front of the player, at head height, facing away, with the item in slot 4 and a stone
@@ -752,7 +754,7 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
   leaves from, and the plans for an arrow, a potion, a dropper, a bucket against air and against stone, bone meal, flint and steel and TNT; `falcon_world_tests` for the edge through the real
   `Redstone`: one firing four ticks after a signal arrives, not again while it is held, and again on the next rising edge, for a dispenser and a dropper). **Not checked**: nothing has been built or
   run yet -- other changes were being made in the tree while this was written -- so no capture, no suite run, and the sounds are wired but not heard (tests are muted). Also not ported:
-  the firework rocket, the cauldron, boats and minecarts, equipment onto mobs, and a dispenser's animation (the game's `triggered` state is kept, so the
+  a dispenser's animation (the game's `triggered` state is kept, so the
   model could use it, but the dispenser model does not change). A dispenser that was never opened has no storage of its own yet, so it has nothing to fire and says so.
 
 ## Titles, subtitles, the action bar and boss bars
