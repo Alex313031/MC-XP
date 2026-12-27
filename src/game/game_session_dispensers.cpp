@@ -267,6 +267,18 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             returnToDispenser(storage->items, slot, ItemStack(plan.replacement, 1), plan.position);
             break;
         }
+        case DispenseKind::Wax:
+            waxCopper(plan.cell[0], plan.cell[1], plan.cell[2]);
+            held.shrink(1);
+            break;
+        case DispenseKind::ChargeAnchor: {
+            const Block anchor = renderer_.level().block(plan.cell[0], plan.cell[1], plan.cell[2]);
+            const int charges = std::atoi(std::string(registry_->get(anchor, "charges")).c_str());
+            setBlock(plan.cell[0], plan.cell[1], plan.cell[2], registry_->with(anchor, "charges", std::to_string(std::min(charges + 1, 4))));
+            playWorldSound("block.respawn_anchor.charge", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            held.shrink(1);
+            break;
+        }
         case DispenseKind::Equip:
             // EquipmentDispenseItemBehavior: the first body in the cell in front with that slot free wears it.
             if (!equipFromDispenser(plan.stack, plan.cell)) throwOut();

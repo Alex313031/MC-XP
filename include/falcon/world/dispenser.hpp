@@ -34,6 +34,8 @@ enum class DispenseKind : std::uint8_t {
     Shear,        // shears: a full beehive gives its comb, or a sheep its wool (ShearsDispenseItemBehavior)
     Bottle,       // glass_bottle: honey out of a full beehive, or water from a source; thrown out otherwise
     WaterBottle,  // a potion: a bottle of water turns the dirt in front to mud; any other is thrown out
+    Wax,          // honeycomb: the copper in front is waxed; thrown out otherwise
+    ChargeAnchor, // glowstone: a charge into the respawn anchor in front; thrown out otherwise
     Equip,        // armour put on the player or a mob in front (EquipmentDispenseItemBehavior); thrown out with nobody there
 };
 

@@ -59,6 +59,8 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"shears", DispenseKind::Shear},
     {"glass_bottle", DispenseKind::Bottle},
     {"potion", DispenseKind::WaterBottle},
+    {"honeycomb", DispenseKind::Wax},
+    {"glowstone", DispenseKind::ChargeAnchor},
 };
 
 // The velocity of a shot from a dispenser facing `face`: the facing, a tenth of a block up, normalised, scattered and
@@ -279,6 +281,16 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             plan.replacement = *glass;
             return plan;
         }
+        case DispenseKind::Wax: {
+            const std::string& type = world.registry.type(front).name;
+            if (type.find("copper") == std::string::npos || type.starts_with("waxed_") || !world.registry.find("waxed_" + type)) break;
+            plan.kind = DispenseKind::Wax;
+            return plan;
+        }
+        case DispenseKind::ChargeAnchor:
+            if (world.registry.type(front).name != "respawn_anchor" || world.registry.get(front, "charges") == "4") break;
+            plan.kind = DispenseKind::ChargeAnchor;
+            return plan;
         case DispenseKind::Equip:
             plan.kind = DispenseKind::Equip;  // (who is there is the caller's to see)
             return plan;
@@ -317,6 +329,8 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Boat: return "set a boat down";
         case DispenseKind::Minecart: return "set a minecart down";
         case DispenseKind::Equip: return "equipped armour";
+        case DispenseKind::Wax: return "waxed copper";
+        case DispenseKind::ChargeAnchor: return "charged a respawn anchor";
         case DispenseKind::Bottle: return "filled a glass bottle";
         case DispenseKind::WaterBottle: return "made mud";
         case DispenseKind::Shear: return "used shears";

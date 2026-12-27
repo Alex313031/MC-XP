@@ -112,14 +112,9 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         }
     }
     // HoneycombItem.useOn: waxing copper keeps it from weathering further.
-    if (item == "honeycomb" && block.find("copper") != std::string::npos && !block.starts_with("waxed_")) {
-        if (const auto waxed = registry_->find("waxed_" + block)) {
-            setBlock(x, y, z, sameShape(clicked, *waxed));
-            sparkleFaces("wax_on", x, y, z);
-            sound("item.honeycomb.wax_on");
-            useUpOne(stack);
-            return true;
-        }
+    if (item == "honeycomb" && waxCopper(x, y, z)) {
+        useUpOne(stack);
+        return true;
     }
     // AxeItem.useOn on copper: the wax comes off first, then a stage of the weathering.
     if (item.ends_with("_axe") && block.find("copper") != std::string::npos) {
@@ -241,6 +236,20 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
 }
 
 // ParticleUtils.spawnParticlesOnBlockFaces: three to five on each face of the block, drifting.
+// HoneycombItem.getWaxed: the waxed copy of the copper block at a cell, with its sparkle and sound (a hand's and a dispenser's).
+bool GameSession::waxCopper(int x, int y, int z) {
+    const Block at = renderer_.level().block(x, y, z);
+    const std::string& name = registry_->type(at).name;
+    if (name.find("copper") == std::string::npos || name.starts_with("waxed_")) return false;
+    const auto waxed = registry_->find("waxed_" + name);
+    if (!waxed) return false;
+    setBlock(x, y, z, sameShape(at, *waxed));
+    sparkleFaces("wax_on", x, y, z);
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    playWorldSound("item.honeycomb.wax_on", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    return true;
+}
+
 void GameSession::sparkleFaces(const char* particle, int x, int y, int z) {
     for (int face = 0; face < 6; ++face) {
         const int axis = face / 2, side = face % 2 == 0 ? -1 : 1;
