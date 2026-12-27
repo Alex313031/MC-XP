@@ -880,8 +880,11 @@ void GameSession::respawn() {
 void GameSession::tickAir() {
     constexpr int kMaxAir = 300;
     if (remote_ || dead_) return;
+    // (the bubbles of a column are air: LivingEntity.baseTick lets a head inside one breathe)
+    const bool inBubbles = registry_->type(renderer_.level().block(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.eyeY())),
+                                                                   static_cast<int>(std::floor(player_.z)))).name == "bubble_column";
     // WaterBreathingMobEffect (and a conduit's power) keeps the breath from running out; the air still comes back out of the water.
-    if (player_.isUnderWater() && survivalBars() && !hasEffect("water_breathing") && !hasEffect("conduit_power")) {
+    if (player_.isUnderWater() && !inBubbles && survivalBars() && !hasEffect("water_breathing") && !hasEffect("conduit_power")) {
         bool loseAir = true;
         const ItemStack& helmet = inventory_.item(Inventory::kHead);
         if (!helmet.isEmpty() && !helmet.enchantments.empty()) {
