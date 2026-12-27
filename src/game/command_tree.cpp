@@ -341,6 +341,14 @@ std::vector<std::string> argumentCandidates(const CommandNode& node, const Comma
         }
         return out;
     }
+    // What the world itself has: the session lists these fresh each time (ObjectiveArgument, TeamArgument, FunctionArgument ...).
+    if (ctx.names) {
+        if (p == "minecraft:objective") return ctx.names("falcon:objective");
+        if (p == "minecraft:team") return ctx.names("falcon:team");
+        if (p == "minecraft:score_holder") return ctx.names("falcon:score_holder");
+        if (p == "minecraft:function") return ctx.names("minecraft:function");
+        if (p == "minecraft:resource_location" && node.name == "sound") return ctx.names("minecraft:sound_event");
+    }
     if (p == "minecraft:item_stack" && ctx.names) return ctx.names("minecraft:item");
     if ((p == "minecraft:block_state" || p == "minecraft:block_predicate") && ctx.names) return ctx.names("minecraft:block");
     if ((p == "minecraft:resource" || p == "minecraft:resource_key" || p == "minecraft:resource_or_tag" || p == "minecraft:resource_or_tag_key") && ctx.names) {

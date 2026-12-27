@@ -1844,10 +1844,38 @@ CommandContext GameSession::commandContext() const {
     // A server's gamemaster can run the commands that need one, as on a cheats world; a function runs at that level whoever set it off.
     c.cheats = info_.allowCommands || permissionLevel_ >= 2 || functionDepth_ > 0;
     c.names = [this](const std::string& registry) -> const std::vector<std::string>& {
+        // The falcon:* sets change as commands run, so they are not kept.
+        const bool live = registry.rfind("falcon:", 0) == 0;
         auto it = registryNames_.find(registry);
-        if (it != registryNames_.end()) return it->second;
+        if (it != registryNames_.end() && !live) return it->second;
         std::vector<std::string> names;
-        if (registry == "minecraft:item") {
+        if (registry == "falcon:objective") {
+            for (const auto& entry : objectives_) names.push_back(entry.first);
+        } else if (registry == "minecraft:function") {
+            // Every data/<namespace>/function/**.mcfunction, as the id it is run by.
+            std::error_code error;
+            for (const auto& space : std::filesystem::directory_iterator(dataRoot_ / "data", error)) {
+                const std::filesystem::path root = space.path() / "function";
+                for (std::filesystem::recursive_directory_iterator it2(root, error), end; !error && it2 != end; it2.increment(error)) {
+                    if (it2->path().extension() != ".mcfunction") continue;
+                    std::filesystem::path relative = it2->path().lexically_relative(root);
+                    relative.replace_extension();
+                    names.push_back(space.path().filename().string() + ":" + relative.generic_string());
+                }
+                error.clear();
+            }
+        } else if (registry == "falcon:team") {
+            for (const auto& entry : teams_) names.push_back(entry.first);
+        } else if (registry == "falcon:score_holder") {
+            std::set<std::string> holders{services_.playerName, "*", "@s", "@a", "@e"};
+            for (const auto& entry : objectives_) {
+                for (const auto& score : entry.second.scores) {
+                    if (score.first.find(' ') == std::string::npos) holders.insert(score.first);
+                }
+            }
+            names.assign(holders.begin(), holders.end());
+        }
+        else if (registry == "minecraft:item") {
             for (const ItemType& t : itemRegistry().items()) {
                 if (t.name != "air") names.push_back("minecraft:" + t.name);
             }
@@ -1870,7 +1898,9 @@ CommandContext GameSession::commandContext() const {
             for (const CookingRecipe& r : recipes.cooking()) names.push_back("minecraft:" + r.id);
         }
         std::sort(names.begin(), names.end());
-        return registryNames_.emplace(registry, std::move(names)).first->second;
+        std::vector<std::string>& kept = registryNames_[registry];
+        kept = std::move(names);
+        return kept;
     };
     return c;
 }
