@@ -175,6 +175,21 @@ Block blockStateForPlacement(const PlacementContext& context) {
         set("facing", kFaceName[opposite(clicked)]);
         return state;
     }
+    // ShulkerBoxBlock and AmethystClusterBlock: out of the face that was clicked.
+    if (endsWith(name, "shulker_box") || name == "amethyst_cluster" || endsWith(name, "_amethyst_bud")) {
+        set("facing", kFaceName[clicked]);
+        return state;
+    }
+    // HopperBlock: its spout goes into the block that was clicked, and straight down when that was from above or below.
+    if (name == "hopper") {
+        set("facing", sideClicked ? kFaceName[opposite(clicked)] : "down");
+        return state;
+    }
+    // ObserverBlock: it watches the way the player looks (getNearestLookingDirection, opposite of the opposite).
+    if (name == "observer") {
+        set("facing", kFaceName[lookingFace(context.yaw, context.pitch)]);
+        return state;
+    }
     if (name == "end_rod" || name == "lightning_rod") {
         set("facing", kFaceName[clicked]);
         return state;
