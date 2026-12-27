@@ -2077,6 +2077,29 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
                         }
                     }
                 }
+            } else if (what == "score") {  // if score <holder> <objective> matches <range> | <op> <holder> <objective>
+                probe.selfIsPlayer = frames.front().player;
+                probe.selfMob = frames.front().mobId;
+                const auto scoreAt = [&](std::size_t index) {
+                    const std::vector<std::string> holders = probe.scoreHolders(argumentAt(index));
+                    return holders.empty() ? std::optional<int>() : probe.scoreOf(holders.front())(argumentAt(index + 1));
+                };
+                const std::optional<int> left = scoreAt(i + 2);
+                const std::string op = wordAt(i + 4);
+                if (op == "matches") {
+                    double lo = 0.0, hi = 0.0;
+                    passed = left.has_value() && parseCommandRange(argumentAt(i + 5), true, lo, hi) && *left >= lo && *left <= hi;
+                    used = 6;
+                } else {
+                    const std::optional<int> right = scoreAt(i + 5);
+                    passed = left && right && (op == "<" ? *left < *right : op == "<=" ? *left <= *right : op == ">" ? *left > *right : op == ">=" ? *left >= *right : *left == *right);
+                    used = 7;
+                }
+            } else if (what == "data") {  // if data block|entity|storage <source> <path>
+                probe.selfIsPlayer = frames.front().player;
+                probe.selfMob = frames.front().mobId;
+                passed = probe.dataMatches(wordAt(i + 2), argumentAt(i + 3), argumentAt(i + 4));
+                used = 5;
             } else if (what == "entity") {
                 passed = !probe.targets(argumentAt(i + 2), false).empty();
                 used = 3;

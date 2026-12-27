@@ -189,6 +189,17 @@ std::optional<CommandRunner::DataTarget> CommandRunner::dataTarget(const std::st
     return out;
 }
 
+// /execute if data: whether the path reaches anything. The argument is found by its text, not by name, as /execute keeps its own.
+bool CommandRunner::dataMatches(const std::string& kind, const std::string& source, const std::string& path) {
+    args.emplace_back("executeSource", source);
+    const std::optional<DataTarget> target = dataTarget(kind, "executeSource");
+    args.pop_back();
+    if (!target) return false;
+    const std::optional<NbtTag> data = dataOf(*target);
+    const std::optional<NbtPath> steps = parseNbtPath(path);
+    return data && steps && !selectNbt(*data, *steps).empty();
+}
+
 void CommandRunner::dataCommand() {
     if (literals.size() < 3) return unsupported("/data with that form");
     const std::string operation = literals[1];
