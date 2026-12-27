@@ -2403,7 +2403,12 @@ void Mobs::tickShots(const MobTick& in) {
         }
         if (p.kind == Projectile::Kind::Arrow && p.stuck > 0) {
             ++p.stuck;
-            continue;
+            // AbstractArrow.shouldFall / startFalling: the block it was in has gone, so it drops with a little of a push.
+            if (mobBlocks(level.block(p.inBlock[0], p.inBlock[1], p.inBlock[2]))) continue;
+            p.stuck = 0;
+            p.age = 0;
+            p.vx = static_cast<double>(random()) * 0.2 - 0.1;
+            p.vz = static_cast<double>(random()) * 0.2 - 0.1;
         }
         // Two half steps, so a fast arrow does not jump through a wall.
         bool hitBlock = false;
@@ -2570,6 +2575,7 @@ void Mobs::tickShots(const MobTick& in) {
         if (hitBlock) {
             if (p.kind == Projectile::Kind::Arrow) {
                 p.stuck = 1;
+                p.inBlock = {hitX, hitY, hitZ};
                 p.vx = p.vy = p.vz = 0.0;
                 if (host_.sound) host_.sound("entity.arrow.hit", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
             } else if (p.kind == Projectile::Kind::LargeFireball) {
