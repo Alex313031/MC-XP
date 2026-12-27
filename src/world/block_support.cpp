@@ -235,6 +235,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (blockName == "bell") out->joins_[i] = Join::Bell;
         if (blockName == "scaffolding") out->joins_[i] = Join::Scaffolding;
+        if (blockName == "pointed_dripstone") out->joins_[i] = Join::Dripstone;
         for (const char* grows : {"kelp", "kelp_plant", "twisting_vines", "twisting_vines_plant", "weeping_vines", "weeping_vines_plant", "cave_vines", "cave_vines_plant"}) {
             if (blockName == grows) out->joins_[i] = Join::Growing;
         }
@@ -423,6 +424,25 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // PointedDripstoneBlock.calculateDripstoneThickness: tip, frustum, middle and base along a spike; two tips that meet merge.
+    // (A spike with nothing to hold it is left to BlockPhysics.)
+    if (joins_[index] == Join::Dripstone) {
+        const std::string_view way = registry_->get(block, "tip_direction");
+        const int step = way == "down" ? -1 : 1;
+        const Block front = at(x, y + step, z);
+        const Block behind = at(x, y - step, z);
+        const auto spike = [&](Block b) { return registry_->state(b).block == registry_->state(block).block; };
+        if (!spike(behind) && !isSupport(behind)) return block;
+        const char* thickness = "tip";
+        if (spike(front) && registry_->get(front, "tip_direction") != way) {
+            thickness = "tip_merge";
+        } else if (spike(front)) {
+            const std::string_view next = registry_->get(front, "thickness");
+            if (next == "tip" || next == "tip_merge") thickness = "frustum";
+            else thickness = spike(behind) && registry_->get(behind, "tip_direction") == way ? "middle" : "base";
+        }
+        return registry_->with(block, "thickness", thickness);
+    }
     // GrowingPlantHeadBlock and GrowingPlantBodyBlock.updateShape: only the end of a kelp or hanging vine is its head.
     if (joins_[index] == Join::Growing) {
         std::string name = registry_->type(static_cast<int>(index)).name;
