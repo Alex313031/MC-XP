@@ -170,6 +170,16 @@ void BlockPhysics::advancePropagule(int x, int y, int z) {
 
 bool BlockPhysics::otherRandomTick(int x, int y, int z, Block b) {
     const std::string& name = registry_.type(b).name;
+    if (name == "cocoa") {  // CocoaBlock.randomTick: one time in five a stage riper, three in all
+        const int age = std::atoi(std::string(registry_.get(b, "age")).c_str());
+        if (age < 2 && nextInt(5) == 0 && host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(age + 1)));
+        return true;
+    }
+    if (name == "sweet_berry_bush") {  // SweetBerryBushBlock.randomTick: in the light, one time in five
+        const int age = std::atoi(std::string(registry_.get(b, "age")).c_str());
+        if (age < 3 && nextInt(5) == 0 && brightness(x, y + 1, z) >= 9 && host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(age + 1)));
+        return true;
+    }
     if (name == "mangrove_propagule") {  // MangrovePropaguleBlock.randomTick: one hanging ripens, one in the ground grows as a sapling does
         if (registry_.get(b, "hanging") == "true") {
             const std::string_view age = registry_.get(b, "age");
@@ -213,6 +223,9 @@ bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
         const Block over = block(x, top + 1, z);
         return registry_.type(block(x, top, z)).name == "big_dripleaf" && (registry_.isAir(over) || registry_.type(over).name == "water");
     }
+    if (name == "cocoa") return registry_.get(b, "age") != "2";
+    if (name == "sweet_berry_bush") return registry_.get(b, "age") != "3";
+    if (name == "cave_vines" || name == "cave_vines_plant") return registry_.get(b, "berries") == "false";
     return false;
 }
 
@@ -260,6 +273,15 @@ bool BlockPhysics::boneMealOther(int x, int y, int z) {
         const Block leaf = registry_.with(registry_.with(*big, "facing", registry_.get(small, "facing")), "waterlogged", registry_.get(small, "waterlogged"));
         host_.setBlock(x, foot, z, leaf);  // (the upper half, left without its foot, goes with it)
         for (int top = foot, more = 1 + nextInt(4); more > 0 && growDripleaf(x, top, z); --more) ++top;
+        return true;
+    }
+    if (name == "cocoa" || name == "sweet_berry_bush") {  // one stage
+        const int age = std::atoi(std::string(registry_.get(b, "age")).c_str());
+        if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(age + 1)));
+        return true;
+    }
+    if (name == "cave_vines" || name == "cave_vines_plant") {  // CaveVines.performBonemeal: berries
+        if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "berries", "true"));
         return true;
     }
     return false;
