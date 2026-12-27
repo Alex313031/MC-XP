@@ -260,6 +260,10 @@ void burn(const CookingRecipe& recipe, SimpleContainer& items) {
     } else {
         out.grow(recipe.result.count);
     }
+    // A wet sponge dried with an empty bucket in the fuel slot gives up its water into it.
+    if (!input.isEmpty() && input.type().name == "wet_sponge" && !items.item(1).isEmpty() && items.item(1).type().name == "bucket") {
+        if (const auto full = itemRegistry().find("water_bucket")) items.item(1) = ItemStack(*full, 1);
+    }
     input.shrink(1);
     if (input.isEmpty()) input = ItemStack();
 }
