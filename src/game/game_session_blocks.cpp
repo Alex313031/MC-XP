@@ -32,6 +32,8 @@
 
 #include <GLFW/glfw3.h>
 
+#include "falcon/world/bundle.hpp"
+
 // GameSession: what the player does to blocks: digging, drops, placing, fire starters, the right click.
 
 namespace falcon {
@@ -546,6 +548,7 @@ void GameSession::interact(double dt, bool active) {
         for (const char* name : kUseItems) if (mainName == name) mainUse = true;
         if (mainName.ends_with("_boat") || mainName.ends_with("_raft") || mainName.ends_with("_minecart") || mainName.ends_with("_bucket") || mainName.ends_with("_shovel") ||
             mainName.ends_with("_hoe") || mainName.ends_with("_spear")) mainUse = true;
+        if (mainName == "bundle" || mainName.ends_with("_bundle")) mainUse = true;
         if (mainName.ends_with("_sword") || mainName.ends_with("_pickaxe") || mainName == "mace") mainUse = false;
         if (mainName.ends_with("_axe")) {  // the axe strips only a log, wood, stem or hyphae; elsewhere the offhand may act
             mainUse = false;
@@ -888,6 +891,12 @@ void GameSession::interact(double dt, bool active) {
                 swingArm(useOffHand);
                 return;
             }
+        }
+        // BundleItem.use: holding the key throws out what the bundle holds, a stack at a time.
+        if (!usingItem_ && bundle::isBundle(useStack) && !useStack.contents.empty()) {
+            startUsingItem(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
         }
         // ThrowableItemProjectile.use: a snowball, an egg, an ender pearl or a wind charge is thrown out of the eye.
         if (!usingItem_ && throwThrowable(useStack, useOffHand)) {

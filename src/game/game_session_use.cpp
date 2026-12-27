@@ -1,6 +1,7 @@
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
 
+#include "falcon/world/bundle.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
 
@@ -22,12 +23,13 @@ namespace {
 // Item.getUseDuration and Item.getUseAnimation, for the items whose use is not a meal. A bow, a crossbow, a trident and a shield are
 // held for as long as the key is (projectiles::kLongUseTicks): what matters is the charge the use has gathered, which the hand pose and
 // the shot read from useTicksLeft_. Everything else that can be used takes its consumable's time (a meal, a potion, milk).
-enum class UseKind : std::uint8_t { None, Consume, Draw };
+enum class UseKind : std::uint8_t { None, Consume, Draw, Dump };
 
 UseKind useKindOf(const ItemType& type) {
     if (type.consumable) return UseKind::Consume;
     const std::string& name = type.name;
     if (name == "bow" || name == "crossbow" || name == "trident" || name == "shield") return UseKind::Draw;
+    if (name == "bundle" || name.ends_with("_bundle")) return UseKind::Dump;
     return UseKind::None;
 }
 
@@ -52,7 +54,9 @@ void GameSession::startUsingItem(bool offhand) {
     // Player.disableShield: an axe has taken the shield out for five seconds, and it cannot be raised until they are over.
     if (type.name == "shield" && shieldDisabled_ > 0) return;
     if (coolingDown(type.name)) return;  // (MultiPlayerGameMode.useItem answers PASS for an item that is cooling down)
-    const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1) : projectiles::kLongUseTicks;
+    const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1)
+                      : kind == UseKind::Dump  ? 200  // (BundleItem.getUseDuration)
+                                               : projectiles::kLongUseTicks;
     usedSlot_ = offhand ? Inventory::kOffhand : inventory_.selected;
     usedOffhand_ = offhand;
     useTicksLeft_ = useDuration_ = ticks;
@@ -153,6 +157,18 @@ void GameSession::tickUsingItem() {
     const ItemType& type = held.type();
     if (useKindOf(type) == UseKind::None) {
         stopUsingItem();
+        return;
+    }
+    // BundleItem.onUseTick: a stack at once, then after half a second one every other tick.
+    if (useKindOf(type) == UseKind::Dump) {
+        const int used = useDuration_ - useTicksLeft_;
+        if (!remote_ && (used == 0 || (used >= 10 && used % 2 == 0))) {
+            if (const ItemStack out = bundle::takeOne(held); !out.isEmpty()) {
+                dropFromPlayer(out);
+                playWorldSound("item.bundle.drop_contents", SoundSource::Players, 0.8f, 0.8f + randomFloat() * 0.4f);
+            }
+        }
+        if (--useTicksLeft_ <= 0 || held.contents.empty()) stopUsingItem();
         return;
     }
     if (type.consumable) {
