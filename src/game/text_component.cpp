@@ -70,6 +70,44 @@ std::string translated(const std::string& pattern, const std::vector<std::string
     return out;
 }
 
+// "minecraft:pig" as the language names it, under "entity", "item" or "block".
+std::string named(const std::string& kind, std::string id, const ComponentContext& context) {
+    if (id.find(':') == std::string::npos) id = "minecraft:" + id;
+    id.replace(id.find(':'), 1, ".");
+    const std::string key = kind + "." + id;
+    return context.translate ? context.translate(key) : key;
+}
+
+std::string stringAt(const json& object, const char* name) {
+    const auto found = object.find(name);
+    return found != object.end() && found->is_string() ? found->get<std::string>() : std::string();
+}
+
+// HoverEvent.ShowItem and ShowEntity, as the tooltip's text: the chat only draws show_text.
+json describedHover(const json& event, const ComponentContext& context) {
+    const std::string action = stringAt(event, "action");
+    std::string shown;
+    if (action == "show_item") {
+        const std::string id = stringAt(event, "id");
+        if (const auto components = event.find("components"); components != event.end() && components->is_object()) {
+            for (const char* name : {"minecraft:custom_name", "custom_name"}) {
+                if (const auto custom = components->find(name); custom != components->end()) shown = plain(*custom, context);
+            }
+        }
+        if (shown.empty() && !id.empty()) {
+            shown = named("item", id, context);
+            if (shown.rfind("item.", 0) == 0) shown = named("block", id, context);
+        }
+    } else if (action == "show_entity") {
+        const std::string type = named("entity", stringAt(event, "id"), context);
+        if (const auto name = event.find("name"); name != event.end()) shown = plain(*name, context) + "\n";
+        shown += translated(context.translate ? context.translate("gui.entity_tooltip.type") : std::string("Type: %s"), {type});
+    } else {
+        return event;
+    }
+    return json{{"action", "show_text"}, {"value", shown}};
+}
+
 }  // namespace
 
 std::optional<nlohmann::json> readComponent(const std::string& text) {
@@ -119,6 +157,7 @@ nlohmann::json resolveComponent(const nlohmann::json& component, const Component
         out.erase("score");
         text(context.score ? context.score(holder, objective) : std::string());
     }
+    if (const auto hover = out.find("hover_event"); hover != out.end() && hover->is_object()) *hover = describedHover(*hover, context);
     if (const auto extra = out.find("extra"); extra != out.end() && extra->is_array()) *extra = resolveComponent(*extra, context);
     return out;
 }
