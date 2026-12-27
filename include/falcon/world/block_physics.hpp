@@ -189,6 +189,8 @@ private:
     void boneMealGrass(int x, int y, int z);
     void boneMealMoss(int x, int y, int z);
     void growHugeMushroom(int x, int y, int z);
+    void growPitcher(int x, int y, int z, int age);
+    void growTorchflower(int x, int y, int z);
     bool growDripleaf(int x, int y, int z);
     void growAzaleaTree(int x, int y, int z);
     void advancePropagule(int x, int y, int z);

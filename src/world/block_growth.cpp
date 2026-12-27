@@ -170,6 +170,16 @@ void BlockPhysics::advancePropagule(int x, int y, int z) {
 
 bool BlockPhysics::otherRandomTick(int x, int y, int z, Block b) {
     const std::string& name = registry_.type(b).name;
+    if (name == "torchflower_crop") {
+        if (nextInt(3) != 0 && brightness(x, y + 1, z) >= 9 && nextInt(static_cast<int>(25.0f / cropGrowthSpeed(x, y, z, registry_.state(b).block)) + 1) == 0)
+            growTorchflower(x, y, z);
+        return true;
+    }
+    if (name == "pitcher_crop") {
+        if (registry_.get(b, "half") == "lower" && brightness(x, y + 1, z) >= 9 && nextInt(static_cast<int>(25.0f / cropGrowthSpeed(x, y, z, registry_.state(b).block)) + 1) == 0)
+            growPitcher(x, y, z, std::atoi(std::string(registry_.get(b, "age")).c_str()) + 1);
+        return true;
+    }
     if (name == "cocoa") {  // CocoaBlock.randomTick: one time in five a stage riper, three in all
         const int age = std::atoi(std::string(registry_.get(b, "age")).c_str());
         if (age < 2 && nextInt(5) == 0 && host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(age + 1)));
@@ -207,6 +217,28 @@ bool BlockPhysics::growDripleaf(int x, int y, int z) {
     return true;
 }
 
+// TorchflowerCropBlock: two stages of crop, then the flower itself.
+void BlockPhysics::growTorchflower(int x, int y, int z) {
+    const Block b = block(x, y, z);
+    if (!host_.setBlock) return;
+    if (registry_.get(b, "age") == "0") host_.setBlock(x, y, z, registry_.with(b, "age", "1"));
+    else if (const auto flower = registry_.find("torchflower")) host_.setBlock(x, y, z, *flower);
+}
+
+// PitcherCropBlock.grow: five stages, two blocks high from the fourth. `y` is the lower half.
+void BlockPhysics::growPitcher(int x, int y, int z, int age) {
+    const Block lower = block(x, y, z);
+    if (!host_.setBlock || age > 4) return;
+    const Block next = registry_.with(lower, "age", std::to_string(age));
+    if (age >= 3) {
+        const Block above = block(x, y + 1, z);
+        if (!registry_.isAir(above) && registry_.state(above).block != registry_.state(lower).block) return;
+        // The upper half first: the neighbour update of the lower one looks for it.
+        host_.setBlock(x, y + 1, z, registry_.with(next, "half", "upper"));
+    }
+    host_.setBlock(x, y, z, registry_.with(next, "half", "lower"));
+}
+
 bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     const Block b = block(x, y, z);
     const std::string& name = registry_.type(b).name;
@@ -226,6 +258,8 @@ bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     if (name == "cocoa") return registry_.get(b, "age") != "2";
     if (name == "sweet_berry_bush") return registry_.get(b, "age") != "3";
     if (name == "cave_vines" || name == "cave_vines_plant") return registry_.get(b, "berries") == "false";
+    if (name == "torchflower_crop") return true;
+    if (name == "pitcher_crop") return registry_.get(block(x, registry_.get(b, "half") == "upper" ? y - 1 : y, z), "age") != "4";
     return false;
 }
 
@@ -282,6 +316,15 @@ bool BlockPhysics::boneMealOther(int x, int y, int z) {
     }
     if (name == "cave_vines" || name == "cave_vines_plant") {  // CaveVines.performBonemeal: berries
         if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "berries", "true"));
+        return true;
+    }
+    if (name == "torchflower_crop") {
+        growTorchflower(x, y, z);
+        return true;
+    }
+    if (name == "pitcher_crop") {
+        const int foot = registry_.get(b, "half") == "upper" ? y - 1 : y;
+        growPitcher(x, foot, z, std::atoi(std::string(registry_.get(block(x, foot, z), "age")).c_str()) + 1);
         return true;
     }
     return false;
