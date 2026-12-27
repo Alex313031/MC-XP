@@ -206,6 +206,25 @@ bool cloneBook(const SpecialRecipe& r, const CraftingInput& input, ItemStack& ou
     return true;
 }
 
+// BannerDuplicateRecipe: a patterned banner (six layers at the most) and a blank one of its colour give a second patterned one. The
+// original stays in the grid.
+bool copyBanner(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out, int& kept) {
+    const std::vector<int> cells = filledCells(input);
+    if (cells.size() != 2) return false;
+    const ItemStack& a = cellOf(input, cells[0]);
+    const ItemStack& b = cellOf(input, cells[1]);
+    if (a.item != b.item || !r.slots[0].test(a.item)) return false;
+    const std::string_view first = componentValue(a.components, "banner_patterns");
+    const std::string_view second = componentValue(b.components, "banner_patterns");
+    if (first.empty() == second.empty()) return false;
+    const std::string_view patterns = first.empty() ? second : first;
+    if (std::count(patterns.begin(), patterns.end(), '{') > 6) return false;
+    kept = first.empty() ? cells[1] : cells[0];
+    out = first.empty() ? b : a;
+    out.count = 1;
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
@@ -217,6 +236,7 @@ bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& ke
         case SpecialKind::Repair: return repair(input, out);
         case SpecialKind::Shield: return slots.size() == 2 && shield(*this, input, out);
         case SpecialKind::BookCloning: return slots.size() == 2 && cloneBook(*this, input, out, kept);
+        case SpecialKind::BannerCopy: return slots.size() == 1 && copyBanner(*this, input, out, kept);
     }
     return false;
 }
