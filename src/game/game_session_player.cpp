@@ -1056,6 +1056,14 @@ void GameSession::tickFreezing() {
         }
     }
     if (inPowderSnow && burnTicks_ > 0) {  // the snow puts the fire out
+        // PowderSnowBlock.entityInside: and is gone for it, wherever the burning body is in it.
+        for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY - 1.0E-7)); ++y) {
+            for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX - 1.0E-7)); ++x) {
+                for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ - 1.0E-7)); ++z) {
+                    if (registry_->type(renderer_.level().block(x, y, z)).name == "powder_snow") setBlock(x, y, z, Block::Air);
+                }
+            }
+        }
         burnTicks_ = 0;
         playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
     }
