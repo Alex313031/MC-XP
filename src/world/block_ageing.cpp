@@ -101,6 +101,7 @@ bool BlockPhysics::wetAround(int x, int y, int z, Block b, const Reader& at) con
 void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& at) {
     const std::string& name = registry_.type(b).name;
     if (name == "frosted_ice") schedule(x, y, z, 60 + nextInt(61));
+    else if (name == "sponge") schedule(x, y, z, 1);
     else if (livingCoral(name) && !wetAround(x, y, z, b, at)) schedule(x, y, z, 60 + nextInt(40));
 }
 
@@ -110,6 +111,10 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
         frostedIceTick(x, y, z, b);
         return;
     }
+    if (name == "sponge") {
+        soak(x, y, z);
+        return;
+    }
     const Reader at = [this](int bx, int by, int bz) { return block(bx, by, bz); };
     if (!livingCoral(name) || wetAround(x, y, z, b, at)) return;
     const auto dead = registry_.find("dead_" + name);
@@ -117,6 +122,33 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
     Block out = *dead;
     for (const BlockProperty& property : registry_.type(b).properties) out = registry_.with(out, property.name, registry_.get(b, property.name));
     host_.setBlock(x, y, z, out);
+}
+
+// SpongeBlock.removeWaterBreadthFirstSearch: the water up to six blocks off through itself, 64 cells of it at most, and the sponge is wet.
+void BlockPhysics::soak(int x, int y, int z) {
+    const auto wet = registry_.find("wet_sponge");
+    if (!wet || !host_.setBlock) return;
+    static constexpr int kDir[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+    std::vector<std::array<int, 4>> open{{x, y, z, 0}};
+    std::set<std::array<int, 3>> seen{{x, y, z}};
+    std::vector<std::array<int, 3>> soaked;
+    for (std::size_t i = 0; i < open.size() && soaked.size() < 64; ++i) {
+        const std::array<int, 4> from = open[i];
+        for (const auto& d : kDir) {
+            const std::array<int, 3> to = {from[0] + d[0], from[1] + d[1], from[2] + d[2]};
+            if (soaked.size() >= 64 || !seen.insert(to).second || !registry_.state(block(to[0], to[1], to[2])).has(kStateWater)) continue;
+            soaked.push_back(to);
+            if (from[3] + 1 < 6) open.push_back({to[0], to[1], to[2], from[3] + 1});
+        }
+    }
+    if (soaked.empty()) return;
+    host_.setBlock(x, y, z, *wet);  // (first, so that the water it takes does not set it off again)
+    for (const std::array<int, 3>& at : soaked) {
+        const Block there = block(at[0], at[1], at[2]);
+        // A waterlogged block dries; water, kelp and seagrass are gone.
+        host_.setBlock(at[0], at[1], at[2], registry_.get(there, "waterlogged") == "true" ? registry_.with(there, "waterlogged", "false") : Block::Air);
+    }
+    if (host_.sound) host_.sound("block.sponge.absorb", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
 }
 
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
