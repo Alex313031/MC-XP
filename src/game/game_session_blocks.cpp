@@ -888,11 +888,12 @@ void GameSession::interact(double dt, bool active) {
         // FireworkRocketItem.use: a rocket used in the air while gliding goes off attached to the player and pushes the glide along for about a second (10 ticks of the flight duration
         // of 1, and up to 11 more by chance); it is used up (not in creative).
         if (useStack.type().name == "firework_rocket" && player_.fallFlying) {
+            const int boost = rocketLifeTicks(useStack);  // (longer with more gunpowder; asked before the stack shrinks)
             if (!creative()) {
                 useStack.shrink(1);
                 if (useStack.isEmpty()) useStack = ItemStack();
             }
-            player_.rocketBoostTicks = 10 + static_cast<int>(randomFloat() * 6.0f) + static_cast<int>(randomFloat() * 7.0f);
+            player_.rocketBoostTicks = boost;
             placeCooldown_ = kPlaceDelay;
             playWorldSound("entity.firework_rocket.launch", SoundSource::Ambient, 3.0f, 1.0f);
             swingArm(useOffHand);
@@ -1071,6 +1072,21 @@ void GameSession::interact(double dt, bool active) {
         if (!useStack.isEmpty()) {
             const std::string& clickedWith = useStack.type().name;  // (a name of its own: two others are already in scope)
             if ((clickedWith == "flint_and_steel" || clickedWith == "fire_charge") && useFireStarter(clickedWith, *target_)) return;
+            // FireworkRocketItem.useOn: a rocket used on a block goes off from the face that was clicked.
+            if (clickedWith == "firework_rocket" && !remote_) {
+                static constexpr double kOut[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+                const int face = target_->face >= 0 && target_->face < 6 ? target_->face : 2;
+                const std::array<double, 3> from = {eye[0] + look[0] * target_->distance + kOut[face][0] * 0.15,
+                                                    eye[1] + look[1] * target_->distance + kOut[face][1] * 0.15,
+                                                    eye[2] + look[2] * target_->distance + kOut[face][2] * 0.15};
+                launchRocket(useStack, from, {(randomFloat() - 0.5f) * 0.005, 0.05, (randomFloat() - 0.5f) * 0.005}, false);
+                swingArm(useOffHand);
+                if (!creative()) {
+                    useStack.shrink(1);
+                    if (useStack.isEmpty()) useStack = ItemStack();
+                }
+                return;
+            }
         }
         // SlabBlock.canBeReplaced: a slab put on the open side of a half slab of the same kind makes the double slab.
         if (!useStack.isEmpty() && useStack.type().blockIndex >= 0) {

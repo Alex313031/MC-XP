@@ -984,6 +984,21 @@ private:
     bool shearFromDispenser(const std::array<int, 3>& cell);  // false with no full hive and no sheep in its wool
     [[nodiscard]] bool fullBeehive(Block b) const;            // a beehive or bee nest at honey_level 5
     bool equipFromDispenser(const ItemStack& stack, const std::array<int, 3>& cell);  // false with nobody there to wear it
+    // A FireworkRocketEntity that is not fixed to a glider: set off from a block, or shot by a dispenser.
+    struct LocalRocket {
+        ItemStack stack;
+        double x = 0.0, y = 0.0, z = 0.0;
+        double vx = 0.0, vy = 0.0, vz = 0.0;
+        double xo = 0.0, yo = 0.0, zo = 0.0;
+        int age = 0;
+        int life = 0;
+        bool shot = false;  // shot at an angle (a dispenser's): it keeps its speed instead of climbing
+        int dimension = 0;
+    };
+    std::vector<LocalRocket> rockets_;  // (not saved: a rocket lasts a few seconds)
+    [[nodiscard]] int rocketLifeTicks(const ItemStack& stack);
+    void launchRocket(const ItemStack& stack, const std::array<double, 3>& at, const std::array<double, 3>& velocity, bool shot);
+    void tickRockets();
     void pickUpArrows();  // AbstractArrow.playerTouch: the stuck arrows the player walks into
     // ThrownEnderpearl: the pearl takes the player where it broke, at the price of Player's five points of damage.
     void teleportToPearl(const LocalPotion& pearl);

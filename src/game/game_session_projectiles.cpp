@@ -361,6 +361,55 @@ void GameSession::pickUpArrows() {
     }
 }
 
+int GameSession::rocketLifeTicks(const ItemStack& stack) {
+    return 10 * (1 + projectiles::rocketFlightDuration(stack.components)) + static_cast<int>(randomFloat() * 6.0f) + static_cast<int>(randomFloat() * 7.0f);
+}
+
+void GameSession::launchRocket(const ItemStack& stack, const std::array<double, 3>& at, const std::array<double, 3>& velocity, bool shot) {
+    LocalRocket rocket;
+    rocket.stack = stack.copyWithCount(1);
+    rocket.x = rocket.xo = at[0];
+    rocket.y = rocket.yo = at[1];
+    rocket.z = rocket.zo = at[2];
+    rocket.vx = velocity[0];
+    rocket.vy = velocity[1];
+    rocket.vz = velocity[2];
+    rocket.life = rocketLifeTicks(stack);
+    rocket.shot = shot;
+    rocket.dimension = dimension_;
+    rockets_.push_back(std::move(rocket));
+    playWorldSound("entity.firework_rocket.launch", SoundSource::Ambient, 3.0f, 1.0f, &at);
+}
+
+// FireworkRocketEntity.tick: a rocket set off from a block speeds up sideways by a sixteenth or so and climbs 0.04 a tick faster; it
+// leaves sparks behind and goes when its life is over, or in the block it flies into. (With no stars there is no burst.)
+void GameSession::tickRockets() {
+    for (LocalRocket& r : rockets_) {
+        if (r.dimension != dimension_) {
+            r.age = r.life + 1;
+            continue;
+        }
+        if (!r.shot) {
+            r.vx *= 1.15;
+            r.vz *= 1.15;
+            r.vy += 0.04;
+        }
+        r.xo = r.x;
+        r.yo = r.y;
+        r.zo = r.z;
+        r.x += r.vx;
+        r.y += r.vy;
+        r.z += r.vz;
+        ++r.age;
+        const int bx = static_cast<int>(std::floor(r.x)), by = static_cast<int>(std::floor(r.y)), bz = static_cast<int>(std::floor(r.z));
+        if (by >= kMinY && by < kMaxY && registry_->state(renderer_.level().block(bx, by, bz)).has(kStateFullCollision)) r.age = r.life + 1;
+        if (r.age % 2 == 0) {
+            particles_.spawnNamed("end_rod", r.x, r.y, r.z, (static_cast<double>(randomFloat()) - 0.5) * 0.05, -r.vy * 0.5, (static_cast<double>(randomFloat()) - 0.5) * 0.05);
+        }
+    }
+    std::erase_if(rockets_, [](const LocalRocket& r) { return r.age > r.life; });
+}
+
 // The thrown tridents of this computer (ThrownTrident): the flight, what they meet, and then either loyalty's return or the trident left
 // lying where it stopped as the item it is. The rules are the arrow's: the look's speed 2.5 a tick, 1% of the flight and 0.05 a tick of
 // gravity lost, two half steps so a fast throw does not jump through a wall, and eight points of damage plus impaling against the aquatic.
@@ -471,8 +520,22 @@ void GameSession::tickPlayerTridents() {
 // The tridents in the air, drawn as the item they are (a ThrownTrident is the trident's own model turning as it flies; here it is the
 // item's plate, which is what the hand draws too).
 void GameSession::renderPlayerTridents(const std::array<double, 3>& camPos) {
-    if (remote_ || tridents_.empty()) return;
+    if (remote_ || (tridents_.empty() && rockets_.empty())) return;
     std::vector<ItemEntity> shown;
+    for (const LocalRocket& r : rockets_) {
+        if (r.dimension != dimension_) continue;
+        ItemEntity e;
+        e.stack = r.stack;
+        e.x = r.x;
+        e.y = r.y;
+        e.z = r.z;
+        e.xo = r.xo;
+        e.yo = r.yo;
+        e.zo = r.zo;
+        e.age = r.age;
+        e.pickupDelay = ItemEntity::kNeverPickUp;
+        shown.push_back(std::move(e));
+    }
     for (const LocalTrident& t : tridents_) {
         if (t.dimension != dimension_) continue;
         if (!renderer_.isChunkVisible(chunkOf(static_cast<int>(std::floor(t.x))), chunkOf(static_cast<int>(std::floor(t.z))))) continue;
