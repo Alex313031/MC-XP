@@ -4,6 +4,7 @@
 
 #include "falcon/game/block_placement.hpp"
 #include "falcon/world/block_outlines.hpp"
+#include "falcon/world/cauldron.hpp"
 #include "falcon/game/creative_tabs.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
@@ -26,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -976,6 +978,7 @@ void GameSession::tickBurning() {
     }
     const Aabb box = player_.boundingBox();
     bool inFire = false, inSoulFire = false, inLavaCauldron = false;
+    std::optional<std::array<int, 3>> waterCauldron;  // a filled water or powder snow cauldron the body is in
     for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY - 1.0E-7)); ++y) {
         for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX - 1.0E-7)); ++x) {
             for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ - 1.0E-7)); ++z) {
@@ -988,6 +991,9 @@ void GameSession::tickBurning() {
                     }
                 }
                 if (registry_->type(cell).name == "lava_cauldron") inLavaCauldron = true;
+                if (registry_->type(cell).name == "water_cauldron" || registry_->type(cell).name == "powder_snow_cauldron") {
+                    if (player_.y < y + (6.0 + 3.0 * std::atoi(std::string(registry_->get(cell, "level")).c_str())) / 16.0) waterCauldron = std::array<int, 3>{x, y, z};
+                }
             }
         }
     }
@@ -1001,8 +1007,21 @@ void GameSession::tickBurning() {
     } else if (inLavaCauldron) {
         burnTicks_ = std::max(burnTicks_, 300);
     }
+    // LayeredCauldronBlock.entityInside: standing in one puts the flames out and costs a level (powder snow melts to water first).
+    if (burnTicks_ > 0 && waterCauldron && physics_) {
+        const auto [cx, cy, cz] = *waterCauldron;
+        cauldron::Contents held = cauldron::contentsOf(*registry_, renderer_.level().block(cx, cy, cz));
+        held.fill = --held.level > 0 ? cauldron::Fill::Water : cauldron::Fill::Empty;
+        setBlock(cx, cy, cz, cauldron::stateOf(*registry_, held));
+        burnTicks_ = 0;
+        playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
+    }
     if (burnTicks_ > 0) {
-        if (player_.inWater) {
+        // Entity.baseTick: rain on the head puts a body out as water does.
+        const bool rained = rainsAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(box.maxY)), static_cast<int>(std::floor(player_.z))) &&
+                            precipitationAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(box.maxY)), static_cast<int>(std::floor(player_.z))) ==
+                                weather::Precipitation::Rain;
+        if (player_.inWater || (rained && !inFire && !player_.isInLava())) {
             burnTicks_ = 0;
             playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
         } else {
