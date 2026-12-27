@@ -881,7 +881,7 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         // Food, a potion, milk ...: using it starts (a block item, a carrot say, is put down first when there is a place for it).
-        if (!usingItem_ && useStack.type().consumable && (!target_ || useStack.type().blockIndex < 0) && canConsume(useStack)) {
+        if (!usingItem_ && useStack.type().consumable && (!target_ || useStack.type().blockIndex < 0) && canConsume(useStack) && !blockTakesFood(useStack)) {
             startUsingItem(useOffHand);
             placeCooldown_ = kPlaceDelay;
             return;

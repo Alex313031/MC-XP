@@ -2,6 +2,8 @@
 
 #include "falcon/game/game_session.hpp"
 
+#include "falcon/world/block_render.hpp"
+
 #include "falcon/world/block_physics.hpp"
 #include "falcon/world/cauldron.hpp"
 
@@ -117,6 +119,17 @@ bool GameSession::washInCauldron(ItemStack& stack, const BlockHit& hit) {
         }
     }
     return true;
+}
+
+// MultiPlayerGameMode.useItemOn comes before Item.use: a composter takes an apple, and dirt a water bottle, before either is consumed.
+bool GameSession::blockTakesFood(const ItemStack& stack) const {
+    if (!target_ || player_.sneaking) return false;
+    const std::string& block = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
+    const std::string& item = stack.type().name;
+    if (item == "potion") return stack.potion.type == "water" && target_->face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt");
+    if (block != "composter") return false;
+    return item == "apple" || item == "beetroot" || item == "carrot" || item == "potato" || item == "baked_potato" || item == "bread" || item == "cookie" ||
+           item == "pumpkin_pie" || item == "melon_slice" || item == "dried_kelp" || item == "sweet_berries" || item == "glow_berries";
 }
 
 }  // namespace falcon
