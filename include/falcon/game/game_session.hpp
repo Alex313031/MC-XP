@@ -1523,6 +1523,14 @@ private:
     // ---- what the commands keep (game_commands.cpp) ----
     std::set<std::string> tags_;                 // /tag: the tags on the player (the game's scoreboard tags; not saved yet)
     std::map<std::string, std::chrono::steady_clock::time_point> stopwatches_;  // /stopwatch: when each was started (not saved)
+    struct CustomBossBar {  // /bossbar: CustomBossEvent; it is on screen while visible and the player is one of its players (not saved)
+        StyledText name;
+        int value = 0, max = 100;
+        BossBarColor color = BossBarColor::White;
+        BossBarStyle style = BossBarStyle::Progress;
+        bool visible = true, forPlayer = false;
+    };
+    std::map<std::string, CustomBossBar> customBossBars_;
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)

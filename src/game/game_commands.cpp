@@ -143,7 +143,7 @@ struct CommandRunner {
         else if (name == "datapack" || name == "function" || name == "reload" || name == "schedule" || name == "return" || name == "debug" || name == "jfr" ||
                  name == "perf" || name == "test") needs = "data packs and functions";
         else if (name == "worldborder") needs = "a world border";
-        else if (name == "bossbar" || name == "dialog") needs = "the bars and windows a server keeps";
+        else if (name == "dialog") needs = "the windows a server keeps";
         else if (name == "whitelist" || name == "ban" || name == "ban-ip" || name == "banlist" || name == "pardon" || name == "pardon-ip" || name == "kick" ||
                  name == "op" || name == "deop" || name == "setidletimeout" || name == "stop" || name == "save-on" || name == "save-off" || name == "publish" ||
                  name == "unpublish" || name == "transfer" || name == "list") needs = "a server";
@@ -404,6 +404,7 @@ struct CommandRunner {
     void teleport();
     void rotateCommand();
     void stopwatchCommand();
+    void bossbarCommand();
     void spreadPlayersCommand();
     void setblock();
     void fillBlocks();
@@ -448,6 +449,7 @@ void CommandRunner::run() {
     if (command == "teleport") return teleport();
     if (command == "rotate") return rotateCommand();
     if (command == "stopwatch") return stopwatchCommand();
+    if (command == "bossbar") return bossbarCommand();
     if (command == "spreadplayers") return spreadPlayersCommand();
     if (command == "setblock") return setblock();
     if (command == "fill") return fillBlocks();
@@ -784,6 +786,107 @@ void CommandRunner::stopwatchCommand() {
     }
     s.stopwatches_.erase(found);
     say(tr("commands.stopwatch.remove.success", {id}));
+}
+
+// bossbar add|remove|list|get|set (BossBarCommands): bars of the world's own, drawn with the others at the top of the screen.
+void CommandRunner::bossbarCommand() {
+    const auto component = [](const std::string& text) {
+        const StyledText styled = parseChatComponentJson(text);
+        return styled.empty() ? plainStyledText(text) : styled;
+    };
+    if (has("list")) {
+        if (s.customBossBars_.empty()) return say(tr("commands.bossbar.list.bars.none"));
+        std::string list;
+        for (const auto& entry : s.customBossBars_) list += (list.empty() ? "[" : ", [") + entry.first + "]";
+        return say(tr("commands.bossbar.list.bars.some", {std::to_string(s.customBossBars_.size()), list}));
+    }
+    std::string id = arg("id");
+    if (id.find(':') == std::string::npos) id = "minecraft:" + id;
+    const std::string shown = "[" + id + "]";
+    const auto found = s.customBossBars_.find(id);
+    // The bar on screen follows what the command left: added, changed in place or taken away.
+    const auto show = [&](const GameSession::CustomBossBar& bar) {
+        if (!bar.visible || !bar.forPlayer) {
+            s.overlays().bossBars().remove(id);
+            return;
+        }
+        BossBar drawn;
+        drawn.id = id;
+        drawn.name = bar.name;
+        drawn.progress = std::clamp(static_cast<float>(bar.value) / static_cast<float>(bar.max), 0.0f, 1.0f);
+        drawn.color = bar.color;
+        drawn.style = bar.style;
+        s.overlays().bossBars().add(std::move(drawn));
+    };
+    if (has("add")) {
+        if (found != s.customBossBars_.end()) return fail(tr("commands.bossbar.create.failed", {id}));
+        s.customBossBars_[id].name = component(arg("name"));
+        return say(tr("commands.bossbar.create.success", {shown}));
+    }
+    if (found == s.customBossBars_.end()) return fail(tr("commands.bossbar.unknown", {id}));
+    GameSession::CustomBossBar& bar = found->second;
+    if (has("remove")) {
+        s.overlays().bossBars().remove(id);
+        s.customBossBars_.erase(found);
+        return say(tr("commands.bossbar.remove.success", {shown}));
+    }
+    if (has("get")) {
+        if (has("max")) return say(tr("commands.bossbar.get.max", {shown, std::to_string(bar.max)}));
+        if (has("value")) return say(tr("commands.bossbar.get.value", {shown, std::to_string(bar.value)}));
+        if (has("visible")) return say(tr(bar.visible ? "commands.bossbar.get.visible.visible" : "commands.bossbar.get.visible.hidden", {shown}));
+        if (!bar.forPlayer) return say(tr("commands.bossbar.get.players.none", {shown}));
+        return say(tr("commands.bossbar.get.players.some", {shown, "1", s.services_.playerName}));
+    }
+    std::string done;
+    std::string detail;
+    if (has("name")) {
+        bar.name = component(arg("name"));
+        done = "commands.bossbar.set.name.success";
+    } else if (has("color")) {
+        BossBarColor color = bar.color;
+        for (const std::string& word : literals) {
+            if (parseBossBarColor(word, color)) break;
+        }
+        if (color == bar.color) return fail(tr("commands.bossbar.set.color.unchanged"));
+        bar.color = color;
+        done = "commands.bossbar.set.color.success";
+    } else if (has("style")) {
+        BossBarStyle style = bar.style;
+        for (const std::string& word : literals) {
+            if (parseBossBarStyle(word, style)) break;
+        }
+        if (style == bar.style) return fail(tr("commands.bossbar.set.style.unchanged"));
+        bar.style = style;
+        done = "commands.bossbar.set.style.success";
+    } else if (has("value")) {
+        const int value = std::atoi(arg("value").c_str());
+        if (value == bar.value) return fail(tr("commands.bossbar.set.value.unchanged"));
+        bar.value = value;
+        detail = std::to_string(value);
+        done = "commands.bossbar.set.value.success";
+    } else if (has("max")) {
+        const int max = std::max(1, std::atoi(arg("max").c_str()));
+        if (max == bar.max) return fail(tr("commands.bossbar.set.max.unchanged"));
+        bar.max = max;
+        detail = std::to_string(max);
+        done = "commands.bossbar.set.max.success";
+    } else if (has("visible")) {
+        const bool visible = arg("visible") == "true";
+        if (visible == bar.visible) return fail(tr(visible ? "commands.bossbar.set.visibility.unchanged.visible" : "commands.bossbar.set.visibility.unchanged.hidden"));
+        bar.visible = visible;
+        done = visible ? "commands.bossbar.set.visible.success.visible" : "commands.bossbar.set.visible.success.hidden";
+    } else if (has("players")) {
+        const bool wanted = find("targets") != nullptr && picksPlayer(arg("targets"), false);
+        if (wanted == bar.forPlayer) return fail(tr("commands.bossbar.set.players.unchanged"));
+        bar.forPlayer = wanted;
+        show(bar);
+        if (!wanted) return say(tr("commands.bossbar.set.players.success.none", {shown}));
+        return say(tr("commands.bossbar.set.players.success.some", {shown, "1", s.services_.playerName}));
+    } else {
+        return unsupported("/bossbar with that form");
+    }
+    show(bar);
+    say(tr(done, detail.empty() ? std::vector<std::string>{shown} : std::vector<std::string>{shown, detail}));
 }
 
 void CommandRunner::setblock() {
