@@ -86,6 +86,16 @@ Block blockStateForPlacement(const PlacementContext& context) {
         if (const auto block = registry.findBlock(name.substr(0, at) + "_wall" + name.substr(at))) return registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
     }
 
+    // ... and so do mob heads (WallSkullBlock) and coral fans (CoralWallFanBlock), whose wall blocks have names of their own.
+    if (sideClicked && name.find("_wall_") == std::string::npos && (endsWith(name, "_skull") || endsWith(name, "_head") || endsWith(name, "_coral_fan"))) {
+        const std::size_t at = name.rfind(endsWith(name, "_coral_fan") ? "_fan" : "_");
+        if (const auto block = registry.findBlock(name.substr(0, at) + "_wall" + name.substr(at))) {
+            Block hung = registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
+            if (!registry.get(hung, "waterlogged").empty()) hung = registry.with(hung, "waterlogged", "false");
+            return hung;
+        }
+    }
+
     // StandingSignBlock, BannerBlock, SkullBlock: one of sixteen turns. A sign or a banner faces the player, a head looks their way
     // (RotationSegment.convertToSegment).
     if (hasProperty(type, "rotation")) {
