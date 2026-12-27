@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 
 namespace falcon {
 
@@ -166,10 +167,11 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
             swingArm(offhand);
             return true;
         }
-        // a cow gives milk to an empty bucket (Cow.mobInteract)
+        // a grown cow, mooshroom or goat gives milk to an empty bucket (AbstractCow and Goat.mobInteract)
         if (mobSim_) {
             const int mob = mobSim_->pick(eye, look, 3.0);
-            if (const Mob* cow = mob >= 0 ? mobSim_->find(mob) : nullptr; cow != nullptr && std::string(cow->species->id) == "cow") {
+            if (const Mob* cow = mob >= 0 ? mobSim_->find(mob) : nullptr; cow != nullptr && cow->growingAge >= 0 &&
+                (std::string_view(cow->species->id) == "cow" || std::string_view(cow->species->id) == "mooshroom" || std::string_view(cow->species->id) == "goat")) {
                 if (const auto milk = itemRegistry().find("milk_bucket")) {
                     giveBack(*milk);
                     playWorldSound("entity.cow.milk", SoundSource::Neutral, 1.0f, 1.0f, &where);
