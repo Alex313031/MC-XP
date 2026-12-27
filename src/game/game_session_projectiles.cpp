@@ -426,6 +426,11 @@ void GameSession::tickRockets() {
         ++r.age;
         const int bx = static_cast<int>(std::floor(r.x)), by = static_cast<int>(std::floor(r.y)), bz = static_cast<int>(std::floor(r.z));
         if (by >= kMinY && by < kMaxY && registry_->state(renderer_.level().block(bx, by, bz)).has(kStateFullCollision)) r.age = r.life + 1;
+        if (r.shot && mobSim_) {  // FireworkRocketEntity.onHitEntity: a shot rocket goes off on the body it meets
+            for (const Mob& m : mobSim_->mobs()) {
+                if (!m.dead() && m.box().intersects(Aabb{r.x - 0.125, r.y - 0.125, r.z - 0.125, r.x + 0.125, r.y + 0.125, r.z + 0.125})) r.age = r.life + 1;
+            }
+        }
         if (r.age % 2 == 0) {
             particles_.spawnNamed("end_rod", r.x, r.y, r.z, (static_cast<double>(randomFloat()) - 0.5) * 0.05, -r.vy * 0.5, (static_cast<double>(randomFloat()) - 0.5) * 0.05);
         }
