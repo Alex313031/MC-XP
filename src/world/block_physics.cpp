@@ -422,6 +422,9 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
         }
         return b;
     }
+    // PointedDripstoneBlock: a length with nothing to stand on or hang from comes down.
+    if (registry_.type(index).name == "pointed_dripstone")
+        return registry_.isAir(at(x, registry_.get(b, "tip_direction") == "down" ? y + 1 : y - 1, z)) ? Block::Air : b;
     // AmethystClusterBlock.canSurvive: a bud or a cluster needs the block it grew out of.
     if (const std::string& name = registry_.type(index).name; name == "amethyst_cluster" || name.ends_with("_amethyst_bud")) {
         const std::string_view facing = registry_.get(b, "facing");

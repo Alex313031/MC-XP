@@ -1,6 +1,7 @@
 // What the random ticks slowly do to blocks that are not plants: copper turns green, ice melts, coral dies out of water, amethyst and dripstone grow.
 // Each rule is the game's own method (26.3), named where it stands.
 #include "falcon/world/block_physics.hpp"
+#include "falcon/world/cauldron.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -203,6 +204,70 @@ void BlockPhysics::growAmethyst(int x, int y, int z) {
     host_.setBlock(bx, by, bz, registry_.with(registry_.with(*grown, "facing", face.name), "waterlogged", wet ? "true" : "false"));
 }
 
+// A new tip on a column, and the lengths behind it thickened to match (PointedDripstoneBlock.createDripstone / calculateDripstoneThickness).
+void BlockPhysics::placeDripstone(int x, int y, int z, bool down) {
+    const auto pointed = registry_.find("pointed_dripstone");
+    if (!pointed || !host_.setBlock) return;
+    const Block there = block(x, y, z);
+    Block tip = registry_.with(registry_.with(*pointed, "tip_direction", down ? "down" : "up"), "thickness", "tip");
+    if (registry_.type(there).name == "water") tip = registry_.with(tip, "waterlogged", "true");
+    host_.setBlock(x, y, z, tip);
+    const int back = down ? 1 : -1;
+    for (int i = 1; i < 12; ++i) {
+        const Block b = block(x, y + back * i, z);
+        if (registry_.state(b).block != registry_.state(tip).block || registry_.get(b, "tip_direction") != (down ? "down" : "up")) break;
+        const bool base = registry_.state(block(x, y + back * (i + 1), z)).block != registry_.state(tip).block;
+        const char* thickness = i == 1 ? "frustum" : base ? "base" : "middle";
+        if (registry_.get(b, "thickness") != thickness) host_.setBlock(x, y + back * i, z, registry_.with(b, "thickness", thickness));
+    }
+}
+
+// PointedDripstoneBlock.randomTick, on the top of a hanging column: the water or lava over its ceiling drips into a cauldron below, and a
+// column under water and dripstone slowly lengthens, up or down.
+void BlockPhysics::dripstoneRandomTick(int x, int y, int z, Block b) {
+    const int self = registry_.state(b).block;
+    if (registry_.get(b, "tip_direction") != "down" || registry_.state(block(x, y + 1, z)).block == self) return;
+    const Block source = block(x, y + 2, z);
+    const bool water = registry_.type(source).name == "water" && registry_.state(source).fluidLevel == 0;
+    const bool lava = registry_.type(source).name == "lava" && registry_.state(source).fluidLevel == 0;
+    if (!water && !lava) return;
+    int tip = y;
+    while (y - tip < 10 && registry_.state(block(x, tip - 1, z)).block == self) --tip;
+    if (nextFloat() < (water ? 0.17578125f : 0.05859375f)) {
+        for (int k = 1; k <= 11; ++k) {
+            const Block below = block(x, tip - k, z);
+            if (registry_.isAir(below)) continue;
+            if (cauldron::isCauldron(registry_, below) && host_.setBlock) {
+                cauldron::Contents held = cauldron::contentsOf(registry_, below);
+                const bool takes = water ? held.fill == cauldron::Fill::Empty || (held.fill == cauldron::Fill::Water && held.level < cauldron::kMaxLevel)
+                                         : held.fill == cauldron::Fill::Empty;
+                if (takes) {
+                    held.level = water ? held.level + 1 : 0;
+                    held.fill = water ? cauldron::Fill::Water : cauldron::Fill::Lava;
+                    host_.setBlock(x, tip - k, z, cauldron::stateOf(registry_, held));
+                }
+            }
+            break;
+        }
+    }
+    if (nextFloat() >= 0.011377778f || !water || registry_.type(block(x, y + 1, z)).name != "dripstone_block" || y - tip >= 6) return;
+    const auto open = [&](Block at) { return registry_.isAir(at) || registry_.type(at).name == "water"; };
+    if (nextInt(2) == 0) {
+        if (open(block(x, tip - 1, z))) placeDripstone(x, tip - 1, z, true);
+        return;
+    }
+    for (int k = 1; k <= 10; ++k) {  // the stalagmite under it
+        const Block below = block(x, tip - k, z);
+        if (registry_.state(below).block == self && registry_.get(below, "tip_direction") == "up") {
+            if (open(block(x, tip - k + 1, z))) placeDripstone(x, tip - k + 1, z, false);
+            return;
+        }
+        if (open(below)) continue;
+        if (k > 1 && registry_.state(below).has(kStateFullCollision)) placeDripstone(x, tip - k + 1, z, false);
+        return;
+    }
+}
+
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
     if (registry_.type(b).name == "ice") {  // IceBlock.randomTick: a lamp close by melts it
         int sky = 0, lamp = 0;
@@ -212,6 +277,10 @@ bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
     }
     if (registry_.type(b).name == "budding_amethyst") {
         if (nextInt(5) == 0) growAmethyst(x, y, z);
+        return true;
+    }
+    if (registry_.type(b).name == "pointed_dripstone") {
+        dripstoneRandomTick(x, y, z, b);
         return true;
     }
     return weatherCopper(x, y, z, b);

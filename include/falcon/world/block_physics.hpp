@@ -187,6 +187,8 @@ private:
     bool ageingRandomTick(int x, int y, int z, Block b);
     bool weatherCopper(int x, int y, int z, Block b);
     void growAmethyst(int x, int y, int z);
+    void dripstoneRandomTick(int x, int y, int z, Block b);
+    void placeDripstone(int x, int y, int z, bool down);
     void meltIce(int x, int y, int z);
     void frostedIceTick(int x, int y, int z, Block b);
     // The blocks that answer a change around them a moment later (coral out of water, a sponge by it): block_ageing.cpp.
