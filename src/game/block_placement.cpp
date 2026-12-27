@@ -66,6 +66,12 @@ Block blockStateForPlacement(const PlacementContext& context) {
     const int player = horizontalFace(context.yaw);
     const auto set = [&](const char* property, const char* value) { state = registry.with(state, property, value); };
 
+    // LeavesBlock.getStateForPlacement: leaves a player put down are persistent, so they never rot away.
+    if (hasProperty(type, "persistent")) {
+        set("persistent", "true");
+        return state;
+    }
+
     // StandingAndWallBlockItem: a torch used on the side of a block hangs there as the wall torch (facing away from the wall); on top of one it stands.
     const bool torch = endsWith(name, "torch") && name.find("wall_") == std::string::npos;
     if (torch && sideClicked) {
