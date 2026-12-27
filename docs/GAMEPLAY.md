@@ -751,8 +751,8 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
 * Checked: the new tests are written (`falcon_logic_tests` for the edge rule, the random slot with the game's pass, the behaviour table, the six faces and the cell and place an item
   leaves from, and the plans for an arrow, a potion, a dropper, a bucket against air and against stone, bone meal, flint and steel and TNT; `falcon_world_tests` for the edge through the real
   `Redstone`: one firing four ticks after a signal arrives, not again while it is held, and again on the next rising edge, for a dispenser and a dropper). **Not checked**: nothing has been built or
-  run yet -- other changes were being made in the tree while this was written -- so no capture, no suite run, and the sounds are wired but not heard (tests are muted). Also not ported: the
-  `snowball`/`egg`/`ender_pearl` shots, the experience bottle, the cauldron, boats and minecarts, equipment onto mobs, and a dispenser's animation (the game's `triggered` state is kept, so the
+  run yet -- other changes were being made in the tree while this was written -- so no capture, no suite run, and the sounds are wired but not heard (tests are muted). Also not ported:
+  the firework rocket, the cauldron, boats and minecarts, equipment onto mobs, and a dispenser's animation (the game's `triggered` state is kept, so the
   model could use it, but the dispenser model does not change). A dispenser that was never opened has no storage of its own yet, so it has nothing to fire and says so.
 
 ## Titles, subtitles, the action bar and boss bars

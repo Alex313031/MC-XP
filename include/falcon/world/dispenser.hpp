@@ -21,6 +21,8 @@ enum class DispenseKind : std::uint8_t {
     Drop,         // DefaultDispenseItemBehavior: one item as an item entity in front (block.dispenser.dispense)
     Arrow,        // arrow, spectral_arrow, tipped_arrow: a real shot (a projectile that lands and sticks)
     Potion,       // splash_potion, lingering_potion: a thrown bottle that breaks where it lands
+    Throw,        // snowball, the eggs, experience_bottle, wind_charge: thrown, and each does what it does where it breaks
+    Fireball,     // fire_charge: a small fireball, which burns what it hits and lights the ground
     EmptyBucket,  // water_bucket, lava_bucket: a source of that fluid in front, the empty bucket left in the slot
     FillBucket,   // bucket: the fluid source in front goes into it, the full bucket left in the slot
     BoneMeal,     // bone_meal: the crop in front grows (the game's fallback is to throw it out instead)

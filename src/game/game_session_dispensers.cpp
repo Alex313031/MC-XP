@@ -105,6 +105,29 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::Throw: {
+            // ProjectileDispenseBehavior: the same flying thing the player's own throw makes, with nobody behind it.
+            LocalPotion shot;
+            shot.throwable = plan.stack.type().name;
+            shot.item = plan.stack.item;
+            shot.dimension = dimension_;
+            shot.x = shot.xo = plan.position[0];
+            shot.y = shot.yo = plan.position[1];
+            shot.z = shot.zo = plan.position[2];
+            shot.vx = plan.velocity[0];
+            shot.vy = plan.velocity[1];
+            shot.vz = plan.velocity[2];
+            potions_.push_back(std::move(shot));
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::Fireball:
+            if (mobSim_ != nullptr) {
+                mobSim_->shoot(Projectile::Kind::SmallFireball, plan.position[0], plan.position[1], plan.position[2], plan.velocity[0], plan.velocity[1],
+                               plan.velocity[2], 5.0f, 0);
+            }
+            held.shrink(1);
+            break;
         case DispenseKind::EmptyBucket: {
             // BucketItemDispenseBehavior: a source of that fluid in front, and the empty bucket left in the slot. Water in the
             // Nether is boiled away by fluidReact, exactly as a bucket emptied by hand there is.

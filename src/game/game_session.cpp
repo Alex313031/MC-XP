@@ -561,6 +561,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     redstone_->projectileHit(x, y, z, hitX, hitY, hitZ, face, arrow);
                 }
             };
+            mobHost.lightFire = [this](int x, int y, int z) {
+                if (physics_ == nullptr || !registry_) return;
+                const Block fire = physics_->fireStateAt(x, y, z);
+                if (!registry_->isAir(fire)) setBlock(x, y, z, fire);
+            };
             mobHost.dropItem = [this](ItemStack stack, double x, double y, double z) {
                 if (!gameRuleOn("mob_drops")) return;
                 // Looting: what a mob the player's own blow killed leaves behind is counted up by the weapon's level of it — the game's

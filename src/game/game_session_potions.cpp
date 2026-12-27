@@ -21,7 +21,12 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kPotionHalf = 0.125;  // the bottle's own box (ThrownPotion is a quarter of a block across)
-constexpr double kPotionGravity = 0.03;  // Projectile.getGravity, which a thrown bottle does not change (a snowball falls the same)
+// getDefaultGravity: ThrowableProjectile 0.03 (snowball, egg, pearl), AbstractThrownPotion 0.05, ThrownExperienceBottle 0.07; a wind charge flies level.
+double gravityOf(const std::string& throwable) {
+    if (throwable.empty()) return 0.05;
+    if (throwable == "experience_bottle") return 0.07;
+    return throwable == "wind_charge" ? 0.0 : 0.03;
+}
 constexpr double kPotionDrag = 0.99;      // Projectile.tick: 1% of the flight is lost a tick, 20% under water
 constexpr double kPotionWaterDrag = 0.8;
 constexpr int kPotionMaxAge = 2400;  // two minutes in the air with nothing hit: it breaks where it is
@@ -247,7 +252,7 @@ void GameSession::tickPotions() {
         const double drag = water ? kPotionWaterDrag : kPotionDrag;
         p.vx *= drag;
         p.vz *= drag;
-        p.vy = p.vy * drag - kPotionGravity;
+        p.vy = p.vy * drag - gravityOf(p.throwable);
         if (hit || p.age > kPotionMaxAge) {
             if (hit) {
                 if (p.throwable.empty()) splashPotion(p);
@@ -411,12 +416,24 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
         falcon::log::line("a wind charge burst at %.2f %.2f %.2f\n", shot.x, shot.y, shot.z);  // (a test aid)
         return;
     }
+    if (kind == "experience_bottle") {  // ThrownExperienceBottle.onHit: the bottle's burst, and three to eleven points in orbs
+        playWorldSound("entity.splash_potion.break", SoundSource::Neutral, 1.0f, randomFloat() * 0.1f + 0.9f, &where);
+        potionBurst(shot.x, shot.y, shot.z, 0x385DC6u, false);
+        if (!remote_) awardExperienceOrbs(3 + static_cast<int>(randomFloat() * 5.0f) + static_cast<int>(randomFloat() * 5.0f), shot.x, shot.y, shot.z);
+        return;
+    }
     // A snowball or an egg. The game's own rule: three points against a blaze or the ender dragon, nothing against any other body, and
     // every body it meets is pushed away from it.
     // (Snowball and ThrownEgg.handleEntityEvent: eight bits of what broke.)
     const int bits = static_cast<int>(models_.layerFor("item/" + kind));
+    const bool egg = kind.ends_with("egg");
+    // ThrownEgg.onHit: one egg in eight hatches a chick, and one of those in thirty-two hatches four.
+    if (egg && !remote_ && mobSim_ != nullptr && randomFloat() < 0.125f) {
+        for (int i = randomFloat() < 0.03125f ? 4 : 1; i > 0; --i) {
+            if (Mob* chick = mobSim_->spawn("chicken", shot.x, shot.y, shot.z)) chick->growingAge = -24000;
+        }
+    }
     for (int i = 0; i < 8; ++i) {
-        const bool egg = kind == "egg";
         particles_.spawnItemBit(shot.x, shot.y, shot.z, egg ? (randomFloat() - 0.5) * 0.08 : 0.0, egg ? (randomFloat() - 0.5) * 0.08 : 0.0,
                                 egg ? (randomFloat() - 0.5) * 0.08 : 0.0, bits);
     }

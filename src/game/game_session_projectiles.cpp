@@ -219,7 +219,10 @@ bool GameSession::throwThrowable(ItemStack& stack, bool offhand) {
     (void)offhand;
     if (remote_ || stack.isEmpty()) return false;
     const std::string& name = stack.type().name;
-    if (name != "snowball" && name != "egg" && name != "ender_pearl" && name != "wind_charge" && name != "ender_eye") return false;
+    if (name != "snowball" && name != "egg" && name != "ender_pearl" && name != "wind_charge" && name != "ender_eye" &&
+        name != "experience_bottle" && name != "brown_egg" && name != "blue_egg") {
+        return false;
+    }
     const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
     LocalPotion shot;
@@ -234,16 +237,18 @@ bool GameSession::throwThrowable(ItemStack& stack, bool offhand) {
     shot.zo = shot.z;
     if (name != "ender_eye") {
         double dir[3] = {look[0], look[1], look[2]};
+        const bool bottle = name == "experience_bottle";  // (ExperienceBottleItem: twenty degrees above the look, and slower)
+        if (bottle) dir[1] = -std::sin((static_cast<double>(player_.pitch) - 20.0) * 0.017453292519943295);
         for (double& d : dir) d += static_cast<double>(randomFloat() - randomFloat()) * 0.0172275;  // (Projectile.shoot's triangle)
         const double length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         if (length > 1.0e-6) {
-            for (double& d : dir) d *= 1.5 / length;
+            for (double& d : dir) d *= (bottle ? 0.7 : 1.5) / length;
         }
         shot.vx = dir[0];
         shot.vy = dir[1];
         shot.vz = dir[2];
     }
-    playWorldSound(name == "ender_eye" ? "entity.ender_eye.launch" : name == "ender_pearl" ? "entity.ender_pearl.throw" : name == "egg" ? "entity.egg.throw" :
+    playWorldSound(name == "ender_eye" ? "entity.ender_eye.launch" : name == "ender_pearl" ? "entity.ender_pearl.throw" : name.ends_with("egg") ? "entity.egg.throw" : name == "experience_bottle" ? "entity.experience_bottle.throw" :
                    name == "wind_charge" ? "item.wind_charge.throw" : "entity.snowball.throw",
                    name == "ender_eye" ? SoundSource::Neutral : SoundSource::Players, 0.5f, 0.4f / (randomFloat() * 0.4f + 0.8f) + 0.1f);
     if (name == "ender_eye") {

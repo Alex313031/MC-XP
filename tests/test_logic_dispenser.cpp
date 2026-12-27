@@ -73,10 +73,11 @@ void testDispensers() {
     LCHECK(dispenseKindOf("shulker_box") == DispenseKind::PlaceBlock);
     LCHECK(dispenseKindOf("red_shulker_box") == DispenseKind::PlaceBlock);
     // What the game shoots and this client cannot: the game's own fallback is the dropper's throw, and so is this.
-    LCHECK(dispenseKindOf("snowball") == DispenseKind::Drop);
-    LCHECK(dispenseKindOf("egg") == DispenseKind::Drop);
+    LCHECK(dispenseKindOf("snowball") == DispenseKind::Throw);
+    LCHECK(dispenseKindOf("egg") == DispenseKind::Throw);
+    LCHECK(dispenseKindOf("experience_bottle") == DispenseKind::Throw);
     LCHECK(dispenseKindOf("ender_pearl") == DispenseKind::Drop);
-    LCHECK(dispenseKindOf("fire_charge") == DispenseKind::Drop);
+    LCHECK(dispenseKindOf("fire_charge") == DispenseKind::Fireball);
     LCHECK(dispenseKindOf("stone") == DispenseKind::Drop);
 
     // ---- the six faces, the cell in front and where the item leaves the block (DispenserBlock.getDispensePosition) ----

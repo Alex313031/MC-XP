@@ -42,6 +42,13 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"tipped_arrow", DispenseKind::Arrow},
     {"splash_potion", DispenseKind::Potion},
     {"lingering_potion", DispenseKind::Potion},
+    {"snowball", DispenseKind::Throw},
+    {"egg", DispenseKind::Throw},
+    {"brown_egg", DispenseKind::Throw},
+    {"blue_egg", DispenseKind::Throw},
+    {"experience_bottle", DispenseKind::Throw},
+    {"wind_charge", DispenseKind::Throw},
+    {"fire_charge", DispenseKind::Fireball},
     {"water_bucket", DispenseKind::EmptyBucket},
     {"lava_bucket", DispenseKind::EmptyBucket},
     {"bucket", DispenseKind::FillBucket},
@@ -74,9 +81,9 @@ DispenseKind dispenseKindOf(std::string_view itemName) {
         if (itemName == behaviour.item) return behaviour.kind;
     }
     // Everything else, the game's DefaultDispenseItemBehavior: one item thrown out in front. That includes what a dispenser
-    // does in the game and this client cannot do yet (a snowball, an egg or an ender pearl shot; a firework, a fire charge; a
-    // boat or a minecart launched; a saddle or horse armour put on a horse; a bucket into a cauldron; an experience bottle) --
-    // they are honestly dropped rather than pretending to be shot.
+    // does in the game and this client cannot do yet (a firework rocket; a boat or a minecart launched; a saddle or horse
+    // armour put on a horse; a bucket into a cauldron) -- they are honestly dropped rather than pretending. (An ender pearl is
+    // dropped by the game too.)
     return DispenseKind::Drop;
 }
 
@@ -139,9 +146,18 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             plan.velocity = shotVelocity(face, world);
             return plan;
         case DispenseKind::Potion:
-            // The splash and lingering potion behaviours throw a ThrownPotion at the same speed as any other shot.
+            // The splash and lingering potion behaviours throw a ThrownPotion, a quarter faster than an arrow (DispenseConfig's power 1.375).
             plan.kind = DispenseKind::Potion;
             plan.velocity = shotVelocity(face, world);
+            for (double& d : plan.velocity) d *= 1.25;
+            return plan;
+        case DispenseKind::Throw:
+        case DispenseKind::Fireball:
+            plan.kind = kind;
+            plan.velocity = shotVelocity(face, world);
+            if (name == "experience_bottle") {
+                for (double& d : plan.velocity) d *= 1.25;
+            }
             return plan;
         case DispenseKind::EmptyBucket: {
             // BucketItemDispenseBehavior: the source goes in front. A source of the same fluid already there is left alone,
@@ -218,7 +234,9 @@ const char* dispenseSound(DispenseKind kind) {
     switch (kind) {
         case DispenseKind::Fail: return "block.dispenser.fail";       // level event 1001
         case DispenseKind::Arrow:
-        case DispenseKind::Potion: return "block.dispenser.launch";   // level event 1002
+        case DispenseKind::Potion:
+        case DispenseKind::Throw:
+        case DispenseKind::Fireball: return "block.dispenser.launch";   // level event 1002
         default: return "block.dispenser.dispense";                   // level event 1000
     }
 }
@@ -229,6 +247,8 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Drop: return "dropped the item";
         case DispenseKind::Arrow: return "shot an arrow";
         case DispenseKind::Potion: return "threw a potion";
+        case DispenseKind::Throw: return "threw it";
+        case DispenseKind::Fireball: return "shot a fireball";
         case DispenseKind::EmptyBucket: return "emptied a bucket";
         case DispenseKind::FillBucket: return "filled a bucket";
         case DispenseKind::BoneMeal: return "used bone meal";

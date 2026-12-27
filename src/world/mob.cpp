@@ -1988,7 +1988,8 @@ void Mobs::tickShots(const MobTick& in) {
         // The player's own arrow (projectiles::kPlayerOwner, a negative id): what it meets is a mob, and the blow counts as the player's
         // (Mobs::hurt's byPlayer, so a kill drops its loot and pays its experience exactly as a blow by hand does). A piercing arrow goes
         // through the body and on to the next.
-        if (p.ownerId < 0) {
+        // (nobody's shot -- owner 0, a dispenser's -- meets creatures as well, and the kill is not the player's)
+        if (p.ownerId <= 0) {
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
             for (Mob& m : mobs_) {
                 if (m.dead() || !point.intersects(m.box())) continue;
@@ -1997,8 +1998,10 @@ void Mobs::tickShots(const MobTick& in) {
                 const double speed = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
                 float amount = static_cast<float>(std::ceil(speed * static_cast<double>(p.damage)));
                 if (p.crit) amount += static_cast<float>(randomInt(static_cast<int>(amount) / 2 + 2));
-                hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f + p.knockback, /*byPlayer=*/true);
-                if (p.flame) m.burn = std::max(m.burn, 100);  // (flame: four seconds alight, as fire aspect's own)
+                const bool fireball = p.kind == Projectile::Kind::SmallFireball;
+                if (fireball) amount = p.damage;
+                hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f + p.knockback, /*byPlayer=*/p.ownerId < 0);
+                if (p.flame || fireball) m.burn = std::max(m.burn, 100);  // (flame: four seconds alight, as fire aspect's own)
                 if (host_.sound) host_.sound("entity.arrow.hit_player", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
                 if (p.pierce > 0) {
                     --p.pierce;
@@ -2038,7 +2041,9 @@ void Mobs::tickShots(const MobTick& in) {
                 if (host_.explode) host_.explode(p.x, p.y, p.z, 1.0f);
                 p.age = 100000;
             } else {
-                p.age = 100000;  // (a small fireball sets fire to what it hits: no fire is lit yet)
+                // SmallFireball.onHitBlock: a fire in the cell it came from (a creature's only where creatures may change the world).
+                if (host_.lightFire && (p.ownerId <= 0 || in.mobGriefing)) host_.lightFire(fl(p.x), fl(p.y), fl(p.z));
+                p.age = 100000;
             }
             continue;
         }
