@@ -173,6 +173,193 @@ std::string number(double v, bool single) {
 
 }  // namespace
 
+// The entries of a path's step under `tag`, as many as it names.
+template <typename Tag, typename Visit>
+void stepInto(Tag& tag, const NbtStep& step, const Visit& visit) {
+    if (step.kind == NbtStep::Kind::Key) {
+        if (tag.type != NbtTag::Type::Compound) return;
+        for (auto& field : tag.fields) {
+            if (field.first == step.key && (step.filter.type == NbtTag::Type::End || nbtMatches(step.filter, field.second))) visit(field.second);
+        }
+        return;
+    }
+    if (step.kind == NbtStep::Kind::Match && tag.type == NbtTag::Type::Compound) {  // the root's own {filter}
+        if (nbtMatches(step.filter, tag)) visit(tag);
+        return;
+    }
+    if (tag.type != NbtTag::Type::List) return;
+    const int size = static_cast<int>(tag.items.size());
+    for (int i = 0; i < size; ++i) {
+        auto& item = tag.items[static_cast<std::size_t>(i)];
+        if (step.kind == NbtStep::Kind::All || (step.kind == NbtStep::Kind::Index && i == (step.index < 0 ? size + step.index : step.index)) ||
+            (step.kind == NbtStep::Kind::Match && nbtMatches(step.filter, item))) {
+            visit(item);
+        }
+    }
+}
+
+bool nbtMatches(const NbtTag& filter, const NbtTag& tag) {
+    if (filter.type != tag.type) return false;
+    if (filter.type == NbtTag::Type::Compound) {
+        for (const auto& [name, value] : filter.fields) {
+            const NbtTag* other = tag.get(name);
+            if (other == nullptr || !nbtMatches(value, *other)) return false;
+        }
+        return true;
+    }
+    if (filter.type == NbtTag::Type::List) {
+        if (filter.items.empty()) return tag.items.empty();
+        for (const NbtTag& wanted : filter.items) {
+            if (std::none_of(tag.items.begin(), tag.items.end(), [&](const NbtTag& item) { return nbtMatches(wanted, item); })) return false;
+        }
+        return true;
+    }
+    return sameNbt(filter, tag);
+}
+
+bool sameNbt(const NbtTag& a, const NbtTag& b) {
+    if (a.type != b.type || a.integer != b.integer || a.real != b.real || a.text != b.text || a.numbers != b.numbers || a.items.size() != b.items.size() ||
+        a.fields.size() != b.fields.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.items.size(); ++i) {
+        if (!sameNbt(a.items[i], b.items[i])) return false;
+    }
+    for (const auto& [name, value] : a.fields) {
+        const NbtTag* other = b.get(name);
+        if (other == nullptr || !sameNbt(value, *other)) return false;
+    }
+    return true;
+}
+
+std::optional<NbtPath> parseNbtPath(std::string_view text) {
+    Reader reader{text};
+    NbtPath path;
+    while (reader.at < text.size() && !reader.failed) {
+        const char c = text[reader.at];
+        NbtStep step;
+        if (c == '.') {
+            if (path.empty()) return std::nullopt;
+            ++reader.at;
+            continue;
+        }
+        if (c == '[') {
+            ++reader.at;
+            reader.skip();
+            if (reader.take(']')) {
+                step.kind = NbtStep::Kind::All;
+            } else if (reader.at < text.size() && text[reader.at] == '{') {
+                step.kind = NbtStep::Kind::Match;
+                step.filter = reader.value(0);
+                if (!reader.take(']')) return std::nullopt;
+            } else {
+                step.kind = NbtStep::Kind::Index;
+                const std::string number = reader.word();
+                char* end = nullptr;
+                step.index = static_cast<int>(std::strtol(number.c_str(), &end, 10));
+                if (number.empty() || *end != '\0' || !reader.take(']')) return std::nullopt;
+            }
+        } else if (c == '{') {
+            if (!path.empty()) return std::nullopt;
+            step.kind = NbtStep::Kind::Match;
+            step.filter = reader.value(0);
+        } else {
+            if (c == '"' || c == '\'') {
+                step.key = reader.quoted();
+            } else {
+                const std::size_t start = reader.at;
+                while (reader.at < text.size() && text[reader.at] != '.' && text[reader.at] != '[' && text[reader.at] != '{' && text[reader.at] != ' ') ++reader.at;
+                step.key = std::string(text.substr(start, reader.at - start));
+                if (step.key.empty()) return std::nullopt;
+            }
+            if (reader.at < text.size() && text[reader.at] == '{') step.filter = reader.value(0);
+        }
+        path.push_back(std::move(step));
+    }
+    if (reader.failed || path.empty()) return std::nullopt;
+    return path;
+}
+
+std::vector<const NbtTag*> selectNbt(const NbtTag& root, const NbtPath& path) {
+    std::vector<const NbtTag*> at{&root};
+    for (const NbtStep& step : path) {
+        std::vector<const NbtTag*> next;
+        for (const NbtTag* tag : at) stepInto(*tag, step, [&](const NbtTag& found) { next.push_back(&found); });
+        at = std::move(next);
+    }
+    return at;
+}
+
+std::vector<NbtTag*> reachNbt(NbtTag& root, const NbtPath& path, bool makeList) {
+    std::vector<NbtTag*> at{&root};
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        const NbtStep& step = path[i];
+        std::vector<NbtTag*> next;
+        for (NbtTag* tag : at) {
+            const std::size_t before = next.size();
+            stepInto(*tag, step, [&](NbtTag& found) { next.push_back(&found); });
+            if (next.size() != before || step.kind != NbtStep::Kind::Key || tag->type != NbtTag::Type::Compound || tag->get(step.key) != nullptr) continue;
+            const bool last = i + 1 == path.size();
+            if (last && !makeList) continue;
+            NbtTag made = NbtTag::compound();
+            if (last || path[i + 1].kind != NbtStep::Kind::Key) made = NbtTag::ofList({});
+            tag->put(step.key, std::move(made));
+            stepInto(*tag, step, [&](NbtTag& found) { next.push_back(&found); });
+        }
+        at = std::move(next);
+    }
+    return at;
+}
+
+int setNbt(NbtTag& root, const NbtPath& path, const NbtTag& value) {
+    if (path.empty()) return 0;
+    const NbtStep& last = path.back();
+    const NbtPath before(path.begin(), path.end() - 1);
+    const std::vector<NbtTag*> parents = before.empty() ? std::vector<NbtTag*>{&root} : reachNbt(root, before, false);
+    int changed = 0;
+    for (NbtTag* parent : parents) {
+        if (last.kind == NbtStep::Kind::Key) {
+            if (parent->type != NbtTag::Type::Compound) continue;
+            const NbtTag* old = parent->get(last.key);
+            if (old != nullptr && sameNbt(*old, value)) continue;
+            parent->put(last.key, value);
+            ++changed;
+        } else {
+            stepInto(*parent, last, [&](NbtTag& found) {
+                if (!sameNbt(found, value)) {
+                    found = value;
+                    ++changed;
+                }
+            });
+        }
+    }
+    return changed;
+}
+
+int removeNbt(NbtTag& root, const NbtPath& path) {
+    if (path.empty()) return 0;
+    const NbtStep& last = path.back();
+    const NbtPath before(path.begin(), path.end() - 1);
+    const std::vector<NbtTag*> parents = before.empty() ? std::vector<NbtTag*>{&root} : reachNbt(root, before, false);
+    int removed = 0;
+    for (NbtTag* parent : parents) {
+        std::vector<const NbtTag*> doomed;
+        stepInto(*parent, last, [&](NbtTag& found) { doomed.push_back(&found); });
+        const auto is = [&](const NbtTag& tag) { return std::find(doomed.begin(), doomed.end(), &tag) != doomed.end(); };
+        removed += static_cast<int>(doomed.size());
+        if (parent->type == NbtTag::Type::Compound) {
+            for (std::size_t i = parent->fields.size(); i-- > 0;) {
+                if (is(parent->fields[i].second)) parent->fields.erase(parent->fields.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        } else {
+            for (std::size_t i = parent->items.size(); i-- > 0;) {
+                if (is(parent->items[i])) parent->items.erase(parent->items.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
+    }
+    return removed;
+}
+
 std::optional<NbtTag> parseSnbt(std::string_view text) {
     Reader reader{text};
     NbtTag out = reader.value(0);
