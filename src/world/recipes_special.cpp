@@ -133,6 +133,29 @@ bool starFade(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out
     return true;
 }
 
+// RepairItemRecipe: two of the same damageable item make one with what both have left and a twentieth of its full durability more.
+// Enchantments are lost, curses are not.
+bool repair(const CraftingInput& input, ItemStack& out) {
+    const std::vector<int> cells = filledCells(input);
+    if (cells.size() != 2) return false;
+    const ItemStack& a = cellOf(input, cells[0]);
+    const ItemStack& b = cellOf(input, cells[1]);
+    if (a.item != b.item || a.count != 1 || b.count != 1 || !a.isDamageable()) return false;
+    const int full = a.maxDamage();
+    const int left = (full - a.damage) + (full - b.damage) + full * 5 / 100;
+    out = ItemStack(a.item, 1);
+    out.damage = std::max(full - left, 0);
+    for (const ItemStack* s : {&a, &b}) {
+        for (const AppliedEnchantment& e : s->enchantments) {
+            if (e.id != "minecraft:binding_curse" && e.id != "minecraft:vanishing_curse") continue;
+            const auto same = std::find_if(out.enchantments.begin(), out.enchantments.end(), [&](const AppliedEnchantment& o) { return o.id == e.id; });
+            if (same == out.enchantments.end()) out.enchantments.push_back(e);
+            else same->level = std::max(same->level, e.level);
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
@@ -141,6 +164,7 @@ bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& ke
         case SpecialKind::Dye: return slots.size() == 2 && dye(*this, input, out);
         case SpecialKind::Star: return slots.size() == 8 && star(*this, input, out);
         case SpecialKind::StarFade: return slots.size() == 2 && starFade(*this, input, out);
+        case SpecialKind::Repair: return repair(input, out);
     }
     return false;
 }
