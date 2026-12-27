@@ -580,6 +580,49 @@ void breeze(MobActs& a) {
     }
 }
 
+// Phantom: it circles high over the player (PhantomCircleAroundAnchorGoal) and now and then swoops down to bite (PhantomSweepAttackGoal); a blow
+// sends it back up. stateTicks counts down to the next swoop, variant is set while it is on its way down.
+void phantom(MobActs& a) {
+    Mob& m = a.m;
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 64.0 * 64.0;
+    m.target = hunting ? 1 : 0;
+    if (!hunting) m.variant = 0;
+    else if (m.variant == 0 && --m.stateTicks <= 0) {
+        m.variant = 1;
+        a.sound("entity.phantom.swoop", 10.0f, 1.0f);
+    }
+    double tx = 0.0, ty = 0.0, tz = 0.0;
+    if (m.variant == 1) {
+        tx = a.in.player[0];
+        ty = a.in.player[1] + 0.5;
+        tz = a.in.player[2];
+        const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
+        const bool met = x * x + y * y + z * z < 2.0;
+        if (met) {
+            a.hurtPlayer(6.0f, 0.4f);  // (Phantom.updatePhantomSizeInfo: 6 and a point a size)
+            a.sound("entity.phantom.bite", 0.3f, 1.0f);
+        }
+        if (met || m.hurtTime > 0 || m.horizontalCollision) {
+            m.variant = 0;
+            m.stateTicks = 160 + a.randomInt(160);
+        }
+    } else {
+        m.flyAngle += 0.05f;
+        const double cx = hunting ? a.in.player[0] : m.x, cz = hunting ? a.in.player[2] : m.z;
+        tx = cx + std::cos(static_cast<double>(m.flyAngle)) * 10.0;
+        ty = hunting ? a.in.player[1] + 18.0 : m.y;
+        tz = cz + std::sin(static_cast<double>(m.flyAngle)) * 10.0;
+    }
+    const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
+    const double length = std::max(1.0e-6, std::sqrt(x * x + y * y + z * z));
+    const double accel = m.variant == 1 ? 0.06 : 0.03;
+    m.vx += x / length * accel;
+    m.vy += y / length * accel;
+    m.vz += z / length * accel;
+    a.turnBody(yawTowards(m.vx, m.vz), 20.0f);
+    a.lookAhead();
+}
+
 // Creaking: it only moves while the player is not looking at it (Creaking.checkCanMove), and strikes when it gets there.
 void creaking(MobActs& a) {
     Mob& m = a.m;
@@ -640,6 +683,10 @@ void swimmer(MobActs& a) {
 bool tickSpecialBrain(MobActs& a) {
     if (std::string_view(a.m.species->id) == "creaking") {
         creaking(a);
+        return true;
+    }
+    if (std::string_view(a.m.species->id) == "phantom") {
+        phantom(a);
         return true;
     }
     if (std::string_view(a.m.species->id) == "breeze") {
