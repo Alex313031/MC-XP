@@ -233,6 +233,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (nameEnds(blockName, "_fence_gate")) out->joins_[i] = Join::Gate;
         if (nameEnds(blockName, "_wall")) out->joins_[i] = Join::Wall;
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
+        if (blockName == "bell") out->joins_[i] = Join::Bell;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
@@ -415,6 +416,20 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // BellBlock.updateShape: it falls with what holds it, and a wall bell with walls both ways hangs between them.
+    if (joins_[index] == Join::Bell) {
+        const std::string_view attachment = registry_->get(block, "attachment");
+        if (attachment == "floor") return isSupport(at(x, y - 1, z)) ? block : commonBlocks().air;
+        if (attachment == "ceiling") return isSupport(at(x, y + 1, z)) ? block : commonBlocks().air;
+        const std::string_view facing = registry_->get(block, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        const bool ahead = isSupport(at(x + dx, y, z + dz)), behind = isSupport(at(x - dx, y, z - dz));
+        if (ahead && behind) return registry_->with(block, "attachment", "double_wall");
+        if (ahead) return registry_->with(block, "attachment", "single_wall");
+        if (!behind) return commonBlocks().air;
+        const char* turned = facing == "east" ? "west" : facing == "west" ? "east" : facing == "south" ? "north" : "south";
+        return registry_->with(registry_->with(block, "attachment", "single_wall"), "facing", turned);
+    }
     // SnowyBlock.updateShape: the sides of grass, podzol and mycelium turn white under snow.
     if (joins_[index] == Join::Snowy) {
         const std::string& over = registry_->type(static_cast<int>(registry_->state(at(x, y + 1, z)).block)).name;
