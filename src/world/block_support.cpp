@@ -230,6 +230,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName.find("_bars") != std::string::npos) out->joins_[i] = Join::Bars;  // iron and copper bars: their four sides follow what they meet
         if (nameEnds(blockName, "_stairs")) out->joins_[i] = Join::Stairs;
         if (nameEnds(blockName, "_fence")) out->joins_[i] = Join::Fence;
+        if (nameEnds(blockName, "_fence_gate")) out->joins_[i] = Join::Gate;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
@@ -458,8 +459,12 @@ bool BlockSupport::reaches(Join self, Block selfBlock, Block other, int dx, int 
     }
     if (self == Join::Bars && theirs == Join::Bars) return true;
     // Block.isExceptionForConnection: these are solid but nothing reaches for them.
-    (void)dx;
-    (void)dz;
+    // FenceGateBlock.connectsToDirection: a fence meets a gate's end posts, which lie across the way the gate faces.
+    if (theirs == Join::Gate) {
+        const std::string_view facing = registry_->get(other, "facing");
+        const bool gateAlongZ = facing == "north" || facing == "south";
+        return self == Join::Fence && (dx != 0 ? gateAlongZ : dz != 0 && !gateAlongZ);
+    }
     if (nameEnds(name, "_leaves") || nameEnds(name, "shulker_box") || name == "barrier" || name == "melon" || name == "pumpkin" || name == "carved_pumpkin" ||
         name == "jack_o_lantern") {
         return false;
