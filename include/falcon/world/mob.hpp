@@ -53,6 +53,8 @@ enum MobTrait : std::uint32_t {
     kMobCrystal = 1u << 17,           // an end crystal: does not move, goes off when it is hurt
     kMobFangs = 1u << 18,             // evoker: raises a line of fangs towards its target (Evoker's attack spell)
     kMobCube = 1u << 19,              // slime, magma cube: comes in sizes 1, 2 and 4, hops, splits when it dies
+    kMobSwims = 1u << 20,             // swims freely in water, without gravity (squid, fish, dolphin ...)
+    kMobWaterBound = 1u << 21,        // runs out of air on land (WaterAnimal.handleAirSupply)
 };
 
 struct MobDrop {
@@ -204,6 +206,7 @@ struct Mob {
     float oFlapTime = 0.0f, flapTime = 0.0f;
     double stepDist = 0.0;  // how far it has walked since its last footstep sound
     int size = 1;           // AbstractCubeMob's size (slime, magma cube)
+    int air = 300;          // ticks a water animal lasts out of water
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.

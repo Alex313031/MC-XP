@@ -6,6 +6,7 @@
 #include "falcon/util/log.hpp"
 
 #include "entity_draw.hpp"
+#include "mob_anim.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -91,6 +92,9 @@ constexpr MobSpec kMobs[] = {
     {"slime", "slime", "slime/slime", 's', 1.0f, 0.52f, 0.52f},  // (the smallest: a bigger one is drawn and boxed by its size)
     {"magma_cube", "magma_cube", "slime/magmacube", 's', 1.0f, 0.52f, 0.52f},
     {"squid", "squid", "squid/squid", 's', 1.0f, 0.8f, 0.8f},
+    {"glow_squid", "glow_squid", "squid/glow_squid", 's', 1.0f, 0.8f, 0.8f},
+    {"dolphin", "dolphin", "dolphin/dolphin", 's', 1.0f, 0.9f, 0.6f},
+    {"tadpole", "tadpole", "tadpole/tadpole", 's', 1.0f, 0.4f, 0.3f},
     {"turtle", "turtle", "turtle/turtle", 's', 1.0f, 1.2f, 0.4f},
     {"parrot", "parrot", "parrot/parrot_red_blue", 's', 1.0f, 0.5f, 0.9f},
     {"bee", "bee", "bee/bee", 's', 1.0f, 0.7f, 0.6f},
@@ -507,6 +511,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             }
         }
     }
+    animateMobModel(type, model, pose);
     // (a baby is drawn at half its species' size: AgeableMob's scale, which the game applies to the whole model, the 1.501 drop included)
     const double k = static_cast<double>(loaded.scale) * static_cast<double>(pose.scale);
     Xf entity;
@@ -571,7 +576,8 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     const auto bindShader = [&] {
         shader_.use();
         gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
-        gl::Uniform3f(uLight_, pose.light[0], pose.light[1], pose.light[2]);
+        const bool glows = type == "glow_squid";  // (GlowSquidRenderer lights it by itself)
+        gl::Uniform3f(uLight_, glows ? 1.0f : pose.light[0], glows ? 1.0f : pose.light[1], glows ? 1.0f : pose.light[2]);
         gl::Uniform1i(uSkin_, 0);
         if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
         if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);

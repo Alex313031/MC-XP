@@ -1,6 +1,8 @@
 // The wits of the species that do not fit the shared ones (walk, strike, shoot): each is a short form of the game's goals for it.
 #include "mob_brain.hpp"
 
+#include "falcon/world/block_registry.hpp"
+
 #include <cmath>
 #include <string_view>
 
@@ -49,11 +51,88 @@ void cube(MobActs& a) {
     }
 }
 
+// How fast a swimmer goes, in blocks a tick.
+double swimSpeed(std::string_view id) {
+    if (id == "dolphin") return 0.3;
+    if (id == "tadpole") return 0.06;
+    return 0.1;
+}
+
+// Water at a cell and in the one above it, so that a swimmer does not head for the air.
+bool wet(const Level& level, int x, int y, int z) {
+    return level.isLoaded(x, z) && blockRegistry().state(level.block(x, y, z)).has(kStateWater);
+}
+
+// Steers towards a point in the water (the velocity is pulled a tenth of the way there each tick).
+void swimTo(MobActs& a, double tx, double ty, double tz, double speed) {
+    Mob& m = a.m;
+    const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
+    const double length = std::sqrt(x * x + y * y + z * z);
+    if (length < 0.3) return;
+    m.vx += (x / length * speed - m.vx) * 0.1;
+    m.vy += (y / length * speed - m.vy) * 0.1;
+    m.vz += (z / length * speed - m.vz) * 0.1;
+    a.turnBody(yawTowards(x, z), 10.0f);
+}
+
+// RandomSwimmingGoal: a new place in the water round it now and then, or straight away from the player when it was hit (PanicGoal).
+void swimAround(MobActs& a, double speed) {
+    Mob& m = a.m;
+    a.lookAhead();
+    if (m.panic > 0) {
+        --m.panic;
+        speed *= 2.0;
+        m.flyTargetX = m.x - a.dx;
+        m.flyTargetY = m.y - a.dy * 0.3;
+        m.flyTargetZ = m.z - a.dz;
+    } else if (--m.flyTimer <= 0) {
+        m.flyTimer = 40 + a.randomInt(80);
+        for (int tries = 0; tries < 8; ++tries) {
+            const double x = m.x + a.randomInt(17) - 8, y = m.y + a.randomInt(7) - 3, z = m.z + a.randomInt(17) - 8;
+            const int bx = static_cast<int>(std::floor(x)), by = static_cast<int>(std::floor(y)), bz = static_cast<int>(std::floor(z));
+            if (!wet(a.level, bx, by, bz) || !wet(a.level, bx, by + 1, bz)) continue;
+            m.flyTargetX = x;
+            m.flyTargetY = y;
+            m.flyTargetZ = z;
+            break;
+        }
+    }
+    if (m.flyTargetX != 0.0 || m.flyTargetZ != 0.0) swimTo(a, m.flyTargetX, m.flyTargetY, m.flyTargetZ, speed);
+}
+
+// Out of the water: a fish throws itself about (AbstractFish.aiStep), the rest lie where they are.
+void beached(MobActs& a) {
+    Mob& m = a.m;
+    a.lookAhead();
+    const std::string_view id = m.species->id;
+    if (m.onGround && (id == "cod" || id == "salmon" || id == "pufferfish" || id == "tropical_fish" || id == "tadpole")) {
+        m.vx = static_cast<double>(a.random() - 0.5f) * 0.1;
+        m.vy = 0.4;
+        m.vz = static_cast<double>(a.random() - 0.5f) * 0.1;
+        a.sound(id == "tadpole" ? "entity.tadpole.flop" : "entity.cod.flop", 1.0f, 1.0f);
+    }
+}
+
+void swimmer(MobActs& a) {
+    Mob& m = a.m;
+    if (!m.inWater) {
+        beached(a);
+        return;
+    }
+    const std::string_view id = m.species->id;
+    if (m.hurtTime == 9 && (id == "squid" || id == "glow_squid")) a.mobs.emitAround(m, id == "squid" ? "squid_ink" : "glow_squid_ink", 20);
+    swimAround(a, swimSpeed(id));
+}
+
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
     if ((a.m.species->traits & kMobCube) != 0) {
         cube(a);
+        return true;
+    }
+    if ((a.m.species->traits & kMobSwims) != 0) {
+        swimmer(a);
         return true;
     }
     return false;

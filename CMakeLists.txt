@@ -564,6 +564,7 @@ add_library(falcon_core
     src/render/player_preview.cpp
     src/render/player_body.cpp
     src/render/mob_renderer.cpp
+    src/render/mob_anim.cpp
     src/render/world_renderer.cpp
     src/render/lod_renderer.cpp
     src/render/sprite_renderer.cpp

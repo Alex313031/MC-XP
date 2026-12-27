@@ -1,0 +1,25 @@
+#include "mob_anim.hpp"
+
+#include <cmath>
+
+namespace falcon {
+
+void animateMobModel(const std::string& type, EntityPart& model, const MobPose& pose) {
+    const float age = static_cast<float>(pose.ageTicks);
+    const auto turn = [&](const std::string& name, std::size_t axis, float radians) {
+        if (EntityPart* part = model.find(name)) part->rotation[axis] += radians;
+    };
+    if (type == "squid" || type == "glow_squid") {  // SquidModel.setupAnim: the tentacles open and close together
+        const float angle = std::abs(std::sin(age * 0.1f)) * 0.8f;
+        for (int i = 0; i < 8; ++i) turn("tentacle" + std::to_string(i), 0, angle);
+    } else if (type == "dolphin") {  // DolphinModel: the tail beats as it goes
+        if (pose.walkSpeed > 0.05f) {
+            turn("tail", 0, -0.1f - 0.1f * std::cos(age));
+            turn("tail_fin", 0, -0.2f * std::cos(age));
+        }
+    } else if (type == "tadpole") {  // TadpoleModel: the tail wags
+        turn("tail", 1, -0.25f * std::sin(age * 0.3f));
+    }
+}
+
+}  // namespace falcon

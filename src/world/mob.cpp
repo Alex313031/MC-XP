@@ -70,7 +70,9 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"endermite", MobKind::Hostile, 8.0f, 0.3f, 2.0f, 16.0f, 0, 3, {{}}},
         {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1, {{{"slime_ball", 0, 2, 1.0f}}}},
         {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f}}}},
-        {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"ink_sac", 1, 3, 1.0f}}}},
+        {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"ink_sac", 1, 3, 1.0f}}}},
+        {"glow_squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"glow_ink_sac", 1, 3, 1.0f}}}},
+        {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
         {"bee", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{}}},
@@ -84,10 +86,10 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"end_crystal", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, kMobCrystal | kMobFireImmune | kMobNoFallDamage, 0, {{}}},
         {"ghast", MobKind::Hostile, 10.0f, 0.1f, 0.0f, 100.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage, 5, {{{"ghast_tear", 0, 1, 1.0f}, {"gunpowder", 0, 2, 1.0f}}}},
         // The four fish a bucket carries (MobBucketItem). They are fish: no attack, no brain worth the name, and what a catch gives.
-        {"cod", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"cod", 1, 1, 1.0f}}}},
-        {"salmon", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"salmon", 1, 1, 1.0f}}}},
-        {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"pufferfish", 1, 1, 1.0f}}}},
-        {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"cod", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"cod", 1, 1, 1.0f}}}},
+        {"salmon", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"salmon", 1, 1, 1.0f}}}},
+        {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"pufferfish", 1, 1, 1.0f}}}},
+        {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{}}},
     };
     return table;
 }
@@ -1849,6 +1851,14 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             MobBrain brain(*this, m, in);
             (void)brain.teleportRandom();
         }
+        if ((sp.traits & kMobWaterBound) != 0) {
+            if (m.inWater) {
+                m.air = 300;
+            } else if (--m.air <= -20) {
+                m.air = 0;
+                hurt(m.id, 2.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+            }
+        }
         if (m.y < static_cast<double>(kMinY) - 64.0) {
             m.invulnerable = 0;
             hurt(m.id, 4.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
@@ -1866,6 +1876,12 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.x += m.vx;
         m.y += m.vy;
         m.z += m.vz;
+    } else if ((sp.traits & kMobSwims) != 0 && m.inWater) {  // (the brain sets the velocity: the water only slows it)
+        moveBody(level, m, m.vx, m.vy, m.vz, false);
+        m.vx *= 0.9;
+        m.vy = m.dead() ? m.vy * 0.9 - 0.01 : m.vy * 0.9;
+        m.vz *= 0.9;
+        m.fallDistance = 0.0;
     } else if (flies) {
         moveBody(level, m, m.vx, m.vy, m.vz, false);
         m.vx *= 0.91;
