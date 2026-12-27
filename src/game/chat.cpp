@@ -155,9 +155,14 @@ void walkComponent(const nlohmann::json& node, Extra style, int depth, Extras& o
     }
     if (!node.is_object()) return;
     if (const nlohmann::json* flag = fieldOf(node, "obfuscated"); flag != nullptr && flag->is_boolean()) style.obfuscated = flag->get<bool>();
-    if (const nlohmann::json* click = fieldOf(node, "clickEvent"); click != nullptr && click->is_object()) {
+    // "click_event" with a field named for its action (1.21.5 on), or the older "clickEvent" with "value".
+    const nlohmann::json* click = fieldOf(node, "click_event");
+    if (click == nullptr) click = fieldOf(node, "clickEvent");
+    if (click != nullptr && click->is_object()) {
         const nlohmann::json* action = fieldOf(*click, "action");
         const nlohmann::json* value = fieldOf(*click, "value");
+        if (value == nullptr) value = fieldOf(*click, "command");
+        if (value == nullptr) value = fieldOf(*click, "url");
         if (action != nullptr && action->is_string() && value != nullptr && value->is_string()) {
             const std::string& name = action->get_ref<const std::string&>();
             ChatClick event;
@@ -173,7 +178,9 @@ void walkComponent(const nlohmann::json& node, Extra style, int depth, Extras& o
             }
         }
     }
-    if (const nlohmann::json* hover = fieldOf(node, "hoverEvent"); hover != nullptr && hover->is_object()) {
+    const nlohmann::json* hover = fieldOf(node, "hover_event");
+    if (hover == nullptr) hover = fieldOf(node, "hoverEvent");
+    if (hover != nullptr && hover->is_object()) {
         StyledText shown = hoverOf(*hover);
         if (!shown.empty()) {
             out.hovers.push_back(std::move(shown));

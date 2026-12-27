@@ -6,7 +6,9 @@
 #include "falcon/game/command_tree.hpp"
 #include "falcon/game/game_rules.hpp"
 #include "falcon/game/game_session.hpp"
+#include "falcon/game/overlays.hpp"
 #include "falcon/game/selector.hpp"
+#include "falcon/game/text_component.hpp"
 #include "falcon/world/tag_index.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/mob.hpp"
@@ -260,6 +262,41 @@ struct CommandRunner {
         if (const std::string* n = sel.option("limit")) limit = static_cast<std::size_t>(std::max(0, std::atoi(n->c_str())));
         if (out.size() > limit) out.resize(limit);
     }
+    // ---- text components ----
+    // The component an argument holds, with its selectors, scores and translations filled in; nullopt (and the message) when it does not read.
+    [[nodiscard]] std::optional<std::string> componentJson(const std::string& text) {
+        const std::optional<nlohmann::json> read = readComponent(text);
+        if (!read) {
+            fail(tr("argument.component.invalid", {text}));
+            return std::nullopt;
+        }
+        ComponentContext context;
+        context.translate = [this](const std::string& key) { return s.services_.language.get(key); };
+        context.names = [this](const std::string& picked) {
+            std::vector<std::string> out;
+            for (const Target& t : targets(picked, false)) out.push_back(t.name);
+            return out;
+        };
+        context.score = [this](const std::string& holder, const std::string& objective) {
+            std::string name = holder;
+            if (!holder.empty() && holder[0] == '@') {
+                const std::vector<Target> picked = targets(holder, false);
+                if (picked.empty()) return std::string();
+                name = picked.front().player ? picked.front().name : picked.front().name + " #" + std::to_string(picked.front().mobId);
+            } else if (holder == "*") {
+                name = s.services_.playerName;  // (the reader of the message)
+            }
+            const std::optional<int> value = scoreOf(name)(objective);
+            return value ? std::to_string(*value) : std::string();
+        };
+        return resolveComponent(*read, context).dump();
+    }
+    // The same as styled text (a title, a boss bar's name); the typed text itself when it is no component.
+    [[nodiscard]] StyledText component(const std::string& text) {
+        const std::optional<std::string> resolved = componentJson(text);
+        return resolved ? parseChatComponentJson(*resolved) : plainStyledText(text);
+    }
+
     // True if the selector picks the player; `report` prints the game's "No player was found" otherwise. When it picks only mobs the game's
     // error is that the command takes players and the selector holds other entities, which is what is said here too.
     bool picksPlayer(const std::string& text, bool report = true) {

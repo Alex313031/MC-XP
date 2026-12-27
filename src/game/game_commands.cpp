@@ -421,10 +421,6 @@ void CommandRunner::stopwatchCommand() {
 
 // bossbar add|remove|list|get|set (BossBarCommands): bars of the world's own, drawn with the others at the top of the screen.
 void CommandRunner::bossbarCommand() {
-    const auto component = [](const std::string& text) {
-        const StyledText styled = parseChatComponentJson(text);
-        return styled.empty() ? plainStyledText(text) : styled;
-    };
     if (has("list")) {
         if (s.customBossBars_.empty()) return say(tr("commands.bossbar.list.bars.none"));
         std::string list;
@@ -539,12 +535,7 @@ std::vector<std::string> CommandRunner::scoreHolders(const std::string& text) {
 
 // scoreboard objectives add|list|remove|modify displayname, scoreboard players set|add|remove|get|list|reset|operation (ScoreboardCommand).
 void CommandRunner::scoreboardCommand() {
-    const auto componentText = [](const std::string& text) {
-        const StyledText styled = parseChatComponentJson(text);
-        std::string plain;
-        for (const TextSpan& span : styled) plain += span.text;
-        return styled.empty() ? text : plain;
-    };
+    const auto componentText = [this](const std::string& text) { return plainText(component(text)); };
     const auto objectiveNamed = [&](const std::string& name) -> GameSession::Objective* {
         const auto found = s.objectives_.find(name);
         if (found != s.objectives_.end()) return &found->second;
@@ -989,36 +980,10 @@ void CommandRunner::messageCommands() {
         return;
     }
     if (command == "tellraw") {
+        // The names in it are worked out for each reader; the colours and the click and hover events stay (TellRawCommand).
         if (!picksPlayer(arg("targets"))) return;
-        const StyledText styled = parseChatComponentJson(arg("message"));
-        if (styled.empty()) return fail("Invalid chat component");
-        std::string line;
-        for (const TextSpan& span : styled) {
-            line += std::string(kSection) + "r";
-            if (span.hasColor) {
-                // The nearest of the sixteen colour codes.
-                static const std::uint32_t kColours[16] = {0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
-                                                          0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
-                int best = 15;
-                long long bestDistance = 1LL << 60;
-                for (int i = 0; i < 16; ++i) {
-                    const long long dr = static_cast<long long>((span.rgb >> 16) & 255) - ((kColours[i] >> 16) & 255), dg = static_cast<long long>((span.rgb >> 8) & 255) - ((kColours[i] >> 8) & 255),
-                                    db = static_cast<long long>(span.rgb & 255) - (kColours[i] & 255);
-                    const long long d = dr * dr + dg * dg + db * db;
-                    if (d < bestDistance) {
-                        bestDistance = d;
-                        best = i;
-                    }
-                }
-                line += std::string(kSection) + "0123456789abcdef"[best];
-            }
-            if (span.bold) line += std::string(kSection) + "l";
-            if (span.italic) line += std::string(kSection) + "o";
-            if (span.underlined) line += std::string(kSection) + "n";
-            if (span.strikethrough) line += std::string(kSection) + "m";
-            line += span.text;
-        }
-        return s.addChatMessage(line);
+        if (const std::optional<std::string> resolved = componentJson(arg("message"))) s.addChatComponent(*resolved);
+        return;
     }
     unsupported("/" + command);
 }
@@ -1398,10 +1363,6 @@ void CommandRunner::locateCommand() {
 void CommandRunner::titleCommand() {
     if (!picksPlayer(arg("targets"))) return;
     Overlays& overlays = s.overlays();
-    const auto component = [&](const std::string& text) {
-        const StyledText styled = parseChatComponentJson(text);
-        return styled.empty() ? plainStyledText(text) : styled;
-    };
     if (has("clear")) {
         overlays.clearTitles(true);
         return say(tr("commands.title.cleared.single", {s.services_.playerName}));
@@ -1756,6 +1717,12 @@ void GameSession::composeDeathMessage() {
     deathMessage_ = fill(services_.language.get(key), {services_.playerName, recent ? attackerName_ : std::string()});
     attackerName_.clear();
     if (gameRuleOn("show_death_messages")) addChatMessage(deathMessage_);
+}
+
+void GameSession::addChatComponent(const std::string& json) {
+    static const bool logLines = std::getenv("FALCON_CHAT_LOG") != nullptr;
+    if (logLines) falcon::log::line("chat %s\n", json.c_str());
+    if (chatFont_ != nullptr) chat_.addMessageJson(json, *chatFont_, services_.options);
 }
 
 const std::map<std::string, std::string>& GameSession::knownGameRules() { return defaultGameRules(); }
