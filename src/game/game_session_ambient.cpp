@@ -19,7 +19,7 @@ enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
     kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor,
-    kWitherRose, kLever, kSand, kDeadBush, kDryGrass,
+    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -66,6 +66,10 @@ Ambient ambientOf(const std::string& n) {
     if (n == "sand" || n == "red_sand") return kSand;
     if (n == "dead_bush") return kDeadBush;
     if (n == "short_dry_grass" || n == "tall_dry_grass") return kDryGrass;
+    if (n == "creaking_heart") return kCreakingHeart;
+    if (n == "open_eyeblossom") return kEyeblossom;
+    if (n == "pale_hanging_moss") return kHangingMoss;
+    if (n == "dried_ghast") return kDriedGhast;
     return kNone;
 }
 
@@ -416,6 +420,42 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             playWorldSound("block.deadbush.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
             break;
         }
+        case kCreakingHeart: {  // CreakingHeartBlock.animateTick: at night a heart shut in logs creaks
+            const long long time = dayTime_ % daycycle::kTicksPerDay;
+            if (time < 12600 || time >= 23401 || randomInt(16) != 0 || registry_->get(block, "creaking_heart_state") == "uprooted") break;
+            bool shut = true;
+            for (const auto& [dx, dy, dz] : {std::array{1, 0, 0}, std::array{-1, 0, 0}, std::array{0, 1, 0}, std::array{0, -1, 0}, std::array{0, 0, 1}, std::array{0, 0, -1}}) {
+                const std::string_view name = registry_->type(renderer_.level().block(x + dx, y + dy, z + dz)).name;
+                shut = shut && (name.ends_with("_log") || name.ends_with("_wood"));
+            }
+            if (shut) say("block.creaking_heart.idle", 1.0f, 1.0f);
+            break;
+        }
+        case kEyeblossom:  // EyeblossomBlock.animateTick: an open one on pale moss
+            if (randomInt(700) == 0 && registry_->type(renderer_.level().block(x, y - 1, z)).name == "pale_moss_block") {
+                playWorldSound("block.eyeblossom.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            }
+            break;
+        case kHangingMoss: {  // HangingMossBlock.animateTick: the strand right under a pale oak's wood or leaves
+            if (randomInt(500) != 0) break;
+            const std::string_view above = registry_->type(renderer_.level().block(x, y + 1, z)).name;
+            if (above.ends_with("pale_oak_log") || above.ends_with("pale_oak_wood") || above == "pale_oak_leaves") {
+                playWorldSound("block.pale_hanging_moss.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            }
+            break;
+        }
+        case kDriedGhast:  // DriedGhastBlock.animateTick: it moans on soul sand, and stirs when it is soaking
+            if (registry_->get(block, "waterlogged") == "true") {
+                if (randomInt(40) == 0) say("block.dried_ghast.ambient_water", 1.0f, 1.0f);
+                if (randomInt(6) == 0) {
+                    put("happy_villager", x + 0.5 + (r() * 2.0 - 1.0) / 3.0, y + 0.9, z + 0.5 + (r() * 2.0 - 1.0) / 3.0, 0.0, r(), 0.0);
+                }
+            } else {
+                const std::string_view below = registry_->type(renderer_.level().block(x, y - 1, z)).name;
+                if (randomInt(40) == 0 && (below == "soul_sand" || below == "soul_soil")) say("block.dried_ghast.ambient", 1.0f, 1.0f);
+                if (randomInt(6) == 0) put("white_smoke", x + 0.5, y + 0.5, z + 0.5, 0.0, 0.02, 0.0);
+            }
+            break;
         case kWitherRose:  // WitherRoseBlock.animateTick: wisps of smoke about the flower
             for (int i = 0; i < 3; ++i) {
                 if (randomInt(2) == 0) put("smoke", x + 0.5 + r() / 5.0, y + 0.5 - r(), z + 0.5 + r() / 5.0);
