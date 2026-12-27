@@ -1194,9 +1194,11 @@ void GameSession::interact(double dt, bool active) {
             const std::array<double, 3> cursor = {eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y, eye[2] + look[2] * target_->distance - target_->z};
             Block placed = blockStateForPlacement({*registry_, heldBlock, *target_, player_.yaw, player_.pitch, player_.sneaking, cursor});
             // SimpleWaterloggedBlock.getStateForPlacement: put into a water source, the block holds the water (a slab, stairs, a fence, a chest ...).
-            if (!registry_->get(placed, "waterlogged").empty() && registry_->type(there).name == "water" && registry_->state(there).fluidLevel == 0) {
-                placed = registry_->with(placed, "waterlogged", "true");
-                if (!registry_->get(placed, "lit").empty()) placed = registry_->with(placed, "lit", "false");  // (CampfireBlock: the water has it out)
+            const bool intoSource = registry_->type(there).name == "water" && registry_->state(there).fluidLevel == 0;
+            if (!registry_->get(placed, "waterlogged").empty()) {
+                // (sea pickles, corals and conduits are waterlogged by default: on dry land they must not bring water with them)
+                placed = registry_->with(placed, "waterlogged", intoSource ? "true" : "false");
+                if (intoSource && !registry_->get(placed, "lit").empty()) placed = registry_->with(placed, "lit", "false");  // (CampfireBlock: the water has it out)
             }
             // BlockItem.canPlace: a plant needs its soil, and a tall one (DoubleHighBlockItem) the cell above free as well.
             const BlockSupport::Reader at = [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); };
