@@ -251,6 +251,34 @@ void GameSession::crackParticle(Block block, int x, int y, int z, int face) {
     particles_.spawnTerrainBit(at[0], at[1], at[2], 0.0, 0.0, 0.0, static_cast<int>(state.particleLayer), tint);
 }
 
+// DecoratedPotBlock.getDrops of a cracked pot: the item of each side, a brick for one with no sherd.
+void GameSession::dropPotSides(const std::string& sherds, int x, int y, int z) {
+    int sides = 0;
+    for (std::size_t at = sherds.find("minecraft:"); at != std::string::npos && sides < 4; at = sherds.find("minecraft:", at + 10), ++sides) {
+        std::size_t end = at + 10;
+        while (end < sherds.size() && (std::isalnum(static_cast<unsigned char>(sherds[end])) != 0 || sherds[end] == '_')) ++end;
+        popItem(sherds.substr(at + 10, end - at - 10).c_str(), 1, x, y, z);
+    }
+    if (sides < 4) popItem("brick", 4 - sides, x, y, z);
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    playWorldSound("block.decorated_pot.shatter", SoundSource::Blocks, 1.0f, 1.0f, &where);
+}
+
+// DecoratedPotBlock.onProjectileHit: what flies into a pot shatters it (the game rule projectiles_can_break_blocks); what it held spills.
+void GameSession::shatterPot(int x, int y, int z) {
+    const Block pot = renderer_.level().block(x, y, z);
+    if (registry_->type(pot).name != "decorated_pot" || !gameRuleOn("projectiles_can_break_blocks")) return;
+    std::string sherds;
+    if (const BlockStorage* storage = storages_.find({x, y, z}); storage != nullptr && storage->kind == StorageKind::DecoratedPot) sherds = storage->sherds;
+    Block left = Block::Air;
+    if (registry_->get(pot, "waterlogged") == "true") {
+        if (const auto water = registry_->find("water")) left = *water;
+    }
+    spawnBlockBreakParticles(pot, x, y, z);
+    setBlock(x, y, z, left);
+    if (gameRuleOn("block_drops")) dropPotSides(sherds, x, y, z);
+}
+
 void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     const Block broken = renderer_.level().block(x, y, z);
     // Block.playerWillDestroy, which ServerPlayerGameMode.destroyBlock calls just before the block goes (the creative instant break goes through the
@@ -298,16 +326,7 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     const std::string& held = tool.isEmpty() ? std::string() : tool.type().name;
     if (registry_->type(broken).name == "decorated_pot" && enchantmentLevel(tool, "minecraft:silk_touch") == 0 &&
         (held.ends_with("_sword") || held.ends_with("_pickaxe") || held.ends_with("_axe") || held.ends_with("_shovel") || held.ends_with("_hoe") || held == "trident" || held == "mace")) {
-        // (DecoratedPotBlock.getDrops of a cracked pot: the item of each side, a brick for one with no sherd)
-        int sides = 0;
-        for (std::size_t at = sherds.find("minecraft:"); at != std::string::npos && sides < 4; at = sherds.find("minecraft:", at + 10), ++sides) {
-            std::size_t end = at + 10;
-            while (end < sherds.size() && (std::isalnum(static_cast<unsigned char>(sherds[end])) != 0 || sherds[end] == '_')) ++end;
-            popItem(sherds.substr(at + 10, end - at - 10).c_str(), 1, x, y, z);
-        }
-        if (sides < 4) popItem("brick", 4 - sides, x, y, z);
-        const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
-        playWorldSound("block.decorated_pot.shatter", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        dropPotSides(sherds, x, y, z);
     } else {
         collectDrop(broken, x, y, z, tool, !mining_ || mining_->correctForDrops(tool, broken));
     }

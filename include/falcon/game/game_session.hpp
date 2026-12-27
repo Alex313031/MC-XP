@@ -880,6 +880,8 @@ private:
     void tickOreStep();  // redstone ore lights under whoever walks on it
     void tickBubbleColumn();  // a bubble column lifts or drags the player, and gives breath
     void lightRedstoneOre(int x, int y, int z);  // a touched or trodden redstone ore glows
+    void dropPotSides(const std::string& sherds, int x, int y, int z);
+    void shatterPot(int x, int y, int z);  // a projectile into a decorated pot
     void breakExtras(Block broken, int x, int y, int z);  // what mining a block gives besides its loot: experience, silverfish
     void tickMobs();
     // ---- buckets and what the fluids do to each other (game_session_buckets.cpp)

@@ -592,6 +592,7 @@ void GameSession::tickPlayerTridents() {
         if (hitBlock || hitMob) {
             if (hitBlock) {
                 playWorldSound("item.trident.hit_ground", SoundSource::Players, 1.0f, 1.0f);
+                shatterPot(hitBlockX, hitBlockY, hitBlockZ);
                 // TargetBlock.onProjectileHit: a trident is not an arrow, so it lights the block up for eight ticks.
                 if (redstone_ != nullptr && registry_->type(world.block(hitBlockX, hitBlockY, hitBlockZ)).name == "target") {
                     redstone_->projectileHit(hitBlockX, hitBlockY, hitBlockZ, t.x, t.y, t.z,
