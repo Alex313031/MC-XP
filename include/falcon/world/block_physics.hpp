@@ -93,6 +93,7 @@ public:
         std::function<bool(int, int, int)> coldAt;
         // The last hours before dawn, when turtle eggs crack readily, and the baby turtles that come out of them. Unset: they never hatch.
         std::function<bool()> beforeDawn;
+        std::function<bool()> nightTime;  // (the hours closed eyeblossoms open in) unset: they never change
         std::function<void(const char* species, double x, double y, double z)> hatchBaby;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity
         // The living things near an explosion besides the player (the mobs), and what it does to one: hurt it by `damage` and add

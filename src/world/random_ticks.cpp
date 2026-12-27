@@ -51,6 +51,20 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
     };
 
     if (plantRandomTick(x, y, z, b) || ageingRandomTick(x, y, z, b)) return;
+    // EyeblossomBlock.randomTick (and the potted one): open by night, shut by day.
+    if (name.ends_with("_eyeblossom") && host_.nightTime) {
+        const bool open = name.ends_with("open_eyeblossom");
+        const bool night = host_.nightTime();
+        if (open == night) return;
+        std::string other = name;
+        const std::string_view from = open ? "open_eyeblossom" : "closed_eyeblossom";
+        other.replace(other.size() - from.size(), from.size(), night ? "open_eyeblossom" : "closed_eyeblossom");
+        if (const auto turned = registry_.find(other)) {
+            put(x, y, z, *turned);
+            if (host_.sound) host_.sound(night ? "block.eyeblossom.open_long" : "block.eyeblossom.close_long", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
+        }
+        return;
+    }
     if (name == "grass_block" || name == "mycelium") {  // SpreadingSnowyDirtBlock: under a roof it turns to dirt; in the light it spreads to the dirt round it
         const Block above = block(x, y + 1, z);
         if (opaque(above) || (registry_.state(above).has(kStateWater) && registry_.state(above).fluidLevel == 0)) {

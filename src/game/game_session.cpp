@@ -382,6 +382,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const long long hour = dayTime_ % 24000;
                     return hour >= 21600 && hour < 22550;
                 };
+                host.nightTime = [this] {
+                    const long long hour = dayTime_ % 24000;
+                    return dimension_ == 0 && hour >= 12600 && hour < 23401;
+                };
                 host.hatchBaby = [this](const char* species, double x, double y, double z) {
                     if (!mobSim_) return;
                     if (const Mob* mob = mobSim_->spawn(species, x, y, z, true)) mobSim_->setAge(mob->id, -24000);
