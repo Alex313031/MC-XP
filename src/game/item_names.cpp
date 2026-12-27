@@ -50,6 +50,11 @@ std::string itemDisplayName(const ItemStack& stack, const Language& language) {
         const PotionContents potion = potionOfStack(stack);
         if (!potion.isEmpty()) return language.get(potionNameKey(stack.type().name, potion.type));
     }
+    // TippedArrowItem.getName: "Arrow of Slowness", from the potion on the arrow.
+    if (stack.type().name == "tipped_arrow") {
+        const std::string potion = stack.potion.isEmpty() ? potionFromComponents(stack.components) : stack.potion.type;
+        if (!potion.empty()) return language.get(potionNameKey(stack.type().name, potion));
+    }
     if (!stack.variantName.empty()) return stack.variantName;
     // CompassItem.getName: a compass bound to a lodestone is named for the lodestone, not the compass.
     if (stack.lodestone.present) return language.get("item.minecraft.lodestone_compass");
