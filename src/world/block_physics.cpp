@@ -422,6 +422,12 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
         }
         return b;
     }
+    // AmethystClusterBlock.canSurvive: a bud or a cluster needs the block it grew out of.
+    if (const std::string& name = registry_.type(index).name; name == "amethyst_cluster" || name.ends_with("_amethyst_bud")) {
+        const std::string_view facing = registry_.get(b, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dy = facing == "up" ? 1 : facing == "down" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        return registry_.isAir(at(x - dx, y - dy, z - dz)) ? Block::Air : b;
+    }
     if (behaviours_->isFallable(index)) {
         schedule(x, y, z, 2);
         if (behaviours_->isConcretePowder(index) && touchesWater(x, y, z, at)) {

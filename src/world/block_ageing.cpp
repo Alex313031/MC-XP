@@ -179,11 +179,39 @@ bool BlockPhysics::playerStands(double px, double py, double pz, double fallen) 
     return false;
 }
 
+// BuddingAmethystBlock.randomTick: one time in five a side is picked, and a bud starts there or the one there grows.
+void BlockPhysics::growAmethyst(int x, int y, int z) {
+    static constexpr struct {
+        const char* name;
+        int dx, dy, dz;
+    } kFaces[6] = {{"down", 0, -1, 0}, {"up", 0, 1, 0}, {"north", 0, 0, -1}, {"south", 0, 0, 1}, {"west", -1, 0, 0}, {"east", 1, 0, 0}};
+    static constexpr const char* kStages[] = {"small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster"};
+    const auto& face = kFaces[nextInt(6)];
+    const int bx = x + face.dx, by = y + face.dy, bz = z + face.dz;
+    const Block there = block(bx, by, bz);
+    const std::string& name = registry_.type(there).name;
+    const bool water = name == "water" && registry_.state(there).fluidLevel == 0;
+    std::size_t next = 0;
+    if (!registry_.isAir(there) && !water) {
+        while (next < 3 && (name != kStages[next] || registry_.get(there, "facing") != face.name)) ++next;
+        if (next >= 3) return;
+        ++next;
+    }
+    const auto grown = registry_.find(kStages[next]);
+    if (!grown || !host_.setBlock) return;
+    const bool wet = water || registry_.get(there, "waterlogged") == "true";
+    host_.setBlock(bx, by, bz, registry_.with(registry_.with(*grown, "facing", face.name), "waterlogged", wet ? "true" : "false"));
+}
+
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
     if (registry_.type(b).name == "ice") {  // IceBlock.randomTick: a lamp close by melts it
         int sky = 0, lamp = 0;
         if (host_.light) host_.light(x, y + 1, z, sky, lamp);
         if (lamp > 11 - registry_.state(b).dampening) meltIce(x, y, z);
+        return true;
+    }
+    if (registry_.type(b).name == "budding_amethyst") {
+        if (nextInt(5) == 0) growAmethyst(x, y, z);
         return true;
     }
     return weatherCopper(x, y, z, b);
