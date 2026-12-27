@@ -2,12 +2,14 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/fluids.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 // GameSession: the player's own ranged weapons and the shield. A drawn bow shoots an arrow (BowItem.releaseUsing), a crossbow fires
 // what it was wound up with (CrossbowItem.performShooting), a trident is thrown or launches its thrower (TridentItem.releaseUsing), and
@@ -384,6 +386,7 @@ void GameSession::launchRocket(const ItemStack& stack, const std::array<double, 
 
 // FireworkRocketEntity.tick: a rocket set off from a block speeds up sideways by a sixteenth or so and climbs 0.04 a tick faster; it
 // leaves sparks behind and goes when its life is over, or in the block it flies into. (With no stars there is no burst.)
+// (the burst is explodeRocket)
 void GameSession::tickRockets() {
     for (LocalRocket& r : rockets_) {
         if (r.dimension != dimension_) {
@@ -408,7 +411,64 @@ void GameSession::tickRockets() {
             particles_.spawnNamed("end_rod", r.x, r.y, r.z, (static_cast<double>(randomFloat()) - 0.5) * 0.05, -r.vy * 0.5, (static_cast<double>(randomFloat()) - 0.5) * 0.05);
         }
     }
+    for (const LocalRocket& r : rockets_) {
+        if (r.age > r.life && r.dimension == dimension_) explodeRocket(r.stack, r.x, r.y, r.z);
+    }
     std::erase_if(rockets_, [](const LocalRocket& r) { return r.age > r.life; });
+}
+
+// FireworkRocketEntity.explode and FireworkParticles.Starter: each star throws a shell of sparks in its colours with the sound of its
+// size, and what is within five blocks is hurt, five points and two more a star, less with distance.
+void GameSession::explodeRocket(const ItemStack& stack, double x, double y, double z) {
+    const std::vector<std::string_view> stars = compoundsOf(compoundField(componentValue(stack.components, "fireworks"), "explosions"));
+    if (stars.empty()) return;
+    const std::array<double, 3> at = {x, y, z};
+    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    const bool far = std::hypot(eye[0] - x, eye[1] - y, eye[2] - z) >= 16.0;
+    for (const std::string_view star : stars) {
+        const bool large = compoundField(star, "shape").find("large_ball") != std::string_view::npos;
+        std::vector<std::array<float, 3>> colours;
+        std::string_view list = compoundField(star, "colors");
+        if (const std::size_t semicolon = list.find(';'); semicolon != std::string_view::npos) list.remove_prefix(semicolon);
+        for (std::size_t i = 1; i < list.size(); ++i) {
+            const long value = std::strtol(std::string(list.substr(i)).c_str(), nullptr, 10);
+            colours.push_back({static_cast<float>((value >> 16) & 255) / 255.0f, static_cast<float>((value >> 8) & 255) / 255.0f, static_cast<float>(value & 255) / 255.0f});
+            const std::size_t comma = list.find(',', i);
+            if (comma == std::string_view::npos) break;
+            i = comma;
+        }
+        if (colours.empty()) colours.push_back({1.0f, 1.0f, 1.0f});
+        const int radius = large ? 4 : 2;
+        const double speed = large ? 0.5 : 0.25;
+        for (int i = -radius; i <= radius; ++i) {
+            for (int j = -radius; j <= radius; ++j) {
+                for (int k = -radius; k <= radius; ++k) {
+                    if (std::abs(i) != radius && std::abs(j) != radius && std::abs(k) != radius) continue;  // (the shell only)
+                    const double dx = j + (randomFloat() - randomFloat()) * 0.5, dy = i + (randomFloat() - randomFloat()) * 0.5, dz = k + (randomFloat() - randomFloat()) * 0.5;
+                    const double length = std::max(1.0e-6, std::sqrt(dx * dx + dy * dy + dz * dz) / speed + gaussian() * 0.05);
+                    const auto& colour = colours[static_cast<std::size_t>(randomFloat() * static_cast<float>(colours.size())) % colours.size()];
+                    particles_.spawn("firework", x, y, z, dx / length, dy / length, dz / length, 1, 0.0f, 0.0f, 2.4f + randomFloat() * 0.6f, 0.15f, colour, true);
+                }
+            }
+        }
+        std::string sound = large ? "entity.firework_rocket.large_blast" : "entity.firework_rocket.blast";
+        if (far) sound += "_far";
+        playWorldSound(sound, SoundSource::Ambient, 20.0f, 0.95f + randomFloat() * 0.1f, &at);
+        if (compoundField(star, "has_twinkle").starts_with("1") || compoundField(star, "has_twinkle") == "true") {
+            playWorldSound(far ? "entity.firework_rocket.twinkle_far" : "entity.firework_rocket.twinkle", SoundSource::Ambient, 20.0f, 0.9f + randomFloat() * 0.15f, &at);
+        }
+    }
+    const float damage = 5.0f + 2.0f * static_cast<float>(stars.size());
+    const auto scaled = [&](double distance) { return damage * static_cast<float>(std::sqrt((5.0 - distance) / 5.0)); };
+    if (const double d = std::hypot(player_.x - x, player_.y + 0.9 - y, player_.z - z); d < 5.0) hurt(scaled(d), false, false, DamageKind::Explosion, "fireworks");
+    if (mobSim_) {
+        for (Mob& m : mobSim_->mobs()) {
+            if (m.dead()) continue;
+            const Aabb box = m.box();
+            const double d = std::hypot((box.minX + box.maxX) * 0.5 - x, (box.minY + box.maxY) * 0.5 - y, (box.minZ + box.maxZ) * 0.5 - z);
+            if (d < 5.0) mobSim_->hurt(m.id, scaled(d), x, z, 0.4f, true);
+        }
+    }
 }
 
 // The thrown tridents of this computer (ThrownTrident): the flight, what they meet, and then either loyalty's return or the trident left

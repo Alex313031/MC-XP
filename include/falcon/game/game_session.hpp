@@ -1084,6 +1084,7 @@ private:
     };
     std::vector<LocalTrident> tridents_;
     void renderPlayerTridents(const std::array<double, 3>& camPos);
+    void explodeRocket(const ItemStack& stack, double x, double y, double z);  // a rocket with stars at the end of its life
 
     // ---- paintings and item frames hung on blocks of a world of this computer (game_session_hanging.cpp) ----
     struct LocalHanging {
