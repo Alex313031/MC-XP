@@ -283,15 +283,38 @@ struct CommandRunner {
             p.ok = false;
             return p;
         }
+        // ^left ^up ^forwards: along the way the command faces (LocalCoordinates.getPosition). All three or none.
+        if (words[0].rfind('^', 0) == 0 || words[1].rfind('^', 0) == 0 || words[2].rfind('^', 0) == 0) {
+            double offset[3] = {0.0, 0.0, 0.0};
+            for (std::size_t i = 0; i < 3; ++i) {
+                if (words[i].rfind('^', 0) != 0) {
+                    fail(tr("argument.pos.mixed"));
+                    p.ok = false;
+                    return p;
+                }
+                offset[i] = words[i].size() > 1 ? std::atof(words[i].c_str() + 1) : 0.0;
+            }
+            constexpr double kRadians = 3.14159265358979323846 / 180.0;
+            const double yaw = (static_cast<double>(origin.yaw) + 90.0) * kRadians;
+            const double pitch = -static_cast<double>(origin.pitch) * kRadians;
+            const double up = pitch + 90.0 * kRadians;
+            const double f[3] = {std::cos(yaw) * std::cos(pitch), std::sin(pitch), std::sin(yaw) * std::cos(pitch)};
+            const double u[3] = {std::cos(yaw) * std::cos(up), std::sin(up), std::sin(yaw) * std::cos(up)};
+            const double l[3] = {-(f[1] * u[2] - f[2] * u[1]), -(f[2] * u[0] - f[0] * u[2]), -(f[0] * u[1] - f[1] * u[0])};
+            p.x = origin.x + f[0] * offset[2] + u[0] * offset[1] + l[0] * offset[0];
+            p.y = origin.y + f[1] * offset[2] + u[1] * offset[1] + l[1] * offset[0];
+            p.z = origin.z + f[2] * offset[2] + u[2] * offset[1] + l[2] * offset[0];
+            if (block) {
+                p.x = std::floor(p.x);
+                p.y = std::floor(p.y);
+                p.z = std::floor(p.z);
+            }
+            return p;
+        }
         const double base[3] = {block ? std::floor(origin.x) : origin.x, block ? std::floor(origin.y) : origin.y, block ? std::floor(origin.z) : origin.z};
         double* out[3] = {&p.x, &p.y, &p.z};
         for (int i = 0; i < 3; ++i) {
             const std::string& w = words[static_cast<std::size_t>(i)];
-            if (!w.empty() && w[0] == '^') {
-                fail("Falcon does not know local coordinates (^) yet");
-                p.ok = false;
-                return p;
-            }
             if (!w.empty() && w[0] == '~') {
                 *out[i] = base[i] + (w.size() > 1 ? std::atof(w.c_str() + 1) : 0.0);
             } else {
