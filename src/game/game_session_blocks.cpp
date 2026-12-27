@@ -707,9 +707,11 @@ void GameSession::interact(double dt, bool active) {
             }
             // Mob.interact on an animal: the food in the hand (Animal.mobInteract's love and a baby's growth), shears or a dye on a sheep, what tames it
             // (TamableAnimal.tame), the empty hand that sits a tamed one down. An animal with nothing to say to the item leaves the click to the block.
-            if (id >= 0 && interactAnimal(id, useOffHand)) {
+            // The hands in the game's order, the main one first whatever it holds: an empty main hand mounts a horse though the other has a torch.
+            const bool byMain = id >= 0 && interactAnimal(id, false);
+            if (byMain || (id >= 0 && !inventory_.offhand().isEmpty() && interactAnimal(id, true))) {
                 placeCooldown_ = kPlaceDelay;
-                swingArm(useOffHand);
+                swingArm(!byMain);
                 return;
             }
         }
