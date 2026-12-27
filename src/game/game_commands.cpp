@@ -435,20 +435,6 @@ void CommandRunner::bossbarCommand() {
     if (id.find(':') == std::string::npos) id = "minecraft:" + id;
     const std::string shown = "[" + id + "]";
     const auto found = s.customBossBars_.find(id);
-    // The bar on screen follows what the command left: added, changed in place or taken away.
-    const auto show = [&](const GameSession::CustomBossBar& bar) {
-        if (!bar.visible || !bar.forPlayer) {
-            s.overlays().bossBars().remove(id);
-            return;
-        }
-        BossBar drawn;
-        drawn.id = id;
-        drawn.name = bar.name;
-        drawn.progress = std::clamp(static_cast<float>(bar.value) / static_cast<float>(bar.max), 0.0f, 1.0f);
-        drawn.color = bar.color;
-        drawn.style = bar.style;
-        s.overlays().bossBars().add(std::move(drawn));
-    };
     if (has("add")) {
         if (found != s.customBossBars_.end()) return fail(tr("commands.bossbar.create.failed", {id}));
         s.customBossBars_[id].name = component(arg("name"));
@@ -510,13 +496,13 @@ void CommandRunner::bossbarCommand() {
         const bool wanted = find("targets") != nullptr && picksPlayer(arg("targets"), false);
         if (wanted == bar.forPlayer) return fail(tr("commands.bossbar.set.players.unchanged"));
         bar.forPlayer = wanted;
-        show(bar);
+        s.showBossBar(id, bar);
         if (!wanted) return say(tr("commands.bossbar.set.players.success.none", {shown}));
         return say(tr("commands.bossbar.set.players.success.some", {shown, "1", s.services_.playerName}));
     } else {
         return unsupported("/bossbar with that form");
     }
-    show(bar);
+    s.showBossBar(id, bar);  // (the bar on screen follows what the command left)
     say(tr(done, detail.empty() ? std::vector<std::string>{shown} : std::vector<std::string>{shown, detail}));
 }
 

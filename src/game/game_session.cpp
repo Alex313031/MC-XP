@@ -730,6 +730,7 @@ void GameSession::loadSave() {
         gameRules_[rule] = value;
         applyGameRule(rule, value);
     }
+    loadCommandData();
     WorldSave saved;
     std::string error;
     finishSaving();
@@ -847,6 +848,7 @@ void GameSession::save(bool inBackground) {
         if (!enderChest_.item(slot).isEmpty()) out.enderChest.emplace_back(slot, enderChest_.item(slot));
     }
     out.gameRules = gameRules_;
+    saveCommandData();
     out.difficulty = difficulty_;
     out.stats = stats_;
     out.advancements.assign(advancements_.begin(), advancements_.end());
