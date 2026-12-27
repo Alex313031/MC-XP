@@ -75,6 +75,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
     (void)handFree;
     (void)sound;
     (void)clearAbove;
+    if (handFree && block.ends_with("_fence") && useFenceKnot(x, y, z)) return true;
     // ShovelItem.useOn: grass and dirt with nothing on them are trodden into a path, and a lit campfire is put out.
     if (item.ends_with("_shovel") && hit.face != kDown) {
         const bool soil = block == "grass_block" || block == "dirt" || block == "coarse_dirt" || block == "podzol" || block == "mycelium" || block == "rooted_dirt";

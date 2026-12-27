@@ -1966,7 +1966,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.wantsJump = false;
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
-        else if (m.leashed && brain.distSq > 4.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (PathfinderMob: it follows the lead)
+        else if (const std::array<double, 3> end = m.leadHolder(in.player); m.leashed && (end[0] - m.x) * (end[0] - m.x) + (end[2] - m.z) * (end[2] - m.z) > 4.0)
+            brain.walkTo(end[0], end[1], end[2], 1.0f);  // (PathfinderMob: it follows the lead)
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
@@ -2755,10 +2756,13 @@ bool mobTakesLead(const MobSpecies& species) {
 
 // Leashable.tickLeash: past six blocks the lead drags what is on it towards the holder, past twelve it breaks and is left on the ground.
 void Mobs::tickLead(Mob& m, const MobTick& in) {
-    const double dx = in.player[0] - m.x, dy = in.player[1] - m.y, dz = in.player[2] - m.z;
+    const std::array<double, 3> held = m.leadHolder(in.player);
+    const double dx = held[0] - m.x, dy = held[1] - m.y, dz = held[2] - m.z;
     const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
-    if (m.dead() || length > 12.0) {
-        m.leashed = false;
+    // (a knot goes when its fence does)
+    const bool loose = m.tied && in.level->isLoaded(m.post[0], m.post[2]) && !blockRegistry().type(in.level->block(m.post[0], m.post[1], m.post[2])).name.ends_with("_fence");
+    if (m.dead() || loose || length > 12.0) {
+        m.leashed = m.tied = false;
         if (const auto lead = itemRegistry().find("lead"); lead && host_.dropItem) host_.dropItem(ItemStack(*lead, 1), m.x, m.y + 0.5, m.z);
         if (host_.sound) host_.sound("item.lead.break", m.x, m.y + 0.5, m.z, 1.0f, 1.0f, false);
         return;
@@ -2939,6 +2943,12 @@ NbtTag Mobs::toNbt() const {
             t.put("trader", std::move(job));
         }
         if (m.leashed) t.put("Leashed", NbtTag::ofBool(true));
+        if (m.tied) {
+            NbtTag knot;
+            knot.type = NbtTag::Type::IntArray;
+            for (const int part : m.post) knot.numbers.push_back(part);
+            t.put("LeashKnot", std::move(knot));
+        }
         if (m.vehicle != 0) {  // (ids are not kept: the mount is named by its place in this list)
             int place = 0;
             for (const Mob& other : mobs_) {
@@ -2989,6 +2999,10 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->tamed = t.getBool("Tame");
             m->leashed = t.getBool("Leashed");
+            if (const NbtTag* knot = t.get("LeashKnot"); m->leashed && knot != nullptr && knot->numbers.size() == 3) {
+                m->tied = true;
+                m->post = {static_cast<int>(knot->numbers[0]), static_cast<int>(knot->numbers[1]), static_cast<int>(knot->numbers[2])};
+            }
             m->playerCreated = t.getBool("PlayerCreated");
             if (const NbtTag* tags = t.get("Tags"); tags != nullptr) {
                 for (const NbtTag& entry : tags->items) m->tags.insert(entry.text);

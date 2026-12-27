@@ -143,7 +143,14 @@ struct Mob {
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
     bool jockeyed = false;  // carries a rider that says where to go (a chicken under a baby zombie); found again each tick
-    bool leashed = false;   // on a lead (Leashable), held by the player
+    bool leashed = false;   // on a lead (Leashable), held by the player or by a fence
+    bool tied = false;      // ... a fence, the one at `post` (the game's LeashFenceKnotEntity)
+    std::array<int, 3> post{};
+    // Where the other end of the lead is, for a mob that is on one.
+    [[nodiscard]] std::array<double, 3> leadHolder(const std::array<double, 3>& player) const {
+        if (!tied) return player;
+        return {post[0] + 0.5, post[1] + 0.375, post[2] + 0.5};
+    }
     const MobSpecies* species = nullptr;
     float width = 0.6f, height = 1.8f;
     double x = 0.0, y = 0.0, z = 0.0;  // the middle of the feet

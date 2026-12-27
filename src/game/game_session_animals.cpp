@@ -14,7 +14,33 @@
 
 namespace falcon {
 
-// The ropes of the mobs on a lead, to the player's hand.
+// LeadItem.useOn and LeashFenceKnotEntity.interact: a click on a fence ties up what the player leads within seven blocks of it, and a
+// click on a knot takes them back into the hand.
+bool GameSession::useFenceKnot(int x, int y, int z) {
+    if (remote_ || !mobSim_) return false;
+    const std::array<int, 3> post = {x, y, z};
+    int tied = 0, taken = 0;
+    for (Mob& m : mobSim_->mobs()) {
+        if (!m.leashed || m.tied || m.dead()) continue;
+        if (std::abs(m.x - (x + 0.5)) > 7.0 || std::abs(m.y - y) > 7.0 || std::abs(m.z - (z + 0.5)) > 7.0) continue;
+        m.tied = true;
+        m.post = post;
+        ++tied;
+    }
+    if (tied == 0) {
+        for (Mob& m : mobSim_->mobs()) {
+            if (!m.tied || m.post != post) continue;
+            m.tied = false;
+            ++taken;
+        }
+    }
+    if (tied == 0 && taken == 0) return false;
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    playWorldSound(tied > 0 ? "item.lead.tied" : "item.lead.untied", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    return true;
+}
+
+// The ropes of the mobs on a lead, to the player's hand or their fence.
 void GameSession::renderLeads(const std::array<double, 3>& camPos) {
     if (remote_ || !mobs_ || !mobSim_) return;
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
@@ -26,7 +52,7 @@ void GameSession::renderLeads(const std::array<double, 3>& camPos) {
         const double x = m.xo + (m.x - m.xo) * partialTick_, y = m.yo + (m.y - m.yo) * partialTick_, z = m.zo + (m.z - m.zo) * partialTick_;
         int sky = 15, block = 0;
         renderer_.lightAtWithCarried(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y + 0.5)), static_cast<int>(std::floor(z)), sky, block);
-        mobs_->renderLead(renderer_.viewProjection(), camPos, {x, y + static_cast<double>(m.height) * 0.7, z}, hand,
+        mobs_->renderLead(renderer_.viewProjection(), camPos, {x, y + static_cast<double>(m.height) * 0.7, z}, m.leadHolder(hand),
                           entityLightColor(sky, block, static_cast<float>(services_.options.gamma)));
     }
 }
@@ -40,7 +66,7 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // Leashable.interact: a click takes the lead off again, and a lead in the hand goes on a creature that takes one.
     const std::array<double, 3> neck = {mob->x, mob->y + 0.5, mob->z};
     if (mob->leashed) {
-        mob->leashed = false;
+        mob->leashed = mob->tied = false;
         if (const auto lead = itemRegistry().find("lead"); lead && !creative()) itemEntities_.spawn(ItemStack(*lead, 1), neck[0], neck[1], neck[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         playWorldSound("item.lead.untied", SoundSource::Neutral, 1.0f, 1.0f, &neck);
         return true;
