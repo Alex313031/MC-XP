@@ -241,6 +241,10 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 const double fallBefore = player_.fallDistance;
                 player_.tick(input, renderer_.level());
                 tickGroundParticles(fallBefore, wasOnGround);
+                if (physics_ && !remote_ && player_.onGround && !player_.spectator) {
+                    // (A block that rose under the feet: Block.pushEntitiesUp.)
+                    if (physics_->playerStands(player_.x, player_.y, player_.z, wasOnGround ? 0.0 : fallBefore)) player_.y = std::ceil(player_.y);
+                }
                 jumpedThisTick = input.jump && wasOnGround && !player_.onGround && player_.vy > 0.0;
                 tickGlide();
                 sendRemoteTick(input);

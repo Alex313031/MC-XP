@@ -109,6 +109,9 @@ public:
 
     // Hooks for the world: a block was placed or changed at (x, y, z).
     void blockPlaced(int x, int y, int z);
+    // The player stands with their feet at (px, py, pz), having just fallen `fallen` blocks onto it (0 when walking): farmland is trampled,
+    // a big dripleaf begins to tip. True when the block under them became a whole one, so that they have to be stood on top of it.
+    bool playerStands(double px, double py, double pz, double fallen);
     // A neighbour of this block changed: returns what the block turns into (itself if nothing). Schedules a fall for a block that may now fall.
     using Reader = std::function<Block(int, int, int)>;
     [[nodiscard]] Block afterNeighborChange(Block block, int x, int y, int z, const Reader& at);

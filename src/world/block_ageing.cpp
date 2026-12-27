@@ -3,6 +3,7 @@
 #include "falcon/world/block_physics.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -102,6 +103,7 @@ void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& a
     const std::string& name = registry_.type(b).name;
     if (name == "frosted_ice") schedule(x, y, z, 60 + nextInt(61));
     else if (name == "sponge") schedule(x, y, z, 1);
+    else if (name == "big_dripleaf" && registry_.get(b, "tilt") != "none") schedule(x, y, z, registry_.get(b, "tilt") == "full" ? 100 : 10);
     else if (name == "composter" && registry_.get(b, "level") == "7") schedule(x, y, z, 20);
     else if (livingCoral(name) && !wetAround(x, y, z, b, at)) schedule(x, y, z, 60 + nextInt(40));
 }
@@ -115,6 +117,14 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
     if (name == "composter" && registry_.get(b, "level") == "7") {  // ComposterBlock.tick: a second after the seventh layer it is ready
         if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "level", "8"));
         if (host_.sound) host_.sound("block.composter.ready", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
+        return;
+    }
+    if (name == "big_dripleaf") {  // BigDripleafBlock.tick: unstable, then half down, then all the way, then up again
+        const std::string_view tilt = registry_.get(b, "tilt");
+        if (tilt == "none") return;
+        const char* next = tilt == "unstable" ? "partial" : tilt == "partial" ? "full" : "none";
+        if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "tilt", next));
+        if (host_.sound) host_.sound(tilt == "full" ? "block.big_dripleaf.tilt_up" : "block.big_dripleaf.tilt_down", 1.0f, 0.8f + nextFloat() * 0.4f, x + 0.5, y + 0.5, z + 0.5);
         return;
     }
     if (name == "sponge") {
@@ -155,6 +165,18 @@ void BlockPhysics::soak(int x, int y, int z) {
         host_.setBlock(at[0], at[1], at[2], registry_.get(there, "waterlogged") == "true" ? registry_.with(there, "waterlogged", "false") : Block::Air);
     }
     if (host_.sound) host_.sound("block.sponge.absorb", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
+}
+
+bool BlockPhysics::playerStands(double px, double py, double pz, double fallen) {
+    const int x = static_cast<int>(std::floor(px)), y = static_cast<int>(std::floor(py - 0.2)), z = static_cast<int>(std::floor(pz));
+    if (!level_.isLoaded(x, z) || !host_.setBlock) return false;
+    const Block b = block(x, y, z);
+    const std::string& name = registry_.type(b).name;
+    if (name == "farmland" && fallen > 0.5 && nextFloat() < static_cast<float>(fallen - 0.5)) {  // FarmBlock.fallOn
+        if (const auto dirt = registry_.find("dirt")) return host_.setBlock(x, y, z, *dirt);
+    }
+    if (name == "big_dripleaf" && registry_.get(b, "tilt") == "none") host_.setBlock(x, y, z, registry_.with(b, "tilt", "unstable"));  // BigDripleafBlock.entityInside
+    return false;
 }
 
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
