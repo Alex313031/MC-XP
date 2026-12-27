@@ -395,6 +395,11 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
         // half of a plant still needs its soil (VegetationBlock.updateShape).
         const bool lower = registry_->get(block, "half") == "lower";
         const Block other = at(x, y + (lower ? 1 : -1), z);
+        // DoorBlock.updateShape: a door takes after its other half, whatever kind of door that has become (a wax or a stage of rust on one of them).
+        if (nameEnds(registry_->type(block).name, "_door") && nameEnds(registry_->type(other).name, "_door") && registry_->get(other, "half") != registry_->get(block, "half")) {
+            const Block same = registry_->with(other, "half", lower ? "lower" : "upper");
+            return lower && !canSurvive(same, x, y, z, at, light) ? commonBlocks().air : same;
+        }
         if (registry_->state(other).block != registry_->state(block).block || registry_->get(other, "half") == registry_->get(block, "half")) {
             return commonBlocks().air;
         }

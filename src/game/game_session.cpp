@@ -1081,7 +1081,8 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
         const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
         // The block that was just put down follows its neighbours as well: a bar placed against stone meets it, and one placed in a run
         // joins the bars beside it. The loop below only looks at the blocks AROUND a change.
-        if (support_ && !registry_->isAir(block)) {
+        // (Not a half of something two high: a door takes after its other half, which has yet to hear of this one.)
+        if (support_ && !registry_->isAir(block) && !support_->isDoubleHalf(block)) {
             const Block placed = support_->afterNeighborChange(block, x, y, z, at, &light);
             if (placed != block) renderer_.setBlock(x, y, z, placed);
         }
