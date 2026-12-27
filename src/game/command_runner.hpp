@@ -101,6 +101,19 @@ struct CommandRunner {
     }
     void fail(const std::string& text) { s.addChatMessage(std::string(kSection) + "c" + text); }
     [[nodiscard]] std::string tr(const std::string& key, const std::vector<std::string>& values = {}) const { return fill(s.services_.language.get(key), values); }
+    // An answer with one clickable, green part where the message has its first %s (ComponentUtils.copyOnClickText and the
+    // coordinate links): `action` is a click_event action, `field` the name that action keeps its text under.
+    void sayLink(const std::string& key, std::vector<std::string> values, std::size_t linked, const char* action, const char* field, const std::string& value,
+                 const std::string& tooltip) {
+        if (!s.gameRuleOn("send_command_feedback") || linked >= values.size()) return;
+        const std::string shown = "[" + values[linked] + "]";
+        values[linked] = "\x01";
+        const std::string line = tr(key, values);
+        const std::size_t at = line.find('\x01');
+        if (at == std::string::npos) return;
+        nlohmann::json link = {{"text", shown}, {"color", "green"}, {"click_event", {{"action", action}, {field, value}}}, {"hover_event", {{"action", "show_text"}, {"value", tr(tooltip)}}}};
+        s.addChatComponent(nlohmann::json::array({line.substr(0, at), link, line.substr(at + 1)}).dump());
+    }
     // A command Falcon does not carry out. The game part it would need is named rather than said to be missing: a player reading the chat learns which
     // place in the game it belongs to, and which ones are simply not reimplemented.
     void unsupported(const std::string& what) {

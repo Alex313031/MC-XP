@@ -93,7 +93,8 @@ void CommandRunner::run() {
     if (command == "item") return itemReplace();
     if (command == "say" || command == "me" || command == "msg" || command == "tellraw" || command == "teammsg") return messageCommands();
     if (command == "seed") {
-        say(tr("commands.seed.success", {std::string("[") + kSection + "a" + std::to_string(s.info_.seed) + kSection + "r]"}));
+        const std::string seed = std::to_string(s.info_.seed);
+        sayLink("commands.seed.success", {seed}, 0, "copy_to_clipboard", "value", seed, "chat.copy.click");
         return;
     }
     if (command == "list") {
@@ -1330,8 +1331,9 @@ void CommandRunner::locateCommand() {
         if (!dimension.structures->nearestStructure(requested, static_cast<int>(std::floor(origin.x)), static_cast<int>(std::floor(origin.z)), &x, &z))
             return fail(tr("commands.locate.structure.not_found", {requested}));
         const double dx = static_cast<double>(x) - origin.x, dz = static_cast<double>(z) - origin.z;
-        return say(tr("commands.locate.structure.success", {requested, std::string("[" + std::to_string(x) + ", ~, " + std::to_string(z) + "]"),
-                                                               std::to_string(static_cast<int>(std::sqrt(dx * dx + dz * dz)))}));
+        const std::string coordinates = std::to_string(x) + ", ~, " + std::to_string(z);
+        return sayLink("commands.locate.structure.success", {requested, coordinates, std::to_string(static_cast<int>(std::sqrt(dx * dx + dz * dz)))}, 1,
+                       "suggest_command", "command", "/tp @s " + std::to_string(x) + " ~ " + std::to_string(z), "chat.coordinates.tooltip");
     }
     const std::string wanted = "minecraft:" + stripNamespace(arg("biome"));
     if (wanted.rfind("minecraft:#", 0) == 0 || arg("biome").rfind('#', 0) == 0) return fail("Falcon cannot locate a biome tag yet");
@@ -1348,9 +1350,9 @@ void CommandRunner::locateCommand() {
                 const int y = generator->surfaceHeightAt(x, z);
                 if (generator->biomeNameAt(x, y, z) != wanted) continue;
                 const double distance = std::sqrt(static_cast<double>((x - origin.x) * (x - origin.x) + (z - origin.z) * (z - origin.z)));
-                return say(tr("commands.locate.biome.success",
-                              {tr(biomeNameKey(wanted)), std::string("[" + std::to_string(x) + ", ~, " + std::to_string(z) + "]"),
-                               std::to_string(static_cast<int>(distance))}));
+                const std::string coordinates = std::to_string(x) + ", ~, " + std::to_string(z);
+                return sayLink("commands.locate.biome.success", {tr(biomeNameKey(wanted)), coordinates, std::to_string(static_cast<int>(distance))}, 1,
+                               "suggest_command", "command", "/tp @s " + std::to_string(x) + " ~ " + std::to_string(z), "chat.coordinates.tooltip");
             }
         }
     }
