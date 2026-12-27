@@ -1664,6 +1664,8 @@ CommandContext GameSession::commandContext() const {
 
 void GameSession::applyGameRule(const std::string& rule, const std::string& value) {
     const bool on = value == "true";
+    if (rule == "water_source_conversion") fluids_.setSourceConversion(on);
+    if (rule == "lava_source_conversion") lavaFluids_.setSourceConversion(on);
     if (rule == "random_tick_speed" && physics_) physics_->setRandomTickSpeed(std::atoi(value.c_str()));
     if (rule == "spread_vines" && physics_) physics_->setSpreadVines(value == "true");
     else if (rule == "tnt_explodes" && physics_) physics_->setTntExplodes(on);
