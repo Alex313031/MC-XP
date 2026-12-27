@@ -359,6 +359,40 @@ std::vector<std::string> argumentCandidates(const CommandNode& node, const Comma
     return {};
 }
 
+// Inside a selector's brackets (EntitySelectorParser.suggestOptionsKey and the options' own suggestions): the text so far with each option name, or with each
+// value the option being written takes. Empty when `partial` is not such a selector or is closed.
+std::vector<std::string> selectorCandidates(const std::string& partial, const CommandContext& ctx) {
+    const std::size_t open = partial.find('[');
+    if (partial.size() < 3 || partial[0] != '@' || open == std::string::npos || partial.back() == ']') return {};
+    const std::size_t cut = partial.find_last_of("[,");
+    const std::string head = partial.substr(0, cut + 1), option = partial.substr(cut + 1);
+    const std::size_t eq = option.find('=');
+    std::vector<std::string> out;
+    if (eq == std::string::npos) {
+        for (const char* name : {"advancements", "distance", "dx", "dy", "dz", "gamemode", "level", "limit", "name", "nbt", "predicate", "scores", "sort",
+                                 "tag", "team", "type", "x", "x_rotation", "y", "y_rotation", "z"}) {
+            out.push_back(head + name + "=");
+        }
+        return out;
+    }
+    const std::string key = option.substr(0, eq + 1);
+    std::vector<std::string> values;
+    if (key == "gamemode=") values = {"adventure", "creative", "spectator", "survival"};
+    else if (key == "sort=") values = {"arbitrary", "furthest", "nearest", "random"};
+    else if (key == "type=" && ctx.names) values = ctx.names("minecraft:entity_type");
+    else if (key == "team=" && ctx.names) values = ctx.names("falcon:team");
+    for (const std::string& value : values) {
+        out.push_back(head + key + value);
+        if (key != "sort=") out.push_back(head + key + "!" + value);
+    }
+    // A value written out: the selector can be closed or go on.
+    if (option.size() > eq + 1) {
+        out.push_back(partial + "]");
+        out.push_back(partial + ",");
+    }
+    return out;
+}
+
 // Where the text can end in the tree: the node the next word follows and where that word starts. A word may fit several arguments of a node (teleport takes an
 // entity or a position), so every way of reading the text is followed and each place it can end is kept.
 struct Walk {
@@ -576,7 +610,11 @@ CommandSuggestions suggestCommands(const CommandTree& tree, const CommandContext
             const bool names = child->parser == "minecraft:item_stack" || child->parser == "minecraft:block_state" || child->parser == "minecraft:block_predicate" ||
                                child->parser == "minecraft:resource" || child->parser == "minecraft:resource_key" || child->parser == "minecraft:resource_or_tag" ||
                                child->parser == "minecraft:resource_or_tag_key";
-            for (const std::string& candidate : argumentCandidates(*child, ctx)) {
+            std::vector<std::string> candidates = argumentCandidates(*child, ctx);
+            if (child->parser == "minecraft:entity" || child->parser == "minecraft:score_holder") {
+                for (std::string& inside : selectorCandidates(partial, ctx)) candidates.push_back(std::move(inside));
+            }
+            for (const std::string& candidate : candidates) {
                 if (names ? matchesSubStr(partialLower, candidate) : lower(candidate).compare(0, partialLower.size(), partialLower) == 0) found.push_back({candidate, child});
             }
         }
