@@ -37,6 +37,7 @@ enum class DispenseKind : std::uint8_t {
     Wax,          // honeycomb: the copper in front is waxed; thrown out otherwise
     ChargeAnchor, // glowstone: a charge into the respawn anchor in front; thrown out otherwise
     SpawnMob,     // a spawn egg or an armour stand: what it holds appears in the cell in front (SpawnEggItemBehavior)
+    Rocket,       // firework_rocket: set off along the facing
     Equip,        // armour put on the player or a mob in front (EquipmentDispenseItemBehavior); thrown out with nobody there
 };
 

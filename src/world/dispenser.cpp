@@ -50,6 +50,7 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"experience_bottle", DispenseKind::Throw},
     {"wind_charge", DispenseKind::Throw},
     {"fire_charge", DispenseKind::Fireball},
+    {"firework_rocket", DispenseKind::Rocket},
     {"water_bucket", DispenseKind::EmptyBucket},
     {"lava_bucket", DispenseKind::EmptyBucket},
     {"powder_snow_bucket", DispenseKind::EmptyBucket},
@@ -95,7 +96,7 @@ DispenseKind dispenseKindOf(std::string_view itemName) {
         if (itemName == behaviour.item) return behaviour.kind;
     }
     // Everything else, the game's DefaultDispenseItemBehavior: one item thrown out in front. That includes what a dispenser
-    // does in the game and this client cannot do yet (a firework rocket; a saddle or horse
+    // does in the game and this client cannot do yet (a saddle or horse
     // armour put on a horse; a bucket into a cauldron) -- they are honestly dropped rather than pretending. (An ender pearl is
     // dropped by the game too.)
     return DispenseKind::Drop;
@@ -305,6 +306,12 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
         case DispenseKind::SpawnMob:
             plan.kind = DispenseKind::SpawnMob;
             return plan;
+        case DispenseKind::Rocket:
+            // ProjectileDispenseBehavior with the rocket's DispenseConfig: half a block a tick, shot at an angle (no climb of its own).
+            plan.kind = DispenseKind::Rocket;
+            plan.velocity = shotVelocity(face, world);
+            for (double& d : plan.velocity) d *= 0.5 / kShotSpeed;
+            return plan;
         case DispenseKind::Equip:
             plan.kind = DispenseKind::Equip;  // (who is there is the caller's to see)
             return plan;
@@ -321,7 +328,8 @@ const char* dispenseSound(DispenseKind kind) {
         case DispenseKind::Arrow:
         case DispenseKind::Potion:
         case DispenseKind::Throw:
-        case DispenseKind::Fireball: return "block.dispenser.launch";   // level event 1002
+        case DispenseKind::Fireball:
+        case DispenseKind::Rocket: return "block.dispenser.launch";   // level event 1002
         default: return "block.dispenser.dispense";                   // level event 1000
     }
 }
@@ -343,6 +351,7 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Boat: return "set a boat down";
         case DispenseKind::Minecart: return "set a minecart down";
         case DispenseKind::Equip: return "equipped armour";
+        case DispenseKind::Rocket: return "launched a firework";
         case DispenseKind::SpawnMob: return "spawned a creature";
         case DispenseKind::Wax: return "waxed copper";
         case DispenseKind::ChargeAnchor: return "charged a respawn anchor";

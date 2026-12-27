@@ -298,6 +298,10 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::Rocket:
+            launchRocket(plan.stack, plan.position, plan.velocity, true);
+            held.shrink(1);
+            break;
         case DispenseKind::Equip:
             // EquipmentDispenseItemBehavior: the first body in the cell in front with that slot free wears it.
             if (!equipFromDispenser(plan.stack, plan.cell)) throwOut();
