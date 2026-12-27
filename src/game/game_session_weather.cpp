@@ -68,7 +68,13 @@ void GameSession::tickWeather() {
     }
     if ((strikeDue || forced) && weather_.raining && weather_.thundering) {
         const auto target = weather::lightningTarget(player_.x, player_.z, weather::kStrikeRadius, rng_, [this](int x, int z) { return weatherTopAt(x, z); }, kMinY, kMaxY);
-        if (target) strikeLightning(target->x, target->y, target->z);
+        if (target) {
+            std::array<int, 3> at = {target->x, target->y, target->z};
+            if (redstone_) {  // a rod that is the highest thing in its column draws the bolt to itself
+                if (const auto rod = redstone_->lightningRodNear(at[0], at[2], [this](int x, int y, int z) { return weatherTopAt(x, z) == y; })) at = *rod;
+            }
+            strikeLightning(at[0], at[1], at[2]);
+        }
     }
     tickWeatherSound();
     tickRainSplashes();

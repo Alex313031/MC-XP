@@ -1166,7 +1166,19 @@ void Redstone::vibrate(int x, int y, int z, int frequency) {
     }
 }
 
-// LightningRodBlock.onLightningStrike: the rod gives fifteen for eight ticks, then lets go of it.
+/std::optional<std::array<int, 3>> Redstone::lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const {
+    std::optional<std::array<int, 3>> best;
+    long long nearest = 128LL * 128LL;
+    for (const std::array<int, 3>& p : rods_) {
+        const long long dx = p[0] - x, dz = p[2] - z, away = dx * dx + dz * dz;
+        if (away > nearest || !level_.isLoaded(p[0], p[2]) || kindOf(block(p[0], p[1], p[2])) != kLightningRod || !open(p[0], p[1], p[2])) continue;
+        nearest = away;
+        best = p;
+    }
+    return best;
+}
+
+/ LightningRodBlock.onLightningStrike: the rod gives fifteen for eight ticks, then lets go of it.
 void Redstone::lightningStrike(int x, int y, int z) {
     const Block b = block(x, y, z);
     if (kindOf(b) != kLightningRod) return;
@@ -1747,10 +1759,10 @@ void Redstone::evaluate(int x, int y, int z) {
             host_.setBlock(x, y, z, registry_.with(next, "powered", on ? "true" : "false"));
             return;
         }
+        case kLightningRod: rods_.insert({x, y, z}); return;
         case kJukebox:
-        case kLightningRod:
         case kTrappedChest:
-            // Nothing of their own to work out: a jukebox plays until its record is taken out, a rod waits for a bolt (lightningStrike), and a
+            // Nothing of their own to work out: a jukebox plays until its record is taken out, and a
             // trapped chest answers with what its window's open count is.
             return;
         default: return;

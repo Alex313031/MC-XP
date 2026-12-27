@@ -11,6 +11,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -121,6 +122,8 @@ public:
     void playerWillDestroy(int x, int y, int z, bool shears);
     // LightningRodBlock.onLightningStrike: a bolt struck the rod, which gives fifteen for the next eight ticks.
     void lightningStrike(int x, int y, int z);
+    // ServerLevel.findLightningRod: the rod nearest (x, z) within 128 blocks that `open` says stands under the sky, so that a bolt goes to it.
+    [[nodiscard]] std::optional<std::array<int, 3>> lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const;
     // The strength of the signal a block gives a neighbour (for the debug screen and the tests): the best of its six neighbours.
     [[nodiscard]] int bestNeighborSignal(int x, int y, int z) const;
     [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
@@ -190,6 +193,7 @@ private:
     // removal notification here), the second because a vibration looks for a sensor near the event that raised it.
     std::set<std::array<int, 3>> hooks_;
     std::set<std::array<int, 3>> sensors_;
+    std::set<std::array<int, 3>> rods_;  // the lightning rods seen
     // SculkSensorBlock.activate and its own tick: what a sensor has in flight (when the vibration lands, how strong it is, of what frequency),
     // and the frequency of the last one that reached it -- SculkSensorBlockEntity's lastVibrationFrequency, which its comparator reads.
     struct Vibration {
