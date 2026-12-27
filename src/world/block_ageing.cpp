@@ -283,6 +283,18 @@ bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
         dripstoneRandomTick(x, y, z, b);
         return true;
     }
+    const std::string& name = registry_.type(b).name;
+    if (name == "crimson_nylium" || name == "warped_nylium") {  // NyliumBlock.randomTick: smothered, it is netherrack again
+        const StateInfo& above = registry_.state(block(x, y + 1, z));
+        if (above.has(kStateOpaqueCube) || above.dampening >= 15) {
+            if (const auto rack = registry_.find("netherrack"); rack && host_.setBlock) host_.setBlock(x, y, z, *rack);
+        }
+        return true;
+    }
+    if (name == "redstone_ore" || name == "deepslate_redstone_ore") {  // RedStoneOreBlock.randomTick: the glow goes out
+        if (registry_.get(b, "lit") == "true" && host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "lit", "false"));
+        return true;
+    }
     return weatherCopper(x, y, z, b);
 }
 

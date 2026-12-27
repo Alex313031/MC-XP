@@ -422,6 +422,14 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
         }
         return b;
     }
+    // FarmBlock / DirtPathBlock.canSurvive: a block put on top turns them back into dirt.
+    if (const std::string& name = registry_.type(index).name; name == "farmland" || name == "dirt_path") {
+        const StateInfo& above = registry_.state(at(x, y + 1, z));
+        if (above.has(kStateFullCollision) || above.has(kStateOpaqueCube)) {
+            if (const auto dirt = registry_.find("dirt")) return *dirt;
+        }
+        return b;
+    }
     // PointedDripstoneBlock: a length with nothing to stand on or hang from comes down.
     if (registry_.type(index).name == "pointed_dripstone")
         return registry_.isAir(at(x, registry_.get(b, "tip_direction") == "down" ? y + 1 : y - 1, z)) ? Block::Air : b;

@@ -51,7 +51,7 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
     };
 
     if (plantRandomTick(x, y, z, b) || ageingRandomTick(x, y, z, b)) return;
-    if (name == "grass_block") {  // SpreadingSnowyDirtBlock: under a roof it turns to dirt; in the light it spreads to the dirt round it
+    if (name == "grass_block" || name == "mycelium") {  // SpreadingSnowyDirtBlock: under a roof it turns to dirt; in the light it spreads to the dirt round it
         const Block above = block(x, y + 1, z);
         if (opaque(above) || (registry_.state(above).has(kStateWater) && registry_.state(above).fluidLevel == 0)) {
             if (const auto dirt = registry_.find("dirt")) put(x, y, z, *dirt);
@@ -64,7 +64,7 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
             if (registry_.type(static_cast<int>(registry_.state(target).block)).name != "dirt") continue;
             const Block over = block(bx, by + 1, bz);
             if (opaque(over) || registry_.state(over).has(kStateWater) || sky(bx, by + 1, bz) < 4) continue;
-            if (const auto grass = registry_.find("grass_block")) put(bx, by, bz, *grass);
+            put(bx, by, bz, registry_.defaultState(static_cast<int>(st.block)));
         }
         return;
     }
