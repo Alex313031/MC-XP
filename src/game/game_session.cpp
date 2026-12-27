@@ -1800,7 +1800,7 @@ void GameSession::chatInput(const std::string& text) {
     if (text[0] == '/') {
         runCommand(text.substr(1));
     } else {
-        addChatMessage("<" + services_.playerName + "> " + text);
+        addChatMessage("<" + teamedName(services_.playerName) + "> " + text);
     }
 }
 

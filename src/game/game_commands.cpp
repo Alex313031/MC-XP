@@ -973,7 +973,7 @@ void CommandRunner::itemReplace() {
 // (chat, not feedback: send_command_feedback does not silence these)
 void CommandRunner::messageCommands() {
     // What the line is signed with: the player, or the mob /execute as made it say it.
-    const std::string name = selfName.empty() ? s.services_.playerName : selfName;
+    const std::string name = s.teamedName(selfName.empty() ? s.services_.playerName : selfName);
     if (command == "say") return s.addChatMessage(tr("chat.type.announcement", {name, arg("message")}));
     if (command == "me") return s.addChatMessage(tr("chat.type.emote", {name, arg("action")}));
     if (command == "msg") {
@@ -1718,9 +1718,12 @@ void GameSession::composeDeathMessage() {
     if (byMob && !recent) key = "death.attack.generic";
     else if (!byMob && recent && services_.language.get(key + ".player") != key + ".player") key += ".player";
     if (services_.language.get(key) == key) key = "death.attack.generic";
-    deathMessage_ = fill(services_.language.get(key), {services_.playerName, recent ? attackerName_ : std::string()});
+    deathMessage_ = fill(services_.language.get(key), {teamedName(services_.playerName), recent ? attackerName_ : std::string()});
+    // PlayerTeam.Visibility: a team may keep its deaths to itself; the only reader here is the one who died.
+    const auto team = teams_.find(teamOf(services_.playerName));
+    const bool hidden = team != teams_.end() && (team->second.deathMessageVisibility == "never" || team->second.deathMessageVisibility == "hideForOwnTeam");
     attackerName_.clear();
-    if (gameRuleOn("show_death_messages")) addChatMessage(deathMessage_);
+    if (gameRuleOn("show_death_messages") && !hidden) addChatMessage(deathMessage_);
 }
 
 void GameSession::addChatComponent(const std::string& json) {
