@@ -560,9 +560,11 @@ void BlockPhysics::fireTick(int x, int y, int z) {
     const bool rainedOn = host_.rainsAt && host_.rainsAt(x, y, z);
     const Block below = block(x, y - 1, z);
     const std::string& belowName = registry_.type(below).name;
-    const bool infiniburn = belowName == "netherrack" || belowName == "magma_block";  // #minecraft:infiniburn_overworld
+    // #minecraft:infiniburn_overworld, and the bedrock that #infiniburn_end adds.
+    const bool infiniburn = belowName == "netherrack" || belowName == "magma_block" || (bedrockBurns_ && belowName == "bedrock");
     const int age = std::atoi(std::string(registry_.get(state, "age")).c_str());
-    if (rainedOn && nextInt(4) == 0) {  // a fire the rain reaches does not last: it goes out within a few ticks
+    // FireBlock.tick: the rain puts a fire out, the sooner the older it is; one on an infiniburn block stays.
+    if (rainedOn && !infiniburn && nextFloat() < 0.2f + static_cast<float>(age) * 0.03f) {
         host_.setBlock(x, y, z, Block::Air);
         return;
     }

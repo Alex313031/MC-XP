@@ -295,6 +295,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (!remote_) tickFluids();
         if (ready_ && physics_) {
             physics_->setDifficulty(difficulty_);
+            physics_->setBedrockBurns(dimension_ == 2);
             physics_->tick();
         }
         if (ready_ && redstone_) redstone_->tick();

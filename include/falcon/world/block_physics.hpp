@@ -160,6 +160,7 @@ public:
     void setFireSpreadRadius(int blocks) { fireSpreadRadius_ = blocks; }
     [[nodiscard]] bool tntExplodes() const { return tntExplodes_; }
     [[nodiscard]] long long gameTime() const { return time_; }
+    void setBedrockBurns(bool burns) { bedrockBurns_ = burns; }  // (the End)
     void setDifficulty(int difficulty) { difficulty_ = std::clamp(difficulty, 0, 3); }
     // The game rule randomTickSpeed (3): how many blocks of each section get a random tick every game tick.
     void setRandomTickSpeed(int speed) { randomTickSpeed_ = std::max(0, speed); }
@@ -270,6 +271,7 @@ private:
     int maxSnowAccumulation_ = 1;  // the game rule max_snow_accumulation_height
     bool tntExplodes_ = true;
     int difficulty_ = 2;  // 0 peaceful to 3 hard
+    bool bedrockBurns_ = false;
     int fireSpreadRadius_ = 128;
     ModBlockTickHost modTicker_;
     std::set<std::array<int, 3>> modTickPositions_;  // where a mod block that ticks every game tick stands
