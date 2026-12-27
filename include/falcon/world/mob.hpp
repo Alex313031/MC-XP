@@ -194,6 +194,7 @@ struct Mob {
     bool charged = false; // a creeper lightning struck (Creeper's powered flag): twice the blast, and what it kills may leave its head
     bool ignited = false; // lit with flint and steel: it swells and goes off whatever it sees
     Block carried = Block::Air;  // the block an enderman is walking about with
+    std::array<int, 3> bed{-1, -1, -1};  // where a villager sleeps tonight (found again each night, not saved)
     int hornsLost = 0;           // a goat that rammed something hard leaves a horn behind, two of them in all
     int teleportTimer = 0;
     int eggTimer = 0;

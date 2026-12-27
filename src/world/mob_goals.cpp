@@ -5,6 +5,7 @@
 #include "falcon/world/block_registry.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <string>
@@ -101,6 +102,48 @@ void endermanBlocks(MobActs& a) {
     }
 }
 
+// VillagerMakeLove's neighbour in the schedule, SleepInBed: from 12000 to the morning a villager makes for a bed within sixteen blocks that no
+// other has taken, and stays on it.
+bool villagerRest(MobActs& a) {
+    Mob& m = a.m;
+    const long long time = ((a.in.dayTime % 24000) + 24000) % 24000;
+    if (a.in.dimension != 0 || time < 12000 || time >= 23460) {
+        m.bed = {-1, -1, -1};
+        return false;
+    }
+    const BlockRegistry& registry = blockRegistry();
+    const auto isBed = [&](int x, int y, int z) {
+        const Block b = a.level.block(x, y, z);
+        return registry.type(b).name.ends_with("_bed") && registry.get(b, "part") == "head";
+    };
+    if (m.bed[1] >= 0 && !isBed(m.bed[0], m.bed[1], m.bed[2])) m.bed = {-1, -1, -1};
+    if (m.bed[1] < 0) {
+        if (m.age % 100 != 0) return false;
+        const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+        int best = 16 * 16 + 1;
+        for (int dy = -2; dy <= 3; ++dy) {
+            for (int dz = -16; dz <= 16; ++dz) {
+                for (int dx = -16; dx <= 16; ++dx) {
+                    const int distance = dx * dx + dz * dz;
+                    if (distance >= best || !a.level.isLoaded(bx + dx, bz + dz) || !isBed(bx + dx, by + dy, bz + dz)) continue;
+                    const std::array<int, 3> at{bx + dx, by + dy, bz + dz};
+                    bool taken = false;
+                    for (const Mob& other : a.mobs.mobs()) taken = taken || (&other != &m && other.bed == at);
+                    if (taken) continue;
+                    best = distance;
+                    m.bed = at;
+                }
+            }
+        }
+        if (m.bed[1] < 0) return false;
+    }
+    const double x = m.bed[0] + 0.5 - m.x, z = m.bed[2] + 0.5 - m.z;
+    if (x * x + z * z < 1.0) a.stop();
+    else a.walkTo(m.bed[0] + 0.5, m.bed[1], m.bed[2] + 0.5, 0.5f);
+    a.lookAhead();
+    return true;
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -150,6 +193,7 @@ bool tickGoals(MobActs& a) {
             fleeFrom(a, threat->x, threat->z, 0.75f);
             return true;
         }
+        if (id == "villager" && villagerRest(a)) return true;
     }
     // Zombie.addBehaviourGoals: with no player to go for, the zombie kind goes for villagers and golems. A villager one kills rises again as a
     // zombie villager on Hard, half the time on Normal (Zombie.killedEntity).
