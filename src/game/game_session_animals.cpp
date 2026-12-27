@@ -20,6 +20,20 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
     if (mob == nullptr || mob->species == nullptr || mob->dead()) return false;
     ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    // Leashable.interact: a click takes the lead off again, and a lead in the hand goes on a creature that takes one.
+    const std::array<double, 3> neck = {mob->x, mob->y + 0.5, mob->z};
+    if (mob->leashed) {
+        mob->leashed = false;
+        if (const auto lead = itemRegistry().find("lead"); lead && !creative()) itemEntities_.spawn(ItemStack(*lead, 1), neck[0], neck[1], neck[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        playWorldSound("item.lead.untied", SoundSource::Neutral, 1.0f, 1.0f, &neck);
+        return true;
+    }
+    if (!held.isEmpty() && held.type().name == "lead" && mobTakesLead(*mob->species)) {
+        mob->leashed = true;
+        useUpOne(held);
+        playWorldSound("item.lead.tied", SoundSource::Neutral, 1.0f, 1.0f, &neck);
+        return true;
+    }
     // NameTagItem.interactLivingEntity: a tag named at an anvil names any mob, which then never despawns. An unnamed tag does nothing.
     if (!held.isEmpty() && held.type().name == "name_tag" && !held.customName.empty()) {
         mob->customName = plainText(held.customName);

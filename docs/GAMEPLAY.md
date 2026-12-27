@@ -54,7 +54,7 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   Villagers and their trades are in the section below.
 - **Between creatures** (`world/mob_goals.cpp`): creepers flee cats, skeletons wolves, villagers the undead and raiders (and go to bed at night); zombies hunt and infect villagers; iron and snow
   golems fight monsters; wild animals hunt and flee one another and tamed wolves fight what their owner hits; endermen carry blocks; zombie villagers can be cured, piglins bartered with and
-  put off with gold; drowning, powder snow and leaving the Nether convert creatures; charged creepers leave heads. Spider and chicken jockeys spawn. **Not done**: leads.
+  put off with gold; drowning, powder snow and leaving the Nether convert creatures; charged creepers leave heads. Spider and chicken jockeys spawn. A lead goes on the creatures that take one, drags them and snaps (`Mobs::tickLead`).
 
 ## Animals: breeding, taming, wool
 

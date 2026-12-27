@@ -79,6 +79,8 @@ struct MobSpecies {
 };
 
 [[nodiscard]] const MobSpecies* mobSpecies(const std::string& id);
+// Mob.canBeLeashed: the creatures a lead goes on: no monster (the game's Enemy) and no villager.
+[[nodiscard]] bool mobTakesLead(const MobSpecies& species);
 [[nodiscard]] const std::vector<MobSpecies>& allMobSpecies();
 
 // ---- what a mob wears and holds (the game's entity equipment) ----
@@ -141,6 +143,7 @@ struct Mob {
     int id = 0;
     int vehicle = 0;       // the mob it rides (a spider or chicken jockey); 0 for none
     bool jockeyed = false;  // carries a rider that says where to go (a chicken under a baby zombie); found again each tick
+    bool leashed = false;   // on a lead (Leashable), held by the player
     const MobSpecies* species = nullptr;
     float width = 0.6f, height = 1.8f;
     double x = 0.0, y = 0.0, z = 0.0;  // the middle of the feet
@@ -434,6 +437,7 @@ private:
 
     void tickMob(Mob& m, const MobTick& in);
     void seatRiders();  // every rider is put on its mount after both have moved
+    void tickLead(Mob& m, const MobTick& in);  // what the lead does to the one on it, and when it snaps
     // The kit a species comes with, put on a mob that has just been spawned (Mob.finalizeSpawn, which rolls it once, at spawn).
     void rollEquipment(Mob& m);
     // A test aid: FALCON_TEST_MOB_PACK puts a row of real mobs in front of the player (world/mob.cpp says how they are placed).

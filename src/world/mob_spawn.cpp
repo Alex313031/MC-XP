@@ -202,6 +202,7 @@ void Mobs::despawn(const MobTick& in) {
     for (Mob& m : mobs_) {
         if (m.dead()) continue;
         if (m.species && (m.species->traits & kMobDragon) != 0) continue;
+        if (m.leashed) continue;  // (Mob.checkDespawn: a leashed one stays)
         const int mcx = chunkOf(fl(m.x));
         const int mcz = chunkOf(fl(m.z));
         if (in.isChunkRendered && !in.isChunkRendered(mcx, mcz)) {

@@ -1966,6 +1966,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.wantsJump = false;
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
+        else if (m.leashed && brain.distSq > 4.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (PathfinderMob: it follows the lead)
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
@@ -2717,6 +2718,7 @@ void Mobs::tick(const MobTick& in) {
         // The Ender Dragon is the boss of the arena: it ticks with its loaded chunk wherever its fight is, as the game's boss keeps to its own chunk ticket.
         if ((m.species->traits & kMobDragon) == 0 && dx * dx + dz * dz > maxTickDist * maxTickDist) continue;
         tickMob(m, in);
+        if (m.leashed) tickLead(m, in);
     }
     seatRiders();
     // LivingEntity.pushEntities and the maxEntityCramming rule: a mob squeezed in with 24 others takes six points now and then.
@@ -2743,6 +2745,30 @@ void Mobs::tick(const MobTick& in) {
     }
     naturalSpawning(in);
     populateChunks(in);
+}
+
+bool mobTakesLead(const MobSpecies& species) {
+    const std::string_view id = species.id;
+    if (species.kind == MobKind::Hostile || (species.traits & (kMobDragon | kMobCrystal)) != 0) return false;
+    return id != "villager" && id != "wandering_trader" && id != "spider" && id != "cave_spider" && id != "enderman" && id != "zombified_piglin" && id != "piglin";
+}
+
+// Leashable.tickLeash: past six blocks the lead drags what is on it towards the holder, past twelve it breaks and is left on the ground.
+void Mobs::tickLead(Mob& m, const MobTick& in) {
+    const double dx = in.player[0] - m.x, dy = in.player[1] - m.y, dz = in.player[2] - m.z;
+    const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (m.dead() || length > 12.0) {
+        m.leashed = false;
+        if (const auto lead = itemRegistry().find("lead"); lead && host_.dropItem) host_.dropItem(ItemStack(*lead, 1), m.x, m.y + 0.5, m.z);
+        if (host_.sound) host_.sound("item.lead.break", m.x, m.y + 0.5, m.z, 1.0f, 1.0f, false);
+        return;
+    }
+    if (length <= 6.0) return;
+    const double nx = dx / length, ny = dy / length, nz = dz / length;
+    m.vx += std::copysign(nx * nx * 0.4, nx);
+    m.vy += std::copysign(ny * ny * 0.4, ny);
+    m.vz += std::copysign(nz * nz * 0.4, nz);
+    m.fallDistance = 0.0;
 }
 
 void Mobs::seatRiders() {
@@ -2912,6 +2938,7 @@ NbtTag Mobs::toNbt() const {
             job.put("lastRestockDay", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestockDay));
             t.put("trader", std::move(job));
         }
+        if (m.leashed) t.put("Leashed", NbtTag::ofBool(true));
         if (m.vehicle != 0) {  // (ids are not kept: the mount is named by its place in this list)
             int place = 0;
             for (const Mob& other : mobs_) {
@@ -2961,6 +2988,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->tamed = t.getBool("Tame");
+            m->leashed = t.getBool("Leashed");
             m->playerCreated = t.getBool("PlayerCreated");
             if (const NbtTag* tags = t.get("Tags"); tags != nullptr) {
                 for (const NbtTag& entry : tags->items) m->tags.insert(entry.text);
