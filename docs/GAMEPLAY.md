@@ -236,7 +236,7 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
 * **Powder snow** (`powder_snow`, `world/powder_snow.hpp`) is not a solid cube — its collision shape is the game's own empty one, so a body that walks
   into it **sinks** — and inside it a player **freezes**: `Entity.freezeTime` climbs a tick at a time, and at **140 ticks (seven seconds)** the body is
   frozen and takes **1 point of damage every 40 ticks (two seconds)** from then on, while the game rule **`freeze_damage`** is on (a hit's armor
-  counts). Out of the snow the cold runs off two a tick. The **leather boots** of `#minecraft:freeze_immune_wearables` keep the cold off *and* hold the
+  counts). Out of the snow the cold runs off two a tick. Any leather armour (`#minecraft:freeze_immune_wearables`) keeps the cold off, and the **leather boots** hold the
   player **on top of** the block instead of letting them sink (`PowderSnowBlock.getCollisionShape` for an entity that can walk on it). Powder snow also
   **puts a burning player out**. An empty bucket **picks the block up** into a `powder_snow_bucket`. The frost creeps over the screen as the cold builds, and a frozen player's hearts turn to ice. **Not done**: powder snow melting near a light or leaving a bucket of it behind as a block of the same, mobs freezing (Falcon's mobs
   have no `freezeTime`), and a mob in the freeze-immune boots walking on top.
