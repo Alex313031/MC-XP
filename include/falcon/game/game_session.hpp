@@ -162,6 +162,10 @@ public:
     // take it for the order the game lists enchantments in; without it they are listed by id.
     [[nodiscard]] const EnchantmentRegistry* loadedEnchantments() const { return enchantments_.get(); }
     [[nodiscard]] bool consumeContainerOpen() { return std::exchange(containerOpenRequested_, false); }
+    bool openRiddenInventory();  // the inventory key on a tamed mount opens its window instead of the player's own
+    [[nodiscard]] bool consumeHorseOpen() { return std::exchange(horseOpenRequested_, false); }
+    [[nodiscard]] HorseMenu* horseMenu() { return horseMenu_.get(); }
+    [[nodiscard]] const std::string& horseMenuTitle() const { return horseMenuTitle_; }
     [[nodiscard]] bool consumeContainerClose() { return std::exchange(containerCloseRequested_, false); }
     // A window of this world asks to be shut (the beacon's cancel button): the main loop closes it as it does when a server closes one.
     void requestContainerClose() { containerCloseRequested_ = true; }
@@ -614,10 +618,6 @@ private:
     bool saddleMob(int mobId, bool offhand);      // a saddle put on an animal, or shorn off it
     // The window of a horse, a donkey, a mule or a llama (HorseInventoryMenu).
     void openHorseInventory(int mobId);
-    bool openRiddenInventory();  // the inventory key on a tamed mount opens its window instead of the player's own
-    [[nodiscard]] bool consumeHorseOpen() { return std::exchange(horseOpenRequested_, false); }
-    [[nodiscard]] HorseMenu* horseMenu() { return horseMenu_.get(); }
-    [[nodiscard]] const std::string& horseMenuTitle() const { return horseMenuTitle_; }
     void syncHorseMenu();   // what was moved in the window goes onto the animal
     void tickHorseMenu();   // the window shuts when the animal dies or is too far
     std::unique_ptr<HorseMenu> horseMenu_;
