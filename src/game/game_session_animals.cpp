@@ -28,6 +28,19 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (held.isEmpty()) held = ItemStack();
         return true;
     }
+    // Creeper.mobInteract: flint and steel or a fire charge lights the fuse, and nothing puts it out again.
+    if (std::string_view(mob->species->id) == "creeper" && !held.isEmpty() && (held.type().name == "flint_and_steel" || held.type().name == "fire_charge")) {
+        mob->ignited = true;
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        const bool steel = held.type().name == "flint_and_steel";
+        playWorldSound(steel ? "item.flintandsteel.use" : "item.firecharge.use", SoundSource::Hostile, 1.0f, 1.0f, &at);
+        if (!creative()) {
+            if (steel) damageHeldTool(1);
+            else held.shrink(1);
+            if (held.isEmpty()) held = ItemStack();
+        }
+        return true;
+    }
     // Piglin.mobInteract: an ingot handed to a grown piglin that is not already looking at one, or angry.
     if (std::string_view(mob->species->id) == "piglin" && !held.isEmpty() && held.type().name == "gold_ingot") {
         if (mob->baby() || mob->stateTicks > 0 || mob->angry > 0) return false;
