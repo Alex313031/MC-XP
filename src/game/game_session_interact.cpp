@@ -221,8 +221,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         const float chance = compostChance(item);
         if (chance > 0.0f && level < 7) {
             const bool added = level == 0 || randomFloat() < chance;
-            // (The game waits a second before a seventh layer is ready to take out; here it is ready at once.)
-            if (added) setBlock(x, y, z, registry_->with(clicked, "level", std::to_string(level + 1 == 7 ? 8 : level + 1)));
+            if (added) setBlock(x, y, z, registry_->with(clicked, "level", std::to_string(level + 1)));  // (the seventh turns ready a second on)
             sound(added ? "block.composter.fill_success" : "block.composter.fill");
             for (int i = 0; i < 10; ++i) {  // (ComposterBlock.handleFill)
                 particles_.spawnNamed("composter", x + 0.13125 + 0.7375 * randomFloat(), y + 0.125 * (level + 1) + 0.04 + randomFloat() * 0.8,

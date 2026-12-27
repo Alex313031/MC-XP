@@ -102,6 +102,7 @@ void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& a
     const std::string& name = registry_.type(b).name;
     if (name == "frosted_ice") schedule(x, y, z, 60 + nextInt(61));
     else if (name == "sponge") schedule(x, y, z, 1);
+    else if (name == "composter" && registry_.get(b, "level") == "7") schedule(x, y, z, 20);
     else if (livingCoral(name) && !wetAround(x, y, z, b, at)) schedule(x, y, z, 60 + nextInt(40));
 }
 
@@ -109,6 +110,11 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
     const std::string& name = registry_.type(b).name;
     if (name == "frosted_ice") {
         frostedIceTick(x, y, z, b);
+        return;
+    }
+    if (name == "composter" && registry_.get(b, "level") == "7") {  // ComposterBlock.tick: a second after the seventh layer it is ready
+        if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "level", "8"));
+        if (host_.sound) host_.sound("block.composter.ready", 1.0f, 1.0f, x + 0.5, y + 0.5, z + 0.5);
         return;
     }
     if (name == "sponge") {
