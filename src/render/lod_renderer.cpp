@@ -401,6 +401,22 @@ const worldgen::LodChunkSummary* snapshotAt(const worldgen::LodSummaryPtr* chunk
     return chunks[static_cast<std::size_t>(dx + side * dz)].get();
 }
 
+// The block light on a column of the world: its chunk's own, and what comes over the edge from the four chunks beside it (a summary made
+// without the light engine only knows the lamps of its own chunk, which would leave a square edge to their light).
+int blockLightAt(const worldgen::LodSummaryPtr* chunks, int side, int baseChunkX, int baseChunkZ, int wx, int wz) {
+    const int cx = wx >> 4, cz = wz >> 4, x = wx & 15, z = wz & 15;
+    int best = 0;
+    const auto take = [&](int chunkX, int chunkZ, int atX, int atZ, int away) {
+        if (const worldgen::LodChunkSummary* s = snapshotAt(chunks, side, baseChunkX, baseChunkZ, chunkX, chunkZ)) best = std::max(best, s->at(atX, atZ).block - away);
+    };
+    take(cx, cz, x, z, 0);
+    take(cx - 1, cz, 15, z, x + 1);
+    take(cx + 1, cz, 0, z, 16 - x);
+    take(cx, cz - 1, x, 15, z + 1);
+    take(cx, cz + 1, x, 0, 16 - z);
+    return best;
+}
+
 // A building's column set on the predicted ground under it: the chunk was never made, so its summary has the structure and nothing else.
 // What the structure has below that ground (a mineshaft, a cellar) stays hidden in it.
 void standOnGround(worldgen::LodColumn& slot, const worldgen::LodColumn& building) {
@@ -1897,6 +1913,23 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                                 else if (slot.canopy == 0 && depth > 0 && slot.height - depth > ground + 2) bottom = slot.height - depth;
                                 slot.bottom = static_cast<std::int16_t>(std::clamp(bottom, 0, std::max(0, slot.height - 1)));
                             }
+                        }
+                    }
+                    // Lamps and lava at night. A wide cell takes the mean of 4 x 4 places in it: one place alone would hit or miss a torch by chance.
+                    const int samples = build->cell >= 4 ? 4 : 1, step = build->cell / samples;
+                    for (int gj = first; gj < last; ++gj) {
+                        for (int gi = 0; gi < gridSide; ++gi) {
+                            int sum = 0;
+                            for (int b = 0; b < samples; ++b) {
+                                for (int a = 0; a < samples; ++a) {
+                                    const int wx = build->originX + (gi - 1) * build->cell + a * step + step / 2;
+                                    const int wz = build->originZ + (gj - 1) * build->cell + b * step + step / 2;
+                                    sum += blockLightAt(build->real.data(), build->realSide, build->baseChunkX, build->baseChunkZ, wx, wz);
+                                }
+                            }
+                            if (sum == 0) continue;
+                            worldgen::LodColumn& slot = build->grid.columns[static_cast<std::size_t>(gj) * static_cast<std::size_t>(gridSide) + static_cast<std::size_t>(gi)];
+                            slot.block = static_cast<std::uint8_t>((sum + samples * samples / 2) / (samples * samples));
                         }
                     }
                 }

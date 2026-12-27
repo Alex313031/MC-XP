@@ -105,7 +105,8 @@ struct LodRealSnapshot {
 };
 
 // Scans one generated chunk's immutable sections and biome grid. Thread-safe (the sections are shared and immutable).
-// The light is left at full sky; WorldRenderer fills it in when the light engine has run.
+// The sky light is left full and the block light is that of the chunk's own lamps under the open sky; WorldRenderer
+// puts the light engine's levels in when it has run.
 [[nodiscard]] LodChunkSummary buildLodChunkSummary(const Chunk& chunk, ChunkPos pos, std::uint32_t version);
 
 }  // namespace falcon::worldgen

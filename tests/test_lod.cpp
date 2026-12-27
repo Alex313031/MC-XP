@@ -566,6 +566,29 @@ void testRealChunkSummary() {
     std::printf("real chunk summary: %.3f ms/chunk (synthetic, one core)\n", ms);
 }
 
+// The block light a summary works out by itself, for chunks the light engine never lit: lamps under the open sky only.
+void testLampLight() {
+    const auto& registry = falcon::blockRegistry();
+    const falcon::Block stone = *registry.find("stone");
+    const falcon::Block torch = *registry.find("torch");
+    const falcon::Block glowstone = *registry.find("glowstone");
+
+    falcon::Chunk chunk;
+    for (int z = 0; z < 16; ++z) {
+        for (int x = 0; x < 16; ++x) setBlockIn(chunk, x, 64, z, stone);
+    }
+    setBlockIn(chunk, 3, 65, 3, torch);       // on the ground
+    setBlockIn(chunk, 12, 40, 12, glowstone);  // underground: its light must not come up through the stone
+    auto biomes = std::make_shared<falcon::BiomeGrid>();
+    biomes->ids.fill(0);
+    chunk.biomes = biomes;
+
+    const auto summary = falcon::worldgen::buildLodChunkSummary(chunk, {0, 0}, 1);
+    CHECK(summary.at(3, 3).block == 14);
+    CHECK(summary.at(7, 3).block == 10);
+    CHECK(summary.at(12, 12).block == 0);
+}
+
 // How the run walk may end, and what the last run is then drawn as. Only a run still going at the depth limit is the
 // material the wall stands in (the mesher draws it to the bottom). A walk that ran out of its 6 runs stopped in the
 // middle of the profile — the run it stopped on (an ore, a thin layer) says nothing about 30 blocks lower — and a walk
@@ -875,6 +898,7 @@ int main() {
     testQuadsGroupedByFace();
     testRealChunkSummary();
     testBandEnding();
+    testLampLight();
     testLodStore();
     testHybridCosts();
     testVertexLights();

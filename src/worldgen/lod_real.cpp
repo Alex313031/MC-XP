@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -80,6 +81,12 @@ LodChunkSummary buildLodChunkSummary(const Chunk& chunk, ChunkPos pos, std::uint
     out.pos = pos;
     out.version = version;
     const BlockRegistry& registry = blockRegistry();
+    // The lamps open to the sky: what the walk down to each surface passes (a torch, a lantern), and a surface that
+    // glows itself (lava, glowstone). One under a roof or underground is left out, so it cannot shine through.
+    struct Lamp {
+        int x, y, z, level;
+    };
+    std::vector<Lamp> lamps;
 
     const auto blockAt = [&](int x, int y, int z) -> Block {
         if (y < kMinY || y >= kMaxY) return Block::Air;
@@ -105,6 +112,7 @@ LodChunkSummary buildLodChunkSummary(const Chunk& chunk, ChunkPos pos, std::uint
                     const Block b = section->at(x, ly, z);
                     const StateInfo& info = registry.state(b);
                     if (info.has(kStateAir)) continue;
+                    if (info.emission > 0) lamps.push_back(Lamp{x, y, z, info.emission});
                     const std::uint8_t klasses = blockClass(registry, b);
                     if ((klasses & kClassSurface) == 0) continue;  // a plant, a torch, a fence: not the ground
                     const std::string& name = registry.type(b).name;
@@ -210,6 +218,22 @@ LodChunkSummary buildLodChunkSummary(const Chunk& chunk, ChunkPos pos, std::uint
                     column.flags |= static_cast<std::uint8_t>(LodRealFlag::BareSnow);
             }
             out.columns[static_cast<std::size_t>(z * kLodRealWidth + x)] = column;
+        }
+    }
+    // Their light on every column, as far as the game carries it (one level a block). The light engine's own levels
+    // replace this for a chunk it has lit; a chunk made only for the LODs, or a building seen from far off, has no other.
+    // A column with nothing in it (round a building) is given the light of a lamp a block over its ground.
+    if (!lamps.empty()) {
+        for (int z = 0; z < kLodRealWidth; ++z) {
+            for (int x = 0; x < kLodRealWidth; ++x) {
+                LodRealColumn& column = out.columns[static_cast<std::size_t>(z * kLodRealWidth + x)];
+                int best = 0;
+                for (const Lamp& lamp : lamps) {
+                    const int up = column.topBlock == 0 ? 1 : std::abs(lamp.y - (column.topY + 1));
+                    best = std::max(best, lamp.level - std::abs(lamp.x - x) - std::abs(lamp.z - z) - up);
+                }
+                column.block = static_cast<std::uint8_t>(best);
+            }
         }
     }
     return out;
