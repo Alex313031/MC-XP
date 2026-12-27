@@ -214,6 +214,7 @@ struct Mob {
     int air = 300;          // ticks a water animal lasts out of water
     int variant = 0;        // which of its species' looks (an axolotl's colour, a frog's climate)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
+    int conversion = 0;     // ticks into turning into something else (ConversionTracker); a zombie villager being cured counts down
     float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take

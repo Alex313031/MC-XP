@@ -1896,6 +1896,35 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 }
             }
         }
+        // Zombie.tick, Skeleton.tick, AbstractPiglin and Hoglin.customServerAiStep: the places that turn one creature into another. A zombie held under
+        // water drowns into one (600 ticks and 300 more), a husk loses its sand first, a skeleton in powder snow freezes into a stray, and what lives
+        // in the Nether rots outside it.
+        {
+            const std::string_view id = m.species->id;
+            const char* into = nullptr;
+            const char* sound = nullptr;
+            int need = 0;
+            if ((id == "zombie" || id == "husk") && registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
+                into = id == "husk" ? "zombie" : "drowned";
+                sound = id == "husk" ? "entity.husk.converted_to_zombie" : "entity.zombie.converted_to_drowned";
+                need = 900;
+            } else if (id == "skeleton" && std::string_view(registry.type(atBody).name) == "powder_snow") {
+                into = "stray";
+                sound = "entity.skeleton.converted_to_stray";
+                need = 440;
+            } else if (in.dimension != 1 && (id == "piglin" || id == "piglin_brute" || id == "hoglin")) {
+                into = id == "hoglin" ? "zoglin" : "zombified_piglin";
+                sound = id == "hoglin" ? "entity.hoglin.converted_to_zombified" : "entity.piglin.converted_to_zombified";
+                need = 300;
+            }
+            if (into == nullptr) {
+                m.conversion = 0;
+            } else if (++m.conversion >= need) {
+                m.conversion = 0;
+                if (host_.sound) host_.sound(sound, m.x, m.y + 0.5, m.z, 2.0f, 1.0f, true);
+                convert(m, into);
+            }
+        }
         // (Every blow the world itself deals goes through the armour: `#minecraft:bypasses_armor` holds in_fire, on_fire, lava, fall and the void, and
         // an enderman's water is the game's magic, which armour does not stop either. Only what a player, a mob or an explosion does is absorbed.)
         const bool fireImmune = (sp.traits & kMobFireImmune) != 0;
@@ -2517,6 +2546,7 @@ NbtTag Mobs::toNbt() const {
         if (m.stateTicks != 0) t.put("StateTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.stateTicks));
         if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
+        if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
         t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
         // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
         // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
@@ -2618,6 +2648,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             if ((m->species->traits & kMobCube) != 0) setCubeSize(*m, static_cast<int>(t.getInt("Size", m->size)));
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
             m->burn = static_cast<int>(t.getInt("burn"));
+            m->conversion = static_cast<int>(t.getInt("ConversionTime"));
             m->variant = static_cast<int>(t.getInt("Variant"));
             m->stateTicks = static_cast<int>(t.getInt("StateTicks"));
             m->angry = static_cast<int>(t.getInt("angry"));
