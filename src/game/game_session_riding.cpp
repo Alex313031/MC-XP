@@ -35,8 +35,13 @@ std::array<double, 3> seatOf(const Mob& m) {
 
 bool GameSession::interactMount(int mobId, bool offhand) {
     Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
-    if (mob == nullptr || mob->dead() || mob->baby() || mob->mount.ridden || !isHorseKind(mob->species->id)) return false;
+    if (mob == nullptr || mob->dead() || mob->baby() || mob->mount.ridden) return false;
     ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (!isHorseKind(mob->species->id)) {  // Pig.mobInteract, Strider.mobInteract: a saddled one carries whoever does not sneak
+        if (!mob->mount.saddled || player_.sneaking) return false;
+        boardMob(mobId);
+        return true;
+    }
     if (saddleMob(mobId, offhand)) return true;
     if (!held.isEmpty() && !mob->tamed) {  // AbstractHorse.makeMad: an untamed one will not have things held at it
         const std::array<double, 3> where = {mob->x, mob->y + 1.0, mob->z};
@@ -150,7 +155,9 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
         return;
     }
     // AbstractHorse.getRiddenInput: half as fast sideways, a quarter backwards. Without a saddle the rider has no say in it.
-    mob->mount.steered = isHorseKind(mob->species->id) && mob->mount.saddled;
+    const std::string_view stick = steeringItem(mob->species->id);
+    const auto holds = [stick](const ItemStack& stack) { return !stack.isEmpty() && std::string_view(stack.type().name) == stick; };
+    mob->mount.steered = mob->mount.saddled && (stick.empty() ? isHorseKind(mob->species->id) : holds(inventory_.selectedItem()) || holds(inventory_.offhand()));
     mob->mount.sideways = 0.5f * 0.98f * static_cast<float>((input.left ? 1 : 0) - (input.right ? 1 : 0));
     mob->mount.ahead = 0.98f * static_cast<float>((input.forward ? 1 : 0) - (input.backward ? 1 : 0));
     if (mob->mount.ahead <= 0.0f) mob->mount.ahead *= 0.25f;
@@ -172,6 +179,22 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
         }
     }
     jumpRidingHeld_ = input.jump;
+}
+
+bool GameSession::boostMount(bool offhand) {
+    Mob* mob = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (mob == nullptr || held.isEmpty() || !mob->mount.saddled) return false;
+    const std::string_view stick = steeringItem(mob->species->id);
+    if (stick.empty() || std::string_view(held.type().name) != stick || !startBoost(mob->mount, randomFloat())) return false;
+    if (!creative() && held.isDamageable()) {  // consumeItemDamage: 7 for a pig, 1 for a strider; a stick worn through is a fishing rod again
+        held.damage += std::string_view(mob->species->id) == "pig" ? 7 : 1;
+        if (held.damage >= held.maxDamage()) {
+            const auto rod = itemRegistry().find("fishing_rod");
+            held = rod ? ItemStack(*rod, 1) : ItemStack();
+        }
+    }
+    return true;
 }
 
 bool GameSession::showsJumpBar() const {

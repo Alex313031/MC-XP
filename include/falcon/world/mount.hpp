@@ -20,6 +20,7 @@ struct MountState {
     float ahead = 0.0f;
     float riderYaw = 0.0f, riderPitch = 0.0f;
     float jumpPending = 0.0f;   // AbstractHorse.playerJumpPendingScale: the jump asked for and not yet made, 0..1
+    int boostTime = 0, boostTotal = 0;  // ItemBasedSteering: a pig's or a strider's burst of speed; no boost while the total is 0
     float landedFall = 0.0f;    // how far the fall that has just ended was, for the rider to take their share of; 0 when none
 };
 
@@ -36,6 +37,13 @@ struct MountState {
 [[nodiscard]] bool takesSaddle(std::string_view species);
 // The equipment slot's own rule (AbstractHorse.canUseSlot, Pig's): grown, and for a horse tamed.
 [[nodiscard]] bool canSaddle(const Mob& m);
+// What has to be in the rider's hand to steer it: a carrot on a stick for a pig, a warped fungus on one for a strider; "" for a horse, whose reins
+// need only the saddle.
+[[nodiscard]] std::string_view steeringItem(std::string_view species);
+// ItemBasedSteering.boost: a burst of 140 to 980 ticks, unless one is running. `draw` is 0..1.
+bool startBoost(MountState& mount, float draw);
+// ItemBasedSteering.boostFactor: the burst rises and falls as a half wave, up to 2.15 times the speed.
+[[nodiscard]] float boostFactor(const MountState& mount);
 // What the animal does this tick under a rider who has the reins (tickRidden): it faces where they look.
 void steerMount(Mob& m);
 // The step_height attribute: a block for horses and striders, the usual 0.6 for anything else.

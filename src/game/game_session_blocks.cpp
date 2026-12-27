@@ -634,6 +634,11 @@ void GameSession::interact(double dt, bool active) {
         }
     }
     if (info_.gameType >= 2) return;
+    if (!remote_ && use && placeCooldown_ <= 0.0 && ridingMobId_ >= 0 && boostMount(useOffHand)) {  // (the stick in the hand urges the mount on)
+        placeCooldown_ = kPlaceDelay;
+        swingArm(useOffHand);
+        return;
+    }
     if (!remote_ && use && placeCooldown_ <= 0.0 && !ridingLocalBoat() && !ridingLocalMinecart() && ridingMobId_ < 0) {
         // Mob.interact: a villager under the crosshair, nearer than the block behind it, opens its trades (Villager.mobInteract). Its own box is
         // what the line has to meet, so a click on the chest behind it is still the chest's.

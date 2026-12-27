@@ -23,12 +23,38 @@ bool canSaddle(const Mob& m) {
     return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() && (!isHorseKind(m.species->id) || m.tamed);
 }
 
+std::string_view steeringItem(std::string_view species) {
+    if (species == "pig") return "carrot_on_a_stick";
+    if (species == "strider") return "warped_fungus_on_a_stick";
+    return {};
+}
+
+bool startBoost(MountState& mount, float draw) {
+    if (mount.boostTotal > 0) return false;
+    mount.boostTime = 0;
+    mount.boostTotal = std::min(980, 140 + static_cast<int>(draw * 841.0f));
+    return true;
+}
+
+float boostFactor(const MountState& mount) {
+    if (mount.boostTotal <= 0) return 1.0f;
+    return 1.0f + 1.15f * std::sin(static_cast<float>(mount.boostTime) / static_cast<float>(mount.boostTotal) * 3.14159265f);
+}
+
 void steerMount(Mob& m) {
     m.yaw = m.mount.riderYaw;  // AbstractHorse.getRiddenRotation: the body and head turn with the rider, the pitch by half
     m.headYaw = 0.0f;
     m.headPitch = m.mount.riderPitch * 0.5f;
     m.moveSpeed = m.mount.ahead != 0.0f || m.mount.sideways != 0.0f ? 1.0f : 0.0f;
     m.path.clear();
+    if (m.mount.boostTotal > 0 && ++m.mount.boostTime > m.mount.boostTotal) m.mount.boostTotal = 0;
+    // Pig.getRiddenInput and getRiddenSpeed: straight ahead whatever the keys say, at 0.225 of its own speed (Strider: 0.55 of 0.175).
+    const std::string_view species = m.species->id;
+    if (species == "pig" || species == "strider") {
+        m.mount.ahead = 1.0f;
+        m.mount.sideways = 0.0f;
+        m.moveSpeed = boostFactor(m.mount) * (species == "pig" ? 0.225f : 0.55f * 0.175f / m.species->speed);
+    }
 }
 
 double mountStepHeight(std::string_view species) { return isHorseKind(species) || species == "strider" ? 1.0 : 0.6; }

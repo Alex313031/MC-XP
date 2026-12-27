@@ -611,6 +611,7 @@ private:
     // ---- riding an animal (game_session_riding.cpp) ----
     bool interactMount(int mobId, bool offhand);  // a hand on a horse, a donkey, a mule or a llama: gets on it
     bool saddleMob(int mobId, bool offhand);      // a saddle put on an animal, or shorn off it
+    bool boostMount(bool offhand);                // FoodOnAStickItem.use: a ridden pig or strider is urged on
     void boardMob(int mobId);
     void dismountMob();
     void tickRidingMob(const PlayerInput& input);
