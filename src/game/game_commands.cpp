@@ -1219,15 +1219,24 @@ void CommandRunner::cloneBlocks() {
     const bool move = has("move");
     int changed = 0;
     s.renderer_.beginBatch();
+    const auto copied = [&](Block b) { return !(masked && s.registry_->isAir(b)) && !(filtered && !matches(b, filter)); };
+    // CloneCommands empties everything it moves before it places anything: clearing as it went would erase copies that landed on the source.
+    if (move) {
+        i = 0;
+        for (int y = y0; y <= y1; ++y) {
+            for (int z = z0; z <= z1; ++z) {
+                for (int x = x0; x <= x1; ++x) {
+                    if (copied(source[i++])) s.setBlock(x, y, z, Block::Air);
+                }
+            }
+        }
+    }
     i = 0;
     for (int y = y0; y <= y1; ++y) {
         for (int z = z0; z <= z1; ++z) {
             for (int x = x0; x <= x1; ++x) {
                 const Block old = source[i++];
-                if (masked && s.registry_->isAir(old)) continue;
-                if (filtered && !matches(old, filter)) continue;
-                if (s.setBlock(x + dx, y + dy, z + dz, old)) ++changed;
-                if (move) s.setBlock(x, y, z, Block::Air);
+                if (copied(old) && s.setBlock(x + dx, y + dy, z + dz, old)) ++changed;
             }
         }
     }
