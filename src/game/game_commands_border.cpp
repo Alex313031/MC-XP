@@ -1,5 +1,4 @@
-// The world border: /worldborder (WorldBorderCommand) and what the border does to the player (WorldBorder, LivingEntity.baseTick). The wall itself
-// is not drawn.
+// The world border: /worldborder (WorldBorderCommand), what the border does to the player (WorldBorder, LivingEntity.baseTick), and its wall.
 
 #include "command_runner.hpp"
 
@@ -57,6 +56,54 @@ void GameSession::tickBorder() {
         const double amount = std::max(1.0, std::floor(-beyond * border_.damagePerBlock));
         hurt(static_cast<float>(amount), false, true, DamageKind::Generic, "outsideBorder");
     }
+}
+
+// WorldBorderRenderer: a wall of the forcefield picture where the edge is within the render distance, stronger the nearer it is (blue while it
+// stands, red while it closes in, green while it grows), in tiles two blocks square that drift down it.
+void GameSession::renderWorldBorder(const std::array<double, 3>& camPos) {
+    if (remote_ || !mobs_) return;
+    const double half = border_.sizeAt(gameTime_) * 0.5;
+    const double minX = border_.x - half, maxX = border_.x + half, minZ = border_.z - half, maxZ = border_.z + half;
+    const double reach = static_cast<double>(renderDistance()) * 16.0;
+    const double nearest = std::max(0.0, std::min({std::abs(camPos[0] - minX), std::abs(maxX - camPos[0]), std::abs(camPos[2] - minZ), std::abs(maxZ - camPos[2])}));
+    if (nearest >= reach) return;
+    const bool moving = gameTime_ < border_.endTick && border_.from != border_.to;
+    const int rgb = !moving ? 0x20A0FF : border_.to > border_.from ? 0x40FF80 : 0xFF3030;
+    const float strength = static_cast<float>(std::pow(1.0 - nearest / reach, 4.0));
+    const std::array<float, 3> colour = {strength * static_cast<float>((rgb >> 16) & 255) / 255.0f, strength * static_cast<float>((rgb >> 8) & 255) / 255.0f,
+                                         strength * static_cast<float>(rgb & 255) / 255.0f};
+    constexpr double kTile = 2.0, kSpan = 48.0;  // (a tile's side, and how far to each side of the camera the wall is built)
+    const double drift = std::fmod((static_cast<double>(gameTime_) + partialTick_) / 60.0, 1.0) * kTile;
+    const double bottom = std::floor((camPos[1] - kSpan) / kTile) * kTile - drift;
+    std::vector<std::array<float, 5>> corners;
+    // One wall: the plane `axis` (0: x, 2: z) = `at`, running along the other from `from` to `to`.
+    const auto wall = [&](int axis, double at, double from, double to) {
+        const int other = 2 - axis;
+        if (std::abs(camPos[static_cast<std::size_t>(axis)] - at) >= reach) return;
+        const double start = std::max(from, std::floor((camPos[static_cast<std::size_t>(other)] - kSpan) / kTile) * kTile);
+        const double end = std::min(to, camPos[static_cast<std::size_t>(other)] + kSpan);
+        for (double a = start; a < end; a += kTile) {
+            const double b = std::min(a + kTile, end);
+            const float u = static_cast<float>((b - a) / kTile);
+            for (double y = bottom; y < camPos[1] + kSpan; y += kTile) {
+                const auto corner = [&](double along, double up, float cu, float cv) {
+                    std::array<double, 3> p = {0.0, up, 0.0};
+                    p[static_cast<std::size_t>(axis)] = at;
+                    p[static_cast<std::size_t>(other)] = along;
+                    corners.push_back({static_cast<float>(p[0] - camPos[0]), static_cast<float>(p[1] - camPos[1]), static_cast<float>(p[2] - camPos[2]), cu, cv});
+                };
+                corner(a, y + kTile, 0.0f, 0.0f);
+                corner(b, y + kTile, u, 0.0f);
+                corner(b, y, u, 1.0f);
+                corner(a, y, 0.0f, 1.0f);
+            }
+        }
+    };
+    wall(0, minX, minZ, maxZ);
+    wall(0, maxX, minZ, maxZ);
+    wall(2, minZ, minX, maxX);
+    wall(2, maxZ, minX, maxX);
+    mobs_->renderBorderWall(renderer_.viewProjection(), corners, colour);
 }
 
 void CommandRunner::worldBorderCommand() {

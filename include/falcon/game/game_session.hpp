@@ -862,6 +862,7 @@ private:
         int warningBlocks = 5, warningTime = 300;
         [[nodiscard]] double sizeAt(long long tick) const;
     };
+    void renderWorldBorder(const std::array<double, 3>& camPos);
     void tickBorder();
     void tickFunctions();
     void updateObjectives();  // the criteria that count by themselves

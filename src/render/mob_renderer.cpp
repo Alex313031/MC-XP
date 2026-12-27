@@ -907,6 +907,45 @@ void MobRenderer::renderCampfireItem(const Matrix4f& viewProj, const std::array<
     gl::BindVertexArray(0);
 }
 
+void MobRenderer::renderBorderWall(const Matrix4f& viewProj, const std::vector<std::array<float, 5>>& corners, const std::array<float, 3>& colour) {
+    if (!forcefieldTried_) {
+        forcefieldTried_ = true;
+        const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/misc/forcefield.png"));
+        if (const auto image = bytes ? decodePng(*bytes) : std::nullopt) forcefieldTexture_ = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+    }
+    if (!forcefieldTexture_ || corners.size() < 4) return;
+    std::vector<Vertex> list;
+    list.reserve(corners.size() / 4 * 6);
+    for (std::size_t i = 0; i + 3 < corners.size(); i += 4) {
+        Vertex v[4];
+        for (std::size_t k = 0; k < 4; ++k) v[k] = {corners[i + k][0], corners[i + k][1], corners[i + k][2], corners[i + k][3], corners[i + k][4], 1.0f};
+        list.insert(list.end(), {v[0], v[1], v[2], v[0], v[2], v[3]});
+    }
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Enable(gl::BLEND);
+    gl::BlendFuncSeparate(gl::ONE, gl::ONE, gl::ZERO, gl::ONE);
+    gl::DepthMask(gl::FALSE_);
+    shader_.use();
+    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+    gl::Uniform3f(uLight_, 1.0f, 1.0f, 1.0f);
+    gl::Uniform1i(uSkin_, 0);
+    gl::Uniform3f(uTint_, colour[0], colour[1], colour[2]);
+    gl::Uniform1f(uHurt_, 0.0f);
+    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
+    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, 1.0e9f, 1.0e9f);
+    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, 1.0e9f, 1.0e9f);
+    gl::BindVertexArray(vao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    forcefieldTexture_->bind(0);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
+    gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
+    gl::BindVertexArray(0);
+    gl::DepthMask(1);
+    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+    gl::Disable(gl::BLEND);
+}
+
 void MobRenderer::renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position,
                                  float yaw, const std::array<float, 3>& light) {
     const auto textureOf = [&](const std::string& file) -> Texture2D* {

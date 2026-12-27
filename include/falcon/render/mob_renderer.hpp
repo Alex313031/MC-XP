@@ -113,6 +113,9 @@ public:
     // `cell`. `facing` is the campfire's own (0 south, 1 west, 2 north, 3 east) and `slot` which of its four places it is.
     void renderCampfireItem(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<int, 3>& cell, int facing, int slot, const Texture2D& icon,
                             const std::array<float, 3>& light);
+    // The wall of the world border (WorldBorderRenderer): the game's forcefield picture, added onto what is behind it. `corners` are
+    // x, y, z (relative to the camera), u, v, four to a tile; `colour` is already faded by the distance.
+    void renderBorderWall(const Matrix4f& viewProj, const std::vector<std::array<float, 5>>& corners, const std::array<float, 3>& colour);
     // A painting: the picture ("kebab": textures/painting/kebab.png) on a square of widthBlocks x heightBlocks, its middle at `position`, facing `yaw` (0 is south).
     void renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position, float yaw,
                         const std::array<float, 3>& light);
@@ -182,6 +185,8 @@ private:
     std::map<std::string, std::unique_ptr<Texture2D>> paintingTextures_;  // by file name; null for one the game does not have
     std::array<std::unique_ptr<Texture2D>, 2> fireTextures_;              // the game's two fire pictures (block/fire_0 and block/fire_1): the flames of a burning mob
     bool fireTried_ = false;
+    std::unique_ptr<Texture2D> forcefieldTexture_;  // misc/forcefield, the world border's wall
+    bool forcefieldTried_ = false;
     std::unique_ptr<Texture2D> hookTexture_;  // a white pixel, for the bobber's and the line's faces (they are coloured by uTint, not by a picture)
     std::unique_ptr<Texture2D> orbTexture_;   // the game's textures/entity/experience/experience_orb.png: sixteen pictures of one orb
     bool orbTried_ = false;
