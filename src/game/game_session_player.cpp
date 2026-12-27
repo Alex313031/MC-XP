@@ -92,6 +92,9 @@ void GameSession::tickPlayer(double seconds, bool steering) {
     // client_tick_end, which goes out after every tick here).
     for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
         if (remote_) remote_->releaseActions();  // (what the clicks and keys since the last tick sent: before this tick's movement)
+        // ItemInHandRenderer.tick belongs to the game tick: its two heights are drawn between on that tick's partialTick_. A second accumulator of its own
+        // (tickHud) fell out of step on a server, which ticks the player while the world loads, and the hand then jumped back and forth whenever it moved.
+        hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
         playerAgeTicks_ += 1.0;
         for (int slot = 0; slot < inventory_.size(); ++slot) {
             ItemStack& stack = inventory_.item(slot);
@@ -569,7 +572,6 @@ void GameSession::tickHud(double seconds) {
     hudTickAccumulator_ -= due * kTickSeconds;
     for (int i = 0; i < std::min(due, kMaxTicksPerFrame); ++i) {
         highlight_.tick(inventory_.selectedItem(), services_.options.notificationDisplayTime);
-        hand_.tick(inventory_.selectedItem(), inventory_.offhand(), player_.yaw, player_.pitch);
         chat_.tick();  // ages chat messages for the fade
     }
 }
