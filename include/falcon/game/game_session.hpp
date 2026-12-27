@@ -843,6 +843,7 @@ private:
     void tickFreezing();
     void tickBlockHarm();  // cactus, magma, lit campfires and berry bushes hurt what touches them
     void lightRedstoneOre(int x, int y, int z);  // a touched or trodden redstone ore glows
+    void breakExtras(Block broken, int x, int y, int z);  // what mining a block gives besides its loot: experience, silverfish
     void tickMobs();
     // ---- buckets and what the fluids do to each other (game_session_buckets.cpp)
     bool useBucket(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand = false);

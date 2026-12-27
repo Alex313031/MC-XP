@@ -11,6 +11,7 @@
 #include "falcon/world/cauldron.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/redstone.hpp"
+#include "falcon/world/mob.hpp"
 
 #include <algorithm>
 #include <array>
@@ -374,6 +375,31 @@ void GameSession::lightRedstoneOre(int x, int y, int z) {
     if (remote_ || (name != "redstone_ore" && name != "deepslate_redstone_ore") || registry_->get(ore, "lit") == "true") return;
     setBlock(x, y, z, registry_->with(ore, "lit", "true"));
     sparkleFaces("dust", x, y, z);
+}
+
+// Block.spawnAfterBreak: ores, sculk and spawners pay experience for the right tool without silk touch (DropExperienceBlock's ranges),
+// and an infested block lets its silverfish out.
+void GameSession::breakExtras(Block broken, int x, int y, int z) {
+    const ItemStack& tool = inventory_.selectedItem();
+    if (!gameRuleOn("block_drops") || enchantmentLevel(tool, "minecraft:silk_touch") > 0) return;
+    const std::string& name = registry_->type(broken).name;
+    if (name.starts_with("infested_")) {
+        if (mobSim_ && difficulty_ > 0) mobSim_->spawn("silverfish", x + 0.5, y, z + 0.5);
+        return;
+    }
+    if (mining_ && !mining_->correctForDrops(tool, broken)) return;
+    const auto between = [this](int low, int high) { return low + randomInt(high - low + 1); };
+    const auto ore = [&](std::string_view of) { return name == std::string(of) || name == "deepslate_" + std::string(of); };
+    int points = 0;
+    if (ore("coal_ore")) points = between(0, 2);
+    else if (ore("diamond_ore") || ore("emerald_ore")) points = between(3, 7);
+    else if (ore("lapis_ore") || name == "nether_quartz_ore") points = between(2, 5);
+    else if (ore("redstone_ore")) points = between(1, 5);
+    else if (name == "nether_gold_ore") points = between(0, 1);
+    else if (name == "sculk") points = 1;
+    else if (name == "sculk_sensor" || name == "calibrated_sculk_sensor" || name == "sculk_shrieker" || name == "sculk_catalyst") points = 5;
+    else if (name == "spawner") points = 15 + randomInt(15) + randomInt(15);
+    if (points > 0) awardExperienceOrbs(points, x + 0.5, y + 0.5, z + 0.5);
 }
 
 }  // namespace falcon

@@ -264,6 +264,7 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     setBlock(x, y, z, left);
     swingArm();
     if (registry_->isAir(broken)) return;
+    if (survival && !remote_) breakExtras(broken, x, y, z);
     // A sculk sensor within eight blocks hears the block come apart (VibrationSystem: BLOCK_DESTROY).
     if (redstone_) redstone_->vibrate(x, y, z, vibration::blockDestroy);
     // Falcon's own mods hear of it (kEventBlockBroken), by the name the game gives the block ("minecraft:stone").
