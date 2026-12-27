@@ -12,6 +12,22 @@ namespace {
 
 int blockFloor(double v) { return static_cast<int>(std::floor(v)); }
 
+// The cactus' shape is a sixteenth short of the block on its sides and a full block high: an item resting against or on it is inside it.
+bool touchesCactus(const Level& level, const BlockRegistry& registry, const Aabb& box) {
+    for (int x = blockFloor(box.minX - 0.001); x <= blockFloor(box.maxX + 0.001); ++x) {
+        for (int y = blockFloor(box.minY - 0.001); y <= blockFloor(box.maxY + 0.001); ++y) {
+            for (int z = blockFloor(box.minZ - 0.001); z <= blockFloor(box.maxZ + 0.001); ++z) {
+                if (registry.type(level.block(x, y, z)).name != "cactus") continue;
+                if (box.maxX >= x + 0.0625 - 0.001 && box.minX <= x + 0.9375 + 0.001 && box.maxZ >= z + 0.0625 - 0.001 && box.minZ <= z + 0.9375 + 0.001 &&
+                    box.minY <= y + 1.001 && box.maxY >= y) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 // Entity.updateFluidInteraction with its CurrentAccumulator: the flow of every water cell the box is in, averaged and added at 0.014 a tick.
 // A shallow cell counts for less, and a resting item in a current too weak to notice is still given a nudge.
 void pushByWater(const Level& level, const BlockRegistry& registry, ItemEntity& e) {
@@ -109,6 +125,11 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         }
         // A flame burns a dropped item up too (ItemEntity is not fire immune: Entity.baseTick sets a body alight and an item does not
         // last). It takes a second in the fire, so an item thrown through one on its way past survives; a fire that goes out lets it be.
+        // CactusBlock.entityInside: a point of damage, which an item (five points) does not survive for long.
+        if (touchesCactus(level, registry, e.box())) {
+            e.stack = ItemStack();
+            continue;
+        }
         const std::string& cellName = registry.type(cell).name;
         if (!fireproof && (cellName == "fire" || cellName == "soul_fire")) {
             if (++e.fireTicks >= ItemEntity::kFireTicks) {
