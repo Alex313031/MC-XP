@@ -144,7 +144,7 @@ void GameSession::strikeLightning(int x, int y, int z) {
     }
     if (physics_) physics_->lightningCleansCopper(x, y, z);
     // The fire: the block the bolt hit and a third of the eight round it, where the ground can hold a flame.
-    if (physics_) {
+    if (physics_ && difficulty_ >= 2 && gameRuleValue("fire_spread_radius_around_player") != "0") {  // (LightningBolt: fire on normal and hard only)
         for (int dx = -1; dx <= 1; ++dx) {
             for (int dz = -1; dz <= 1; ++dz) {
                 if ((dx != 0 || dz != 0) && randomFloat() >= 1.0f / 3.0f) continue;
