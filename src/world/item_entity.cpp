@@ -28,6 +28,12 @@ bool touchesCactus(const Level& level, const BlockRegistry& registry, const Aabb
     return false;
 }
 
+// Whether this tick's surroundings destroy the item (lava, or a cactus): the cases that take what it holds out of it first.
+bool willBurnOrBreak(const Level& level, const BlockRegistry& registry, const ItemEntity& e) {
+    const StateInfo& here = registry.state(level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z)));
+    return (here.has(kStateLava) && !isFireResistant(e.stack)) || touchesCactus(level, registry, e.box());
+}
+
 // Entity.updateFluidInteraction with its CurrentAccumulator: the flow of every water cell the box is in, averaged and added at 0.014 a tick.
 // A shallow cell counts for less, and a resting item in a current too weak to notice is still given a nudge.
 void pushByWater(const Level& level, const BlockRegistry& registry, ItemEntity& e) {
@@ -133,6 +139,7 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
             if (!items_[i].stack.isEmpty()) mergeGrid_[mergeCellKey(mergeCellOf(items_[i].x), mergeCellOf(items_[i].z))].push_back(static_cast<int>(i));
         }
     }
+    std::vector<ItemEntity> spilled;  // what fell out of destroyed containers, put in after the walk
     for (ItemEntity& e : items_) {
         if (e.stack.isEmpty()) continue;
         if (isChunkRendered && !isChunkRendered(chunkOf(blockFloor(e.x)), chunkOf(blockFloor(e.z)))) {
@@ -145,6 +152,20 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         e.zo = e.z;
         const Block cell = level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z));
         const StateInfo& here = registry.state(cell);
+        if (!e.stack.contents.empty() && willBurnOrBreak(level, registry, e)) {
+            // ItemEntity.onDestroyed (ShulkerBoxBlockItem, BundleItem): what was inside a destroyed box or bundle falls out.
+            for (ItemStack& held : e.stack.contents) {
+                if (held.isEmpty()) continue;
+                ItemEntity out = e;
+                out.stack = std::move(held);
+                out.id = nextId_++;
+                out.age = 0;
+                out.fireTicks = 0;
+                spilled.push_back(std::move(out));
+            }
+            e.stack = ItemStack();
+            continue;
+        }
         const bool fireproof = isFireResistant(e.stack);
         if (here.has(kStateLava) && !fireproof) {  // the lava burns it up
             e.stack = ItemStack();
@@ -224,6 +245,7 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         if (e.age >= ItemEntity::kLifetimeTicks || e.y < static_cast<double>(kMinY) - 64.0) e.stack = ItemStack();
     }
     mergeGridOn_ = false;
+    for (ItemEntity& e : spilled) items_.push_back(std::move(e));
     items_.erase(std::remove_if(items_.begin(), items_.end(), [](const ItemEntity& e) { return e.stack.isEmpty(); }), items_.end());
 }
 
