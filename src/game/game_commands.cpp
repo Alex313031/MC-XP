@@ -118,6 +118,8 @@ void CommandRunner::run() {
     if (command == "random") return randomCommand();
     if (command == "tag") return tagCommand();
     if (command == "data") return dataCommand();
+    if (command == "function") return functionCommand();
+    if (command == "return") return returnCommand();
     if (command == "team") return teamCommand();
     if (command == "trigger") return triggerCommand();
     if (command == "teammsg" || command == "tm") return teamMessage();
@@ -1736,7 +1738,8 @@ void CommandRunner::spectateCommand() {
 CommandContext GameSession::commandContext() const {
     CommandContext c;
     c.playerName = services_.playerName;
-    c.cheats = info_.allowCommands || permissionLevel_ >= 2;  // (a server's gamemaster can run the commands that need one, as on a cheats world)
+    // A server's gamemaster can run the commands that need one, as on a cheats world; a function runs at that level whoever set it off.
+    c.cheats = info_.allowCommands || permissionLevel_ >= 2 || functionDepth_ > 0;
     c.names = [this](const std::string& registry) -> const std::vector<std::string>& {
         auto it = registryNames_.find(registry);
         if (it != registryNames_.end()) return it->second;
@@ -1871,6 +1874,15 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
     if (depth > 16) {
         addChatMessage(std::string(kSection) + "c/execute is nested too deeply");
         return std::nullopt;
+    }
+    // "return run <command>": the command's own result is what the function returns.
+    if (first.name == "return") {
+        for (const CommandPart& part : parse.parts) {
+            if (!part.node->redirectsToRoot) continue;
+            const std::optional<int> value = runCommandAs(part.end + 1 < text.size() ? text.substr(part.end + 1) : std::string(), selfIsPlayer, selfMob, typedOrigin, depth + 1);
+            functionReturn_ = value;
+            return value;
+        }
     }
     if (first.name != "execute" || !first.redirect.empty()) {
         CommandRunner runner(*this);
@@ -2210,7 +2222,7 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
             }
             if (passed == negate) {  // the test did not pass: nothing after it runs (ExecuteCommand.ifUnless)
                 for (const CommandRunner::Store& into : stores) probe.store(into, 0);
-                if (runAt == std::string::npos) addChatMessage(services_.language.get("execute.conditional.fail"));  // (an /execute that only tests says so)
+                if (runAt == std::string::npos && quietCommands_ == 0) addChatMessage(services_.language.get("execute.conditional.fail"));  // (an /execute that only tests says so)
                 return std::nullopt;
             }
             i += used;
@@ -2221,7 +2233,7 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
         return std::nullopt;
     }
     if (runAt == std::string::npos || runAt >= text.size()) {
-        addChatMessage(services_.language.get("execute.conditional.pass"));  // (the chain was all tests, and they held)
+        if (quietCommands_ == 0) addChatMessage(services_.language.get("execute.conditional.pass"));  // (the chain was all tests, and they held)
         for (const CommandRunner::Store& into : stores) probe.store(into, 1);
         return 1;
     }
@@ -2231,6 +2243,7 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
         const std::optional<int> value = runCommandAs(sub, frame.player, frame.mobId, frame.origin, depth + 1);
         if (value) last = value;
         for (const CommandRunner::Store& into : stores) probe.store(into, !value ? 0 : into.success ? 1 : *value);
+        if (functionReturn_) break;  // ("run return" ends the function for the frames left too)
     }
     return last;
 }

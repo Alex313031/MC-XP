@@ -102,6 +102,15 @@ struct DeferredLoads;
 // the first join does not wait for it.
 void preloadWorldData(const std::filesystem::path& dataRoot, const std::filesystem::path& cacheDir);
 
+// What running one function did.
+struct FunctionRun {
+    bool ran = false;
+    int commands = 0;
+    bool hasReturn = false;
+    std::optional<int> returned;    // nothing: "return fail"
+    std::string error, argument;    // a language key and the macro argument it is about
+};
+
 class GameSession {
     friend struct CommandRunner;
     friend class ModPlayer;
@@ -837,6 +846,9 @@ private:
     // `selfIsPlayer` false means the executor is the mob `selfMob` of this world (its @s, its rotation). `depth` stops a runaway chain.
     // Its result, or nothing when it failed.
     std::optional<int> runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& origin, int depth);
+    FunctionRun runFunction(const std::string& id, const NbtTag* arguments, bool selfIsPlayer, int selfMob, const CommandOrigin& origin);
+    [[nodiscard]] const std::vector<std::string>* functionLines(const std::string& id);
+    [[nodiscard]] std::vector<std::string> functionTag(const std::string& tag, int depth = 0) const;
     void applyGameRule(const std::string& rule, const std::string& value);
     void tickBurning();
     void tickContact();  // magma, cactus and the other blocks that hurt what touches them (game_session_contact.cpp)
@@ -1618,6 +1630,11 @@ private:
     void saveCommandData() const;  // falcon_commands.json (game_commands_save.cpp)
     void loadCommandData();
     std::map<std::string, NbtTag> storage_;  // /data storage, by id
+    std::map<std::string, std::vector<std::string>> functionCache_;  // a function's commands, read once
+    std::optional<std::optional<int>> functionReturn_;                // /return: what the running function ends with
+    int functionDepth_ = 0;
+    int quietCommands_ = 0;                                           // above 0: commands give no feedback
+    long long commandsInFunction_ = 0;
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)

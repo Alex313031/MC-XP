@@ -98,19 +98,19 @@ struct CommandRunner {
     // ---- output ----
     // A command's answer (sendSuccess): not shown while the game rule send_command_feedback is off. Failures always are.
     void say(const std::string& text) {
-        if (s.gameRuleOn("send_command_feedback")) s.addChatMessage(text);
+        if (s.quietCommands_ == 0 && s.gameRuleOn("send_command_feedback")) s.addChatMessage(text);
     }
     bool failed = false;  // a command that failed has no result (/execute store keeps 0)
     void fail(const std::string& text) {
         failed = true;
-        s.addChatMessage(std::string(kSection) + "c" + text);
+        if (s.quietCommands_ == 0) s.addChatMessage(std::string(kSection) + "c" + text);
     }
     [[nodiscard]] std::string tr(const std::string& key, const std::vector<std::string>& values = {}) const { return fill(s.services_.language.get(key), values); }
     // An answer with one clickable, green part where the message has its first %s (ComponentUtils.copyOnClickText and the
     // coordinate links): `action` is a click_event action, `field` the name that action keeps its text under.
     void sayLink(const std::string& key, std::vector<std::string> values, std::size_t linked, const char* action, const char* field, const std::string& value,
                  const std::string& tooltip) {
-        if (!s.gameRuleOn("send_command_feedback") || linked >= values.size()) return;
+        if (s.quietCommands_ != 0 || !s.gameRuleOn("send_command_feedback") || linked >= values.size()) return;
         const std::string shown = "[" + values[linked] + "]";
         values[linked] = "\x01";
         const std::string line = tr(key, values);
@@ -487,6 +487,8 @@ struct CommandRunner {
     void randomCommand();
     void tagCommand();
     void teamCommand();
+    void functionCommand();
+    void returnCommand();
     void teamMessage();
     void triggerCommand();
     void locateCommand();
