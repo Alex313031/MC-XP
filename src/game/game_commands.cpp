@@ -556,6 +556,7 @@ void CommandRunner::kill() {
     if (picksPlayer(text, false) && killed < limit) {
         if (!s.dead_) {
             s.vitals_.health = 0.0f;
+            s.hurtCause_ = "genericKill";
             s.die();
         }
         ++killed;
@@ -1079,10 +1080,19 @@ void CommandRunner::damageCommand() {
             fromZ = by.front().z;
         }
     }
+    // The damage type's message id (data/minecraft/damage_type): its own name in camel case but for a few.
+    std::string cause;
+    for (std::size_t i = 0; i < type.size(); ++i) {
+        if (type[i] == '_' && i + 1 < type.size()) cause += static_cast<char>(std::toupper(static_cast<unsigned char>(type[++i])));
+        else cause += type[i];
+    }
+    if (cause == "mobAttack" || cause == "playerAttack" || cause == "mobProjectile") cause = "mob";
+    else if (cause == "enderPearl") cause = "fall";
+    else if (cause.empty()) cause = "generic";
     int hit = 0;
     for (const Target& t : picked) {
         if (t.player) {
-            if (s.hurt(amount, /*bypassCooldown=*/kind == DamageKind::OutOfWorld, /*bypassArmor=*/kind == DamageKind::OutOfWorld, kind)) ++hit;
+            if (s.hurt(amount, /*bypassCooldown=*/kind == DamageKind::OutOfWorld, /*bypassArmor=*/kind == DamageKind::OutOfWorld, kind, cause.c_str())) ++hit;
         } else if (s.mobSim_ != nullptr) {
             Mob* mob = s.mobSim_->find(t.mobId);
             if (mob == nullptr || mob->dead()) continue;
@@ -1655,6 +1665,23 @@ void GameSession::applyGameRule(const std::string& rule, const std::string& valu
     else if (rule == "tnt_explodes" && physics_) physics_->setTntExplodes(on);
     else if (rule == "fire_spread_radius_around_player" && physics_) physics_->setFireSpreadRadius(std::atoi(value.c_str()));
     else if (rule == "max_snow_accumulation_height" && physics_) physics_->setMaxSnowAccumulationHeight(std::atoi(value.c_str()));
+}
+
+// CombatTracker.getDeathMessage: "death.attack.<id>" naming the one who did it, the ".player" wording when a mob had hit within the last five
+// seconds and something else finished the job, and the fall's own line for a fall from high up. Told in the chat unless show_death_messages is off.
+void GameSession::composeDeathMessage() {
+    deathMessage_.clear();
+    if (remote_) return;
+    const bool recent = !attackerName_.empty() && gameTime_ - attackerTick_ < 100;
+    const bool byMob = hurtCause_ == "mob" || hurtCause_ == "arrow" || hurtCause_ == "fireball" || hurtCause_ == "indirectMagic";
+    std::string key = "death.attack." + hurtCause_;
+    if (hurtCause_ == "fall" && lastHurt_ > 5.0f) key = "death.fell.accident.generic";
+    if (byMob && !recent) key = "death.attack.generic";
+    else if (!byMob && recent && services_.language.get(key + ".player") != key + ".player") key += ".player";
+    if (services_.language.get(key) == key) key = "death.attack.generic";
+    deathMessage_ = fill(services_.language.get(key), {services_.playerName, recent ? attackerName_ : std::string()});
+    attackerName_.clear();
+    if (gameRuleOn("show_death_messages")) addChatMessage(deathMessage_);
 }
 
 const std::map<std::string, std::string>& GameSession::knownGameRules() { return defaultGameRules(); }

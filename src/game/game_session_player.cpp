@@ -395,11 +395,25 @@ void GameSession::tickMobs() {
 // arrow, or a blaze's small fireball: fire), anything else is the plain kind. Thorns then answers a melee blow in kind.
 void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float knockback) {
     DamageKind kind = DamageKind::Generic;
+    const char* cause = "mob";
+    const Mob* source = nullptr;  // whose blow or shot it is, for the death message
     if (mobSim_) {
         for (const Projectile& shot : mobSim_->projectiles()) {
             if (std::abs(shot.x - fromX) > 2.0 || std::abs(shot.z - fromZ) > 2.0) continue;
             kind = shot.kind == Projectile::Kind::Arrow ? DamageKind::Projectile : DamageKind::Fire;
+            cause = shot.kind == Projectile::Kind::Arrow ? "arrow" : shot.kind == Projectile::Kind::Fangs ? "indirectMagic" : "fireball";
+            if (shot.ownerId > 0) source = mobSim_->find(shot.ownerId);
             break;
+        }
+        if (kind == DamageKind::Generic) {
+            double reach = 4.0;
+            for (const Mob& m : mobSim_->mobs()) {
+                if (m.dead()) continue;
+                const double distance = std::hypot(m.x - fromX, m.z - fromZ);
+                if (distance > reach) continue;
+                reach = distance;
+                source = &m;
+            }
         }
     }
     // Player.isDamageSourceBlocked: a raised shield answers a blow from the half of the world the player looks at (a projectile with
@@ -438,7 +452,11 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
         if (axe) disableShield();
         return;  // (the blow does not reach the player: no damage, no knockback)
     }
-    if (!hurt(amount, false, false, kind)) return;
+    if (source != nullptr) {
+        attackerName_ = services_.language.get("entity.minecraft." + std::string(source->species->id));
+        attackerTick_ = gameTime_;
+    }
+    if (!hurt(amount, false, false, kind, source != nullptr ? cause : "generic")) return;
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->playerHurt(amount);  // (Falcon's own mods: kEventPlayerHurt, in hundredths of a heart)
     const double dx = fromX - player_.x, dz = fromZ - player_.z;
     const double length = std::sqrt(dx * dx + dz * dz);
@@ -637,7 +655,7 @@ float GameSession::armorToughness() {
     return total;
 }
 
-bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, DamageKind kind) {
+bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, DamageKind kind, const char* cause) {
     if (!survivalBars() || dead_ || amount <= 0.0f) return false;  // creative and spectator players cannot be hurt
     if (const int resistance = effectAmplifier("resistance"); resistance >= 0) {
         // ResistanceMobEffect: the hit is cut by a fifth a level (level IV takes everything).
@@ -684,6 +702,12 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         if (applied <= 0.0f) return true;
     }
     vitals_.health = std::max(0.0f, vitals_.health - applied);
+    if (cause != nullptr) {
+        hurtCause_ = cause;
+    } else {
+        hurtCause_ = kind == DamageKind::Fire ? "inFire" : kind == DamageKind::Explosion ? "explosion" : kind == DamageKind::Fall ? "fall"
+                   : kind == DamageKind::OutOfWorld ? "outOfWorld" : "generic";
+    }
     if (vitals_.health <= 0.0f && !useTotem()) die();
     return true;
 }
@@ -771,6 +795,7 @@ void GameSession::die() {
     stats_["custom/time_since_death"] = 0;
     dead_ = true;
     deathRequested_ = true;
+    composeDeathMessage();
     playWorldSound("entity.player.death", SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     if (remote_) return;  // (on a server what the player carried is dropped by it)
     lastDeath_ = {true, dimension_, static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z))};
@@ -845,7 +870,7 @@ void GameSession::tickAir() {
         }
         if (loseAir && --airSupply_ <= -20) {
             airSupply_ = 0;
-            hurt(2.0f, false, true);  // (drowning ignores armor)
+            hurt(2.0f, false, true, DamageKind::Generic, "drown");  // (drowning ignores armor)
             spawnDrowningParticles();
         }
     } else if (airSupply_ < kMaxAir) {
@@ -889,7 +914,7 @@ void GameSession::tickHealth() {
         }
     } else if (vitals_.food <= 0) {
         if (++regenTimer_ >= 80) {
-            if (vitals_.health > 10.0f || difficulty_ == 3 || (vitals_.health > 1.0f && difficulty_ == 2)) hurt(1.0f, true, true);  // (starving ignores armor)
+            if (vitals_.health > 10.0f || difficulty_ == 3 || (vitals_.health > 1.0f && difficulty_ == 2)) hurt(1.0f, true, true, DamageKind::Generic, "starve");  // (starving ignores armor)
             regenTimer_ = 0;
         }
     } else {
@@ -930,7 +955,7 @@ void GameSession::tickBurning() {
     const bool fireDamage = gameRuleOn("fire_damage") && !hasEffect("fire_resistance");  // (FireResistanceMobEffect: fire and lava do not touch the player at all)
     if (player_.isInLava()) {
         burnTicks_ = 300;
-        if (fireDamage) hurt(4.0f, false, false, DamageKind::Fire);
+        if (fireDamage) hurt(4.0f, false, false, DamageKind::Fire, "lava");
     } else if (inFire) {
         burnTicks_ = std::max(burnTicks_, 160);
         if (fireDamage) hurt(inSoulFire ? 2.0f : 1.0f, false, false, DamageKind::Fire);
@@ -942,7 +967,7 @@ void GameSession::tickBurning() {
             burnTicks_ = 0;
             playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
         } else {
-            if (burnTicks_ % 20 == 0 && fireDamage) hurt(1.0f, false, false, DamageKind::Fire);
+            if (burnTicks_ % 20 == 0 && fireDamage) hurt(1.0f, false, false, DamageKind::Fire, "onFire");
             --burnTicks_;
         }
     }
@@ -978,7 +1003,7 @@ void GameSession::tickFreezing() {
     }
     const bool canFreeze = !boots && info_.gameType != 3;  // (a spectator is not in a body that freezes)
     player_.freezeTime = powdersnow::freezeStep(player_.freezeTime, inPowderSnow, canFreeze);
-    if (powdersnow::freezeHurts(player_.freezeTime, gameTime_) && gameRuleOn("freeze_damage") && survivalBars()) hurt(1.0f);
+    if (powdersnow::freezeHurts(player_.freezeTime, gameTime_) && gameRuleOn("freeze_damage") && survivalBars()) hurt(1.0f, false, false, DamageKind::Generic, "freeze");
 }
 
 std::optional<std::array<double, 3>> GameSession::pickupTarget(int id) const {
@@ -1068,7 +1093,7 @@ void GameSession::tickGlide() {
     }
     if (const int wall = player_.takeFlyIntoWallDamage(); wall > 0 && !remote_ && survivalBars()) {
         playWorldSound(fallDamageEvent(wall), SoundSource::Players, 1.0f, 1.0f);
-        hurt(static_cast<float>(wall), false, true);
+        hurt(static_cast<float>(wall), false, true, DamageKind::Generic, "flyIntoWall");
     }
 }
 

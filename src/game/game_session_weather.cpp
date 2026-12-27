@@ -152,7 +152,7 @@ void GameSession::strikeLightning(int x, int y, int z) {
     // fire. A pig becomes a zombified piglin and a villager a witch (LightningBolt.snapTo the entity's own transformation).
     const Aabb reach{x - 3.0, y - 3.0, z - 3.0, x + 4.0, y + 7.0, z + 4.0};
     if (ready_ && !dead_ && info_.gameType != 3 && player_.boundingBox().intersects(reach)) {
-        hurt(5.0f);
+        hurt(5.0f, false, false, DamageKind::Generic, "lightningBolt");
         burnTicks_ = std::max(burnTicks_, 160);
     }
     if (!mobSim_) return;

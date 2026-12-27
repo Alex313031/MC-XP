@@ -413,7 +413,10 @@ public:
     // LivingEntity.hurt for the player: false if it counted for nothing (creative, spectator, dead, or a hit weaker than the one just taken).
     // Within the half second after a hit only a stronger one counts, and only for the difference; `bypassCooldown` is for the void.
     // `bypassArmor`: fall damage and the like ignore what is worn (the damage types that bypass armor); the rest is cut by CombatRules.getDamageAfterAbsorb.
-    bool hurt(float amount, bool bypassCooldown = false, bool bypassArmor = false, DamageKind kind = DamageKind::Generic);
+    // `cause` is the damage type's message id ("drown", "inFire" ...), for the death message; without one it follows from `kind`.
+    bool hurt(float amount, bool bypassCooldown = false, bool bypassArmor = false, DamageKind kind = DamageKind::Generic, const char* cause = nullptr);
+    // "<name> drowned" for the last death (empty on a server, which sends its own).
+    [[nodiscard]] const std::string& deathMessage() const { return deathMessage_; }
     bool useTotem();  // a totem of undying in a hand is spent in place of a death: false when there is none
     // What the armor in the four armor slots adds up to (the armor bar) and its toughness.
     [[nodiscard]] float armorPoints();
@@ -1351,6 +1354,11 @@ private:
     float exhaustion_ = 0.0f;  // At more than 4 the saturation (then the food) goes down by one
     bool dead_ = false;
     bool deathRequested_ = false;
+    std::string hurtCause_ = "generic";  // the message id of the last damage taken
+    std::string attackerName_;           // the last mob that hit the player, and when
+    long long attackerTick_ = 0;
+    std::string deathMessage_;
+    void composeDeathMessage();  // (game_commands.cpp)
     bool winRequested_ = false;  // (the end credits: set by the exit portal, once)
     // The hearts blink after a hit (Hud.extractPlayerHealth's own bookkeeping).
     long long healthBlinkTime_ = 0;
