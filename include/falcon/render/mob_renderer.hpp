@@ -46,6 +46,7 @@ struct MobPose {
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
     bool saddled = false;               // a horse, a donkey, a mule, a pig or a strider with a saddle on
     bool ridden = false;                // with a rider: a saddled horse's reins show
+    std::string coat, markings;         // a horse's or a llama's own picture, and what is painted over it (under textures/entity/, no ".png"); "" for the usual
     std::string bodyArmor;              // a horse armour's material (entity/equipment/horse_body/<material>), "" for none
     bool sheared = false;               // a shorn sheep has no fleece to draw
     std::uint32_t woolColor = 0xF9FFFE;  // the dye a sheep's fleece is tinted with (DyeColor's white until it is dyed)
@@ -152,6 +153,8 @@ private:
     const EntityPart* armorLayer(Loaded& loaded, const std::string& type, std::size_t piece, const std::string& armorItem);
     // The picture of an armour layer ("humanoid"/"humanoid_leggings") for a material ("iron"); null when the game has none.
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);
+    // A picture under textures/entity/ by its path, read once; a foal's if it has one. Null when there is none.
+    const Texture2D* entityPicture(const std::string& path, bool baby);
 
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;

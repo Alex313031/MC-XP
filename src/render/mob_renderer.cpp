@@ -318,6 +318,20 @@ const Texture2D* MobRenderer::armorTexture(const std::string& layer, const std::
     return it->second.get();
 }
 
+const Texture2D* MobRenderer::entityPicture(const std::string& path, bool baby) {
+    const std::string key = "entity/" + path + (baby ? "_baby" : "");
+    auto it = armorTextures_.find(key);
+    if (it == armorTextures_.end()) {
+        std::unique_ptr<Texture2D> texture;
+        if (resources_ != nullptr) {
+            const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/" + key + ".png"));
+            if (const auto image = bytes ? decodePng(*bytes) : std::nullopt) texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+        }
+        it = armorTextures_.emplace(key, std::move(texture)).first;
+    }
+    return it->second.get();
+}
+
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
 // model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
 // is drawn at half the size.
@@ -573,8 +587,12 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
     };
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
-    const Texture2D& skin = pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
+    const Texture2D* coat = pose.coat.empty() ? nullptr : entityPicture(pose.coat, pose.baby);
+    const Texture2D& skin = coat != nullptr ? *coat : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
     draw(vertices, skin, 1.0f, 1.0f, 1.0f);
+    if (!pose.markings.empty()) {  // HorseMarkingLayer
+        if (const Texture2D* markings = entityPicture(pose.markings, pose.baby)) draw(vertices, *markings, 1.0f, 1.0f, 1.0f);
+    }
     if (pose.tamed && loaded.collarTexture) {  // the same model again with the collar's picture, in its dye
         draw(vertices, *loaded.collarTexture, static_cast<float>((pose.collarColor >> 16) & 0xFFu) / 255.0f, static_cast<float>((pose.collarColor >> 8) & 0xFFu) / 255.0f,
              static_cast<float>(pose.collarColor & 0xFFu) / 255.0f);

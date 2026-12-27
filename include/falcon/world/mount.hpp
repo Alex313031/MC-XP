@@ -28,6 +28,7 @@ struct MountState {
     bool cold = false;          // Strider.isSuffocating: out of its lava it shivers and slows
     int boostTime = 0, boostTotal = 0;  // ItemBasedSteering: a pig's or a strider's burst of speed; no boost while the total is 0
     ItemStack bodyArmor;        // a horse's armour (the body equipment slot)
+    int variant = 0;            // Horse's coat (colour, and markings times 256) or a llama's colour
     bool chested = false;       // a donkey, a mule or a llama with a chest strapped on
     int strength = 0;           // a llama's (1..5): how many columns its chest has
     std::vector<ItemStack> chest;  // what the chest holds, three rows of its width
@@ -54,6 +55,12 @@ struct MountState {
 bool startBoost(MountState& mount, float draw);
 // ItemBasedSteering.boostFactor: the burst rises and falls as a half wave, up to 2.15 times the speed.
 [[nodiscard]] float boostFactor(const MountState& mount);
+// The coat's pictures under textures/entity/, without ".png" and without the "_baby" a foal's has: a horse's colour and, over it, its markings
+// ("" for none); a llama's colour. Both empty for an animal with one look.
+[[nodiscard]] std::string coatPicture(std::string_view species, int variant);
+[[nodiscard]] std::string markingsPicture(std::string_view species, int variant);
+// Horse.getBreedOffspring and Llama.getBreedOffspring: the foal takes after one parent or the other, now and then after neither.
+[[nodiscard]] int inheritCoat(std::string_view species, int first, int second, const std::function<float()>& random);
 // The folder name of a horse armour's picture (entity/equipment/horse_body): "gold" for golden_horse_armor, "" for anything that is no horse armour.
 [[nodiscard]] std::string horseArmorMaterial(std::string_view item);
 // AbstractChestedHorse: the animals a chest goes on, and the width of the chest it has now (getInventoryColumns: five, or a llama's strength).

@@ -140,6 +140,8 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.tamed = m.tamed || m.mount.cold;  // (a cold strider has a picture of its own, as a tamed wolf does)
         pose.sheared = m.sheared;
         pose.saddled = m.mount.saddled;
+        pose.coat = coatPicture(m.species->id, m.mount.variant);
+        pose.markings = markingsPicture(m.species->id, m.mount.variant);
         pose.ridden = m.mount.ridden;
         pose.bodyArmor = m.mount.bodyArmor.isEmpty() ? std::string() : horseArmorMaterial(m.mount.bodyArmor.type().name);
         pose.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;

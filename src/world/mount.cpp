@@ -14,6 +14,12 @@ constexpr double kMinSpeed = 0.1125, kMaxSpeed = 0.3375;  // generateSpeed: (0.4
 constexpr double kMinJump = 0.4, kMaxJump = 1.0;          // generateJumpStrength: 0.4 + 3 x [0,0.2)
 constexpr float kChestedSpeed = 0.175f, kChestedJump = 0.5f;  // AbstractChestedHorse.createBaseChestedHorseAttributes
 
+constexpr const char* kHorseColors[7] = {"white", "creamy", "chestnut", "brown", "black", "gray", "darkbrown"};  // Variant
+constexpr const char* kHorseMarkings[5] = {"", "white", "whitefield", "whitedots", "blackdots"};                  // Markings
+constexpr const char* kLlamaColors[4] = {"creamy", "white", "brown", "gray"};                                     // Llama.Variant
+
+int below(const std::function<float()>& random, int bound) { return std::min(bound - 1, static_cast<int>(random() * static_cast<float>(bound))); }
+
 constexpr double kLavaSurface = 0.5;  // LiquidBlock's stable shape, what a strider's feet rest on
 
 bool lavaAt(const Level& level, int x, int y, int z) { return blockRegistry().state(level.block(x, y, z)).has(kStateLava); }
@@ -57,6 +63,28 @@ bool takesChest(std::string_view species) { return species == "donkey" || specie
 int mountColumns(const Mob& m) {
     if (!m.mount.chested) return 0;
     return std::string_view(m.species->id) == "llama" ? std::max(1, m.mount.strength) : 5;
+}
+
+std::string coatPicture(std::string_view species, int variant) {
+    if (species == "horse") return std::string("horse/horse_") + kHorseColors[std::clamp(variant & 255, 0, 6)];
+    if (species == "llama") return std::string("llama/llama_") + kLlamaColors[std::clamp(variant, 0, 3)];
+    return {};
+}
+
+std::string markingsPicture(std::string_view species, int variant) {
+    const int markings = std::clamp(variant >> 8, 0, 4);
+    if (species != "horse" || markings == 0) return {};
+    return std::string("horse/horse_markings_") + kHorseMarkings[markings];
+}
+
+int inheritCoat(std::string_view species, int first, int second, const std::function<float()>& random) {
+    if (species == "llama") return below(random, 2) == 0 ? first : second;
+    if (species != "horse") return 0;
+    const int roll = below(random, 9);
+    const int color = roll < 4 ? (first & 255) : roll < 8 ? (second & 255) : below(random, 7);
+    const int marked = below(random, 5);
+    const int markings = marked < 2 ? (first >> 8) : marked < 4 ? (second >> 8) : below(random, 5);
+    return color | (markings << 8);
 }
 
 std::string horseArmorMaterial(std::string_view item) {
@@ -173,10 +201,16 @@ bool Mobs::buckRider(Mob& m) {
 
 void rollMountAttributes(Mob& m, const std::function<float()>& random) {
     if (m.species == nullptr || !isHorseKind(m.species->id)) return;
-    const auto below = [&](int bound) { return static_cast<float>(std::min(bound - 1, static_cast<int>(random() * static_cast<float>(bound)))); };
-    const float first = below(8), second = below(9);
+    const float first = static_cast<float>(below(random, 8)), second = static_cast<float>(below(random, 9));
     m.baseHealth = 15.0f + first + second;
     m.health = m.baseHealth;
+    if (std::string_view(m.species->id) == "horse") {  // Horse.finalizeSpawn: a colour and markings
+        const int color = below(random, 7);
+        m.mount.variant = color | (below(random, 5) << 8);
+    }
+    if (std::string_view(m.species->id) == "llama") {
+        m.mount.variant = below(random, 4);
+    }
     if (std::string_view(m.species->id) == "llama") {  // Llama.setRandomStrength: 1 to 3, now and then up to 5
         const int most = random() < 0.04f ? 5 : 3;
         m.mount.strength = 1 + std::min(most - 1, static_cast<int>(random() * static_cast<float>(most)));
@@ -214,6 +248,7 @@ void inheritMountAttributes(Mob& baby, const Mob& first, const Mob& second, cons
     baby.baseSpeed = mix(first.baseSpeed, second.baseSpeed, kMinSpeed, kMaxSpeed);
     baby.mount.jumpStrength = mix(first.mount.jumpStrength, second.mount.jumpStrength, kMinJump, kMaxJump);
     baby.health = baby.healthValue();
+    baby.mount.variant = inheritCoat(baby.species->id, first.mount.variant, second.mount.variant, random);
 }
 
 }  // namespace falcon

@@ -2272,6 +2272,7 @@ NbtTag Mobs::toNbt() const {
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
         t.put("Sheared", NbtTag::ofBool(m.sheared));
         if (m.mount.saddled) t.put("Saddle", NbtTag::ofBool(true));
+        if (isHorseKind(m.species->id)) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.variant));
         if (m.mount.strength > 0) t.put("Strength", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.strength));
         if (m.mount.chested) {
             t.put("ChestedHorse", NbtTag::ofBool(true));
@@ -2367,6 +2368,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->sheared = t.getBool("Sheared");
             m->mount.saddled = t.getBool("Saddle");
+            m->mount.variant = static_cast<int>(t.getInt("Variant", m->mount.variant));
             m->mount.strength = std::clamp(static_cast<int>(t.getInt("Strength", m->mount.strength)), 0, 5);
             m->mount.chested = t.getBool("ChestedHorse");
             m->mount.chest.clear();
