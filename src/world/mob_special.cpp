@@ -549,6 +549,37 @@ void allay(MobActs& a) {
     a.lookAhead();
 }
 
+// Breeze: never stays put - long leaps round the player (LongJump), and a wind charge between them (Shoot).
+void breeze(MobActs& a) {
+    Mob& m = a.m;
+    const double range = static_cast<double>(m.species->follow);
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
+    m.target = hunting ? 1 : 0;
+    if (!hunting) {
+        a.wander();
+        return;
+    }
+    a.turnBody(yawTowards(a.dx, a.dz), 30.0f);
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    if (m.onGround && --m.repathTimer <= 0) {
+        m.repathTimer = 30 + a.randomInt(30);
+        const double angle = static_cast<double>(a.random()) * 6.283185307, ring = 6.0 + static_cast<double>(a.random()) * 6.0;
+        const double x = a.in.player[0] + std::cos(angle) * ring - m.x, z = a.in.player[2] + std::sin(angle) * ring - m.z;
+        m.vx = std::clamp(x / 20.0, -0.6, 0.6);
+        m.vz = std::clamp(z / 20.0, -0.6, 0.6);
+        m.vy = 0.8;
+        a.sound("entity.breeze.jump", 1.0f, 1.0f);
+    }
+    if (--m.shootCooldown <= 0 && a.canSeePlayer()) {
+        m.shootCooldown = 40 + a.randomInt(20);
+        const double y = m.y + static_cast<double>(m.height) * 0.6;
+        const double tx = a.dx, ty = a.in.player[1] + 0.6 - y, tz = a.dz;
+        const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
+        a.mobs.shoot(Projectile::Kind::WindCharge, m.x, y, m.z, tx / length * 0.7, ty / length * 0.7, tz / length * 0.7, 1.0f, m.id);
+        a.sound("entity.breeze.shoot", 1.5f, 1.0f);
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -574,6 +605,10 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "breeze") {
+        breeze(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "allay") {
         allay(a);
         return true;

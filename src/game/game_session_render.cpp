@@ -209,7 +209,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.age < p.warmup + 20) mobs_->render(viewProj, camPos, "evoker_fangs", pose, mobFogColor, mobFogRange, envFog);
         } else {
-            const auto charge = itemRegistry().find("fire_charge");
+            const auto charge = itemRegistry().find(p.kind == Projectile::Kind::WindCharge ? "wind_charge" : "fire_charge");
             if (!charge) continue;
             ItemEntity e;
             e.stack = ItemStack(*charge, 1);

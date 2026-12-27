@@ -89,6 +89,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1, {{}}},
         {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{}}},
         {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
+        {"breeze", MobKind::Hostile, 30.0f, 0.63f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -2259,6 +2260,19 @@ void Mobs::tickShots(const MobTick& in) {
             const int face = ax >= ay && ax >= az ? (p.vx > 0.0 ? 1 : 0) : ay >= az ? (p.vy > 0.0 ? 3 : 2) : (p.vz > 0.0 ? 5 : 4);
             host_.projectileHitBlock(hitX, hitY, hitZ, face, p.x, p.y, p.z, p.kind == Projectile::Kind::Arrow);
         }
+        if (p.kind == Projectile::Kind::WindCharge) {
+            // BreezeWindCharge: a point of damage and a hard shove; it bursts on whatever it meets.
+            const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
+            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.5 &&
+                             p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
+            if (met && host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 1.2f);
+            if (met || hitBlock) {
+                if (host_.particle) host_.particle("gust_emitter_small", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+                if (host_.sound) host_.sound("entity.breeze.wind_burst", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                p.age = 100000;
+            }
+            continue;
+        }
         if (p.kind == Projectile::Kind::WitherSkull) {
             // WitherSkull.onHit: eight damage and Wither II, and a small blast where it lands.
             const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
@@ -2282,6 +2296,13 @@ void Mobs::tickShots(const MobTick& in) {
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
             for (Mob& m : mobs_) {
                 if (m.dead() || !point.intersects(m.box())) continue;
+                if (p.kind == Projectile::Kind::Arrow && std::string_view(m.species->id) == "breeze") {  // (Breeze.deflection: arrows bounce off its wind)
+                    p.vx *= -0.5;
+                    p.vy *= -0.5;
+                    p.vz *= -0.5;
+                    if (host_.sound) host_.sound("entity.breeze.deflect", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                    break;
+                }
                 // AbstractArrow.onHitEntity: the damage is the arrow's own base damage times the speed it still has, and a critical arrow
                 // (a full draw) gains a random part of half of it again.
                 const double speed = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);

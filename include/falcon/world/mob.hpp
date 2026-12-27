@@ -251,7 +251,7 @@ struct Mob {
 
 // A shot: an arrow (from a skeleton, from the player's bow, from a dispenser) or a fireball (blaze: small, ghast: large), or the fangs an evoker raises out of the ground.
 struct Projectile {
-    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs, ShulkerBullet, WitherSkull };
+    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs, ShulkerBullet, WitherSkull, WindCharge };
     Kind kind = Kind::Arrow;
     int id = 0;
     double x = 0.0, y = 0.0, z = 0.0;

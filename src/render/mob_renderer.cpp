@@ -73,6 +73,7 @@ constexpr MobSpec kMobs[] = {
     {"armadillo", "armadillo", "armadillo/armadillo", 'q', 1.0f, 0.7f, 0.65f},
     {"sniffer", "sniffer", "sniffer/sniffer", 's', 1.0f, 1.9f, 1.75f},
     {"allay", "allay", "allay/allay", 's', 1.0f, 0.35f, 0.6f},
+    {"breeze", "breeze", "breeze/breeze", 's', 1.0f, 0.6f, 1.77f},
     {"donkey", "donkey", "horse/donkey", 'q', 1.0f, 1.3964844f, 1.5f},
     {"mule", "mule", "horse/mule", 'q', 1.0f, 1.3964844f, 1.6f},
     {"goat", "goat", "goat/goat", 'q', 1.0f, 0.9f, 1.3f},
@@ -427,6 +428,16 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int v
             entry.saddleTexture = std::make_unique<Texture2D>(*saddleImage, FilterMode::Nearest);
         }
     }
+    if (type == "breeze") {  // the whirl under it is a second model with its own picture (BreezeWindLayer)
+        std::string windError;
+        auto wind = loadEntityModel(dataDir_, "minecraft:breeze#wind", windError);
+        const auto windImage = readPicture("textures/entity/breeze/breeze_wind.png");
+        if (wind && windImage && !windImage->empty()) {
+            std::erase_if(wind->children, [](const EntityPart& part) { return part.name != "wind_body"; });
+            entry.outer = std::move(*wind);
+            entry.outerTexture = std::make_unique<Texture2D>(*windImage, FilterMode::Nearest);
+        }
+    }
     if (type == "slime") {  // the see-through shell round the little one (SlimeOuterLayer)
         std::string outerError;
         if (auto outer = loadEntityModel(dataDir_, "minecraft:slime#outer", outerError)) entry.outer = std::move(*outer);
@@ -709,7 +720,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::Enable(gl::BLEND);
         // (the shader writes an opaque alpha, so the shell is mixed by its own colour: what is behind shows through, tinted)
         gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
-        draw(list, *loaded.texture, 1.0f, 1.0f, 1.0f);
+        draw(list, loaded.outerTexture ? *loaded.outerTexture : *loaded.texture, 1.0f, 1.0f, 1.0f);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::Disable(gl::BLEND);
     }

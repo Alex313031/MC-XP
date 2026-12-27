@@ -76,6 +76,9 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         const float flap = std::cos(age * 1.0f) * 0.4f;
         turn("right_wing", 1, -flap);
         turn("left_wing", 1, flap);
+    } else if (type == "breeze") {  // BreezeModel: the rods turn about it (the wind is a layer of its own)
+        std::erase_if(model.children, [](const EntityPart& part) { return part.name == "wind_body"; });
+        turn("rods", 1, age * 0.35f);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }
