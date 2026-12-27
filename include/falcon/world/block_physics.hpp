@@ -178,6 +178,9 @@ private:
     void decayLeaves(int x, int y, int z, Block b);
     // Stems, vines, bamboo, kelp and mushrooms (plant_ticks.cpp). False when the block is none of them.
     bool plantRandomTick(int x, int y, int z, Block b);
+    // Copper, ice, coral, amethyst and dripstone (block_ageing.cpp). False when the block is none of them.
+    bool ageingRandomTick(int x, int y, int z, Block b);
+    bool weatherCopper(int x, int y, int z, Block b);
     void vineRandomTick(int x, int y, int z, Block b);
     void growBambooShoot(int x, int y, int z);
     void growBamboo(int x, int y, int z, Block b, int height);

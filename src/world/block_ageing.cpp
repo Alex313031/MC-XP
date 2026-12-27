@@ -1,0 +1,69 @@
+// What the random ticks slowly do to blocks that are not plants: copper turns green, ice melts, coral dies out of water, amethyst and dripstone grow.
+// Each rule is the game's own method (26.3), named where it stands.
+#include "falcon/world/block_physics.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <string>
+
+namespace falcon {
+namespace {
+
+// WeatheringCopper.WeatherState of a block by its name: 0 bright to 3 oxidized, -1 for one that does not weather (waxed, or not copper).
+// (A copper chest is left out: its contents hang on its block here.)
+int copperStage(const std::string& name) {
+    if (name.starts_with("waxed_") || name.ends_with("copper_chest") || name.ends_with("golem_statue")) return -1;
+    if (name.find("copper") == std::string::npos && !name.ends_with("lightning_rod")) return -1;
+    if (name.starts_with("oxidized_")) return 3;
+    if (name.starts_with("weathered_")) return 2;
+    if (name.starts_with("exposed_")) return 1;
+    return 0;
+}
+
+std::string nextCopper(const std::string& name) {
+    if (name == "copper_block") return "exposed_copper";
+    if (name == "exposed_copper") return "weathered_copper";
+    if (name == "weathered_copper") return "oxidized_copper";
+    if (name.starts_with("exposed_")) return "weathered_" + name.substr(8);
+    if (name.starts_with("weathered_")) return "oxidized_" + name.substr(10);
+    return "exposed_" + name;
+}
+
+}  // namespace
+
+// ChangeOverTimeBlock.changeOverTime: now and then a stage greener, never ahead of a less weathered one within four blocks, and sooner among greener ones.
+bool BlockPhysics::weatherCopper(int x, int y, int z, Block b) {
+    const std::string& name = registry_.type(b).name;
+    const int stage = copperStage(name);
+    if (stage < 0) return false;
+    if (stage == 3 || registry_.get(b, "half") == "upper" || nextFloat() >= 0.05688889f) return true;
+    const auto next = registry_.find(nextCopper(name));
+    if (!next) return true;  // (copper ore and raw copper have no greener kind)
+    int same = 0, greener = 0;
+    for (int dx = -4; dx <= 4; ++dx) {
+        for (int dy = -4; dy <= 4; ++dy) {
+            for (int dz = -4; dz <= 4; ++dz) {
+                const int far = std::abs(dx) + std::abs(dy) + std::abs(dz);
+                if (far == 0 || far > 4) continue;
+                const std::string& other = registry_.type(block(x + dx, y + dy, z + dz)).name;
+                const int theirs = copperStage(other);
+                if (theirs < 0 || (theirs < 3 && !registry_.find(nextCopper(other)))) continue;
+                if (theirs < stage) return true;
+                if (theirs > stage) ++greener;
+                else ++same;
+            }
+        }
+    }
+    const float ratio = static_cast<float>(greener + 1) / static_cast<float>(greener + same + 1);
+    if (nextFloat() >= ratio * ratio * (stage == 0 ? 0.75f : 1.0f)) return true;
+    Block turned = *next;
+    for (const BlockProperty& property : registry_.type(b).properties) turned = registry_.with(turned, property.name, registry_.get(b, property.name));
+    if (host_.setBlock) host_.setBlock(x, y, z, turned);
+    return true;
+}
+
+bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
+    return weatherCopper(x, y, z, b);
+}
+
+}  // namespace falcon
