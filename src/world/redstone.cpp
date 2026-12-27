@@ -787,30 +787,34 @@ bool Redstone::resolvePush(int x, int y, int z, int facing, bool extending, Push
     return true;
 }
 
-// ComparatorBlock: the input on the side its facing points at (DiodeBlock.getInputSignal reads pos.relative(FACING), which is the side
-// a placed comparator has its two torches on). A block entity with an analog value of its own -- a chest, hopper or furnace by how full
-// it is, a lectern by the page it is open at, a sculk sensor by the frequency it last heard -- is read here and only here: a wire or a
-// repeater beside a chest is not powered by it. getInputSignal takes a plain fifteen as it is and only asks for the analog value below
-// that, which is why a sensor answering a signal and a frequency at once gives the signal.
+// ComparatorBlock.getInputSignal: the input on the side its facing points at (DiodeBlock.getInputSignal reads pos.relative(FACING), which
+// is the side a placed comparator has its two torches on). A block with an analog output of its own -- a chest or a furnace by how full it
+// is, a cake, a lectern, a sculk sensor by the frequency it last heard -- takes the place of the redstone signal, whichever is stronger.
+// Failing that, under fifteen, a solid block lets the comparator read the analog output of the block behind it.
 int Redstone::comparatorRear(int x, int y, int z, Block b) const {
     const int f = faceOf(b);
     if (f < 0) return 0;
     const int bx = x + kDx[f], by = y + kDy[f], bz = z + kDz[f];
-    const int back = signalAt(bx, by, bz, f);
-    if (back >= 15) return back;
-    int analog = 0;
     const Block source = block(bx, by, bz);
+    if (const int own = analogAt(bx, by, bz); own >= 0) return own;
+    int back = signalAt(bx, by, bz, f);
+    if (kindOf(source) == kWire) back = std::max(back, std::atoi(std::string(registry_.get(source, "power")).c_str()));
+    if (back >= 15 || !conductor(source)) return back;
+    const int far = analogAt(bx + kDx[f], by + kDy[f], bz + kDz[f]);
+    return far >= 0 ? far : back;
+}
+
+int Redstone::analogAt(int x, int y, int z) const {
+    const Block source = block(x, y, z);
     if (kindOf(source) == kSculkSensor || kindOf(source) == kCalibratedSculkSensor) {
         // SculkSensorBlock.getAnalogOutputSignal (which a calibrated sensor inherits unchanged): the frequency of the vibration it last heard, which is
         // the frequency itself and not the signal the vibration left, and nothing while the sensor is not active.
-        if (registry_.get(source, "sculk_sensor_phase") == "active") {
-            const auto held = sensorFrequency_.find(std::array<int, 3>{bx, by, bz});
-            analog = held == sensorFrequency_.end() ? 0 : held->second;
-        }
-    } else if (host_.analogSignal) {
-        analog = std::clamp(host_.analogSignal(bx, by, bz), 0, 15);
+        if (registry_.get(source, "sculk_sensor_phase") != "active") return 0;
+        const auto held = sensorFrequency_.find(std::array<int, 3>{x, y, z});
+        return held == sensorFrequency_.end() ? 0 : held->second;
     }
-    return std::max(back, analog);
+    if (!host_.analogSignal) return -1;
+    return std::min(host_.analogSignal(x, y, z), 15);
 }
 
 // DiodeBlock.getAlternateSignal: the two blocks across the input, each read for the signal it gives the comparator. (Whether the game

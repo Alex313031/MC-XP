@@ -89,7 +89,7 @@ public:
         std::function<int(const Aabb&)> entityCount;
         std::function<void(int, int, int)> dispense;                                          // a dispenser or dropper whose four-tick tick has come: fire it
         std::function<void(int, int, int)> craft;                                             // a crafter whose four-tick tick has come: craft from its grid (CrafterBlock.tick)
-        std::function<int(int, int, int)> analogSignal;                                       // a block entity's own analog output (a container's fullness, a lectern's page), which only a comparator reads
+        std::function<int(int, int, int)> analogSignal;                                       // a block's own analog output (a container's fullness, a lectern's page), which only a comparator reads; -1: it has none
         std::function<SkyState(int, int, int)> sky;                                           // the sky over a block, which a daylight detector reads (may be null: no detector ever changes)
         // How many things hold the block's inventory open (ChestBlockEntity.getOpenCount): TrappedChestBlock.ownSignal is that count, capped at
         // fifteen, so a trapped chest gives a signal while its window is open -- and a strong one to the block under it. Null: nothing is open.
@@ -169,6 +169,7 @@ private:
     [[nodiscard]] std::string noteInstrument(int x, int y, int z) const;
     // ComparatorBlock: the rear input (a block's signal, or a block entity's own analog value) and the strongest side input.
     [[nodiscard]] int comparatorRear(int x, int y, int z, Block b) const;
+    [[nodiscard]] int analogAt(int x, int y, int z) const;  // the analog output of the block there, or -1 when it has none
     [[nodiscard]] int comparatorSides(int x, int y, int z, Block b) const;
     [[nodiscard]] int comparatorOutput(int x, int y, int z, Block b) const;  // what the comparator would hold as its output now
     [[nodiscard]] int storedComparator(int x, int y, int z) const;           // what it is holding now (ComparatorBlockEntity)

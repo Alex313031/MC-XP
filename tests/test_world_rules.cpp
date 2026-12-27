@@ -620,7 +620,7 @@ void test_redstone_machines_real(const BlockRegistry& blocks) {
     };
     host.sound = [&](const std::string& event, float, float, double, double, double) { sounds.push_back(event); };
     host.drop = [&](const ItemStack& stack, double, double, double) { dropped.push_back(stack.type().name); };
-    host.analogSignal = [&](int x, int y, int z) { return x == 4 && y == 61 && z == 11 ? analog : 0; };
+    host.analogSignal = [&](int x, int y, int z) { return x == 4 && y == 61 && z == 11 && blocks.type(level.block(x, y, z)).name == "barrel" ? analog : -1; };
     Redstone redstone(level, host, 11);
     self = &redstone;
     const auto put = [&](int x, int y, int z, const char* text) { host.setBlock(x, y, z, b(text)); };
