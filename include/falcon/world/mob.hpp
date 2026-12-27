@@ -128,6 +128,7 @@ struct VillagerTrader {
     int restocksToday = 0;
     int lastRestock = 0;                          // game time of the last restock
     int lastRestockDay = -1;                      // the day of it (the counter of the two a day)
+    int food = 0;                                 // the points of the food it holds (Villager's inventory and foodLevel), for having children
 };
 
 struct Mob {
@@ -365,6 +366,12 @@ public:
     int shear(int id);
     // Sheep.setColor: a dye on a sheep. False when it already is that colour.
     bool dye(int id, int color);
+
+    // ---- villagers' children (world/villager_breeding.cpp) ----
+    // Food off the ground, into the villager's store; false when this is not something it takes.
+    bool villagerTakesFood(Mob& m, ItemStack& stack);
+    void tickVillagerLove(Mob& m, const MobTick& in);
+    [[nodiscard]] bool villagerHasSpareBed(const Mob& m, const MobTick& in) const;
 
     // Saving: the mobs as they are and the chunks that already had their animals.
     [[nodiscard]] NbtTag toNbt() const;

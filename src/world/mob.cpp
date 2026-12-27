@@ -632,12 +632,16 @@ void Mobs::die(Mob& m) {
 void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
     if (items.empty()) return;
     for (Mob& m : mobs_) {
-        if (!m.canPickUpLoot || m.dead()) continue;
+        if ((!m.canPickUpLoot && !m.trader) || m.dead()) continue;
         const Aabb box = m.box();
         const Aabb reach{box.minX - 1.0, box.minY - 0.5, box.minZ - 1.0, box.maxX + 1.0, box.maxY + 0.5, box.maxZ + 1.0};
         for (ItemEntity& item : items) {
             if (item.pickupDelay > 0 || item.stack.isEmpty()) continue;
             if (!item.box().intersects(reach)) continue;
+            if (m.trader) {
+                if (villagerTakesFood(m, item.stack)) break;
+                continue;
+            }
             MobSlot slot = kMobSlotCount;
             if (!mobWantsItem(m.equipment, item.stack, &slot)) continue;
             if (mobLogEnabled()) {
@@ -772,6 +776,10 @@ bool Mobs::dye(int id, int color) {
 void Mobs::breed(Mob& a, Mob& b) {
     a.love = b.love = 0;
     a.growingAge = b.growingAge = kAnimalBreedCooldown;
+    if (a.trader && b.trader) {  // Villager.eatAndDigestFood: each child costs both twelve points
+        a.trader->food -= 12;
+        b.trader->food -= 12;
+    }
     births_.push_back({a.id, b.id});
 }
 
@@ -802,7 +810,7 @@ void Mobs::finishBirths() {
         }
         applyAgeSize(*baby);
         // Animal.spawnChildFromBreeding drops the one to seven points a new animal is worth as an ExperienceOrb between its parents.
-        if (host_.addExperience) host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), x, y + 0.5, z);
+        if (host_.addExperience && type != "villager") host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), x, y + 0.5, z);
         falcon::log::line("animal: %s #%d born of #%d and #%d at %.1f %.1f %.1f (speed %.2f, health %.1f)\n", baby->species->id, baby->id, idA, idB, baby->x, baby->y, baby->z,
                           static_cast<double>(baby->speedValue()), static_cast<double>(baby->healthValue()));
     }
@@ -931,6 +939,7 @@ struct MobBrain {
             lookAhead();
             return true;
         }
+        if (m.trader) return m.love > 0 && seekPartner();  // (VillagerMakeLove)
         if (animalRule(sp().id) == nullptr) return false;
         if (m.baby()) return followParent();
         if (m.love > 0) return seekPartner();
@@ -1933,7 +1942,8 @@ bool Mobs::addTrades(Mob& m, int level, const MobTick& in) {
 // (Villager.assignProfessionWhenSpawned and the "acquire_job" behaviour, PoiManager's sixteen-block search); a workstation that is gone takes
 // the job and its offers away; and a used-up offer comes back twice a day (Villager.restock, its restock timer and its two a day).
 void Mobs::tickVillager(Mob& m, const MobTick& in) {
-    if (!m.trader || in.level == nullptr || m.dead()) return;
+    if (!m.trader || in.level == nullptr || m.dead() || m.baby()) return;  // (a child has no job)
+    tickVillagerLove(m, in);
     VillagerTrader& trader = *m.trader;
     const Level& level = *in.level;
     const bool check = m.age % 20 == 0;
@@ -2302,6 +2312,7 @@ NbtTag Mobs::toNbt() const {
             const VillagerTrader& trader = *m.trader;
             NbtTag job = NbtTag::compound();
             if (!trader.profession.empty()) job.put("profession", NbtTag::ofString(trader.profession));
+            job.put("food", NbtTag::ofInteger(NbtTag::Type::Int, trader.food));
             job.put("level", NbtTag::ofInteger(NbtTag::Type::Int, trader.level)).put("xp", NbtTag::ofInteger(NbtTag::Type::Int, trader.xp));
             if (trader.workstation[0] >= 0) {
                 NbtTag site;
@@ -2412,6 +2423,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             trader.profession = job->getString("profession");
             trader.level = static_cast<int>(job->getInt("level"));
             trader.xp = static_cast<int>(job->getInt("xp"));
+            trader.food = static_cast<int>(job->getInt("food"));
             trader.restocksToday = static_cast<int>(job->getInt("restocksToday"));
             trader.lastRestock = static_cast<int>(job->getInt("lastRestock"));
             trader.lastRestockDay = static_cast<int>(job->getInt("lastRestockDay", -1));
