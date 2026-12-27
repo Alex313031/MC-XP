@@ -211,6 +211,22 @@ bool tickGoals(MobActs& a) {
             }
         }
     }
+    // Wolf, Cat, Ocelot and Fox.registerGoals: what each hunts. Every wolf goes for skeletons; the hunting of animals is a wild one's.
+    if (id == "wolf" || id == "cat" || id == "ocelot" || id == "fox") {
+        if (!m.sitting && !m.baby() && m.target == 0 && m.love == 0) {
+            const bool wolf = id == "wolf", fox = id == "fox", wild = !m.tamed;
+            Mob* prey = nearest(a, 10.0, [&](const Mob& o) {
+                const std::string_view s = o.species->id;
+                if (wolf) return s == "skeleton" || s == "stray" || s == "wither_skeleton" || s == "bogged" || (wild && (s == "sheep" || s == "rabbit" || s == "fox"));
+                if (fox) return s == "chicken" || s == "rabbit" || s == "cod" || s == "salmon" || s == "tropical_fish";
+                return wild && (s == "rabbit" || s == "chicken") && (s != "chicken" || std::string_view(a.m.species->id) == "ocelot");
+            });
+            if (prey != nullptr) {
+                strike(a, *prey, wolf ? 4.0f : 2.0f);
+                return true;
+            }
+        }
+    }
     return false;
 }
 
