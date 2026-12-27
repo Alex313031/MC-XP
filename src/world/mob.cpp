@@ -83,6 +83,8 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"wither", MobKind::Hostile, 300.0f, 0.6f, 8.0f, 40.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage, 50, {{{"nether_star", 1, 1, 1.0f}}}},
         {"skeleton_horse", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"bone", 0, 2, 1.0f}}}},
         {"zombie_horse", MobKind::Passive, 25.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"rotten_flesh", 2, 3, 1.0f}}}},
+        {"ravager", MobKind::Hostile, 100.0f, 0.3f, 12.0f, 32.0f, 0, 20, {{{"saddle", 1, 1, 1.0f}}}},
+        {"zoglin", MobKind::Hostile, 40.0f, 0.3f, 6.0f, 16.0f, kMobFireImmune, 5, {{{"rotten_flesh", 1, 3, 1.0f}}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -548,6 +550,8 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->hurtTime = 10;
     }
     m->health -= applied;
+    const std::string_view kind = m->species->id;
+    knockback *= kind == "ravager" ? 0.25f : kind == "zoglin" ? 0.4f : 1.0f;  // (KNOCKBACK_RESISTANCE)
     if (knockback > 0.0f && !dragon) push(id, knockback, fromX - m->x, fromZ - m->z);  // (pushed away from where the blow came from; the dragon keeps its course)
     const bool hostile = m->species->kind != MobKind::Passive;
     const std::string base = std::string("entity.") + m->species->id + ".";
@@ -881,6 +885,7 @@ struct MobBrain final : MobActs {
     void particle(const char* name, double x, double y, double z) override {
         if (mobs.host_.particle) mobs.host_.particle(name, x, y, z, 0.0, 0.0, 0.0);
     }
+    bool setBlock(int x, int y, int z, Block b) override { return mobs.host_.setBlock && mobs.host_.setBlock(x, y, z, b); }
     void explode(float power) override {
         if (mobs.host_.explode && in.mobGriefing) mobs.host_.explode(m.x, m.y + static_cast<double>(m.height) * 0.5, m.z, power);
     }

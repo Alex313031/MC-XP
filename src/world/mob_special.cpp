@@ -376,6 +376,62 @@ void wither(MobActs& a) {
     }
 }
 
+// Ravager and Zoglin: they charge and toss what they hit. A zoglin goes for any creature but its own kind and creepers (ZoglinAi); a ravager tramples
+// leaves and crops in its way where mobs may (Ravager.aiStep).
+void brute(MobActs& a) {
+    Mob& m = a.m;
+    const bool ravager = std::string_view(m.species->id) == "ravager";
+    if (m.attackCooldown > 0) --m.attackCooldown;
+    const double range = static_cast<double>(m.species->follow);
+    bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
+    Mob* other = nullptr;
+    if (!ravager) {
+        other = nearestMob(a, 10.0, [](const Mob& o) {
+            const std::string_view id = o.species->id;
+            return id != "zoglin" && id != "creeper" && id != "end_crystal" && (o.species->traits & kMobSwims) == 0;
+        });
+        if (other != nullptr && hunting) {
+            const double x = other->x - m.x, z = other->z - m.z;
+            if (x * x + z * z >= a.distSq) other = nullptr;
+        }
+    }
+    m.target = hunting && other == nullptr ? 1 : 0;
+    const double reach = static_cast<double>(m.width) * 0.5 + 1.0;
+    if (other != nullptr) {
+        a.walkTo(other->x, other->y, other->z, 1.0f);
+        const double x = other->x - m.x, z = other->z - m.z;
+        if (x * x + z * z < reach * reach && std::abs(other->y - m.y) < 2.0 && m.attackCooldown <= 0) {
+            m.attackCooldown = 40;
+            const int id = other->id;
+            a.mobs.hurt(id, m.species->attack, m.x, m.z, 1.0f, false);
+            a.sound("entity.zoglin.attack", 1.0f, 1.0f);
+        }
+    } else if (hunting) {
+        a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
+        a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+        if (a.distSq < reach * reach && m.attackCooldown <= 0) {
+            m.attackCooldown = ravager ? 20 : 40;
+            a.hurtPlayer(m.species->attack, ravager ? 1.5f : 1.0f);
+            a.sound(ravager ? "entity.ravager.attack" : "entity.zoglin.attack", 1.0f, 1.0f);
+        }
+    } else {
+        a.wander();
+    }
+    if (ravager && a.in.mobGriefing && m.horizontalCollision) {
+        const BlockRegistry& registry = blockRegistry();
+        const int half = 1;
+        const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y)), bz = static_cast<int>(std::floor(m.z));
+        for (int x = bx - half; x <= bx + half; ++x) {
+            for (int z = bz - half; z <= bz + half; ++z) {
+                for (int y = by; y <= by + 2; ++y) {
+                    const std::string_view name = registry.type(a.level.block(x, y, z)).name;
+                    if (name.ends_with("_leaves") || name == "wheat" || name == "carrots" || name == "potatoes" || name == "beetroots") a.setBlock(x, y, z, Block::Air);
+                }
+            }
+        }
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -401,6 +457,10 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (const std::string_view id = a.m.species->id; id == "ravager" || id == "zoglin") {
+        brute(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "wither") {
         wither(a);
         return true;

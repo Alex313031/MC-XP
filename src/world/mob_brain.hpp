@@ -38,6 +38,7 @@ struct MobActs {
     virtual void drop(const char* item, int count) = 0;
     virtual void particle(const char* name, double x, double y, double z) = 0;
     virtual bool teleportRandom() = 0;
+    virtual bool setBlock(int x, int y, int z, Block b) = 0;
     virtual void explode(float power) = 0;  // where it stands (nothing when mobs may not change the world)
 
 protected:
