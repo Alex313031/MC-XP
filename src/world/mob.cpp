@@ -876,6 +876,7 @@ bool Mobs::tame(int id) {
     emitAround(*m, "heart", 7);
     m->tamed = true;
     m->sitting = false;
+    if (std::string_view(m->species->id) == "wolf") m->health = m->baseHealth = 40.0f;  // (Wolf.applyTamingSideEffects)
     m->collarColor = std::string_view(m->species->id) == "wolf" ? kWolfCollarRed : kSheepWoolWhite;  // (a wolf's collar is red, a cat's white)
     falcon::log::line("animal: %s #%d tamed\n", m->species->id, m->id);
     return true;
