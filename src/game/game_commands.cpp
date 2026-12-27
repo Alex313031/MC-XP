@@ -1614,9 +1614,8 @@ void CommandRunner::recipeCommand() {
 // The tables are the game's own (data/minecraft/loot_table): a block's own table is the one its drops come from, and a path ("gameplay/fishing")
 // is rolled through the same reader.
 void CommandRunner::lootCommand() {
-    if (has("insert") || has("replace") || has("spawn")) return fail("Falcon can only /loot into a player's inventory (loot give), not into blocks or the ground");
-    if (!has("give")) return unsupported("/loot with that form");
-    if (!picksPlayer(arg("players"))) return;
+    const std::string where = literals.size() > 1 ? literals[1] : std::string();
+    if (where == "give" && !picksPlayer(arg("players"))) return;
     if (s.loot_ == nullptr) return fail("Falcon has not read the game's loot tables");
     std::vector<ItemStack> drops;
     std::string shownTable;  // what the message names: the table that was rolled, or the block it was mined from
@@ -1664,11 +1663,63 @@ void CommandRunner::lootCommand() {
                        {shownTable.empty() ? std::string("this entity") : shownTable}));
     }
     const std::string shown = "[" + itemDisplayName(drops.front(), s.services_.language) + "]";
+    // loot give <players> | spawn <pos> | insert <pos> | replace entity|block <target> <slot> [<count>] (LootCommand)
     int given = 0;
-    for (ItemStack& stack : drops) {
-        given += stack.count;
-        s.inventory_.add(stack);
-        if (!stack.isEmpty()) s.dropFromPlayer(stack);
+    for (const ItemStack& stack : drops) given += stack.count;
+    if (where == "give") {
+        for (ItemStack& stack : drops) {
+            s.inventory_.add(stack);
+            if (!stack.isEmpty()) s.dropFromPlayer(stack);
+        }
+    } else if (where == "spawn") {
+        const Pos p = position(arg("targetPos"), false);
+        if (!p.ok) return;
+        for (const ItemStack& stack : drops) s.itemEntities_.spawn(stack, p.x, p.y, p.z, 0.0, 0.2, 0.0, 10, s.randomFloat() * 6.2831855f);
+    } else if (where == "insert") {
+        const std::optional<DataTarget> target = dataTarget("block", "targetPos");
+        if (!target) return;
+        BlockStorage* storage = s.storages_.find(target->pos);
+        if (storage == nullptr) return fail(tr("commands.item.target.not_a_container", {std::to_string(target->pos[0]), std::to_string(target->pos[1]), std::to_string(target->pos[2])}));
+        for (ItemStack& stack : drops) {
+            // Onto stacks of the same item first, then into the empty slots; what does not fit is lost, as in the game.
+            for (int i = 0; i < storage->items.size() && !stack.isEmpty(); ++i) {
+                ItemStack& held = storage->items.item(i);
+                if (held.isEmpty() || !isSameItemSameComponents(held, stack)) continue;
+                const int moved = std::min(stack.count, held.maxStackSize() - held.count);
+                if (moved <= 0) continue;
+                held.count += moved;
+                stack.count -= moved;
+            }
+            for (int i = 0; i < storage->items.size() && !stack.isEmpty(); ++i) {
+                if (!storage->items.item(i).isEmpty()) continue;
+                storage->items.item(i) = stack;
+                stack = ItemStack();
+            }
+        }
+        storage->items.setChanged();
+    } else {
+        const std::string kind = literals.size() > 2 ? literals[2] : std::string();
+        const std::optional<DataTarget> target = dataTarget(kind, kind == "block" ? "targetPos" : "entities");
+        if (!target) return;
+        const std::string first = arg("slot");
+        const std::size_t digits = first.find_last_not_of("0123456789");
+        const std::string prefix = digits == std::string::npos ? std::string() : first.substr(0, digits + 1);
+        const bool numbered = !prefix.empty() && prefix.back() == '.' && prefix.size() < first.size();
+        const int start = numbered ? std::atoi(first.c_str() + prefix.size()) : 0;
+        const int count = find("count") != nullptr ? std::atoi(arg("count").c_str()) : static_cast<int>(drops.size());
+        // The slots from the one named on: each takes one of the drops, those past the last are emptied.
+        for (int i = 0; i < count; ++i) {
+            ItemStack* slot = slotOf(*target, numbered ? prefix + std::to_string(start + i) : first);
+            if (slot == nullptr) {
+                if (i == 0) return fail(tr("commands.item.target.no_such_slot", {first}));
+                break;
+            }
+            *slot = i < static_cast<int>(drops.size()) ? drops[static_cast<std::size_t>(i)] : ItemStack();
+            if (!numbered) break;
+        }
+        if (target->kind == "block") {
+            if (BlockStorage* storage = s.storages_.find(target->pos)) storage->items.setChanged();
+        }
     }
     if (!shownTable.empty()) return say(tr("commands.drop.success.single_with_table", {std::to_string(given), shown, shownTable}));
     say(tr("commands.drop.success.single", {std::to_string(given), shown}));
