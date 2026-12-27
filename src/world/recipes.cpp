@@ -279,6 +279,11 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         if (!out.potion.isEmpty()) out.tintColor = out.potion.color;
         return CraftingMatch{out, index};
     }
+    for (const SpecialRecipe& r : special_) {
+        CraftingMatch match;
+        match.recipeIndex = index;
+        if (r.assemble(input, match.result, match.kept)) return match;
+    }
     for (const RocketRecipe& r : rockets_) {
         int fuel = 0;
         if (!r.matches(input, fuel)) continue;
@@ -293,7 +298,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '6'};  // (6: the imbue and rocket recipes are in the table, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '7'};  // (7: the dye and other special recipes are in the table, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -391,6 +396,9 @@ public:
             (void)indexOf(r.shell);
             (void)indexOf(r.fuel);
         }
+        for (const SpecialRecipe& r : m.special_) {
+            for (const Ingredient& i : r.slots) (void)indexOf(i);
+        }
         out.write(kRecipeCacheMagic, 4);
         put(out, fp);
         put(out, static_cast<std::uint32_t>(ordered.size()));
@@ -434,6 +442,14 @@ public:
             putString(out, r.id);
             put(out, indexOf(r.shell));
             put(out, indexOf(r.fuel));
+            putResult(out, r.result);
+        }
+        put(out, static_cast<std::uint32_t>(m.special_.size()));
+        for (const SpecialRecipe& r : m.special_) {
+            putString(out, r.id);
+            put(out, static_cast<std::uint8_t>(r.kind));
+            put(out, static_cast<std::uint8_t>(r.slots.size()));
+            for (const Ingredient& i : r.slots) put(out, indexOf(i));
             putResult(out, r.result);
         }
         put(out, static_cast<std::uint32_t>(m.cooking_.size()));
@@ -534,6 +550,20 @@ public:
             std::uint32_t a = 0, b = 0;
             if (!getString(in, r.id) || !get(in, a) || !get(in, b) || !ingredientAt(a, r.shell) || !ingredientAt(b, r.fuel) || !getResult(in, r.result)) return false;
             m.rockets_.push_back(std::move(r));
+        }
+        if (!get(in, count) || count > 100000) return false;
+        for (std::uint32_t k = 0; k < count; ++k) {
+            SpecialRecipe r;
+            std::uint8_t kind = 0, n = 0;
+            if (!getString(in, r.id) || !get(in, kind) || kind >= kSpecialKinds || !get(in, n)) return false;
+            r.kind = static_cast<SpecialKind>(kind);
+            r.slots.resize(n);
+            for (Ingredient& slot : r.slots) {
+                std::uint32_t a = 0;
+                if (!get(in, a) || !ingredientAt(a, slot)) return false;
+            }
+            if (!getResult(in, r.result)) return false;
+            m.special_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
         for (std::uint32_t k = 0; k < count; ++k) {
@@ -685,6 +715,20 @@ public:
         m_.rockets_.push_back(std::move(r));
     }
 
+    // A special recipe: the ingredients under `keys`, in that order (one the file does not name stays empty), and its result.
+    void special(const std::string& id, SpecialKind kind, const json& doc, std::initializer_list<const char*> keys) const {
+        SpecialRecipe r;
+        r.id = id;
+        r.kind = kind;
+        for (const char* key : keys) {
+            Ingredient ing;
+            if (const auto node = doc.find(key); node != doc.end()) (void)ingredient(*node, ing);
+            r.slots.push_back(std::move(ing));
+        }
+        if (doc.contains("result")) (void)result(doc["result"], r.result);
+        m_.special_.push_back(std::move(r));
+    }
+
     void cooking(const std::string& id, CookingKind kind, const json& doc) const {
         CookingRecipe r;
         r.id = id;
@@ -788,6 +832,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.imbue(id, *doc);
         } else if (type == "crafting_special_firework_rocket") {
             builder.rocket(id, *doc);
+        } else if (type == "crafting_dye") {
+            builder.special(id, SpecialKind::Dye, *doc, {"target", "dye"});
         } else if (type == "smelting") {
             builder.cooking(id, CookingKind::Smelting, *doc);
         } else if (type == "blasting") {

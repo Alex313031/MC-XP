@@ -88,6 +88,19 @@ struct RocketRecipe {
     [[nodiscard]] bool matches(const CraftingInput& input, int& fuelCount) const;
 };
 
+// The recipes that work on what a stack carries rather than on its item alone (the game's crafting_dye and crafting_special_*):
+// recipes_special.cpp makes their results. `slots` are the ingredients the kind reads, in the order named there.
+enum class SpecialKind : std::uint8_t { Dye };
+inline constexpr int kSpecialKinds = 1;
+struct SpecialRecipe {
+    std::string id;
+    SpecialKind kind = SpecialKind::Dye;
+    std::vector<Ingredient> slots;
+    ItemStack result;
+    // True when the grid makes something: `out` is it, and `kept` the cell of the input that is not used up (-1: all are).
+    [[nodiscard]] bool assemble(const CraftingInput& input, ItemStack& out, int& kept) const;
+};
+
 // smelting (a furnace), blasting (a blast furnace: ores and metal), smoking (a smoker: food) and campfire cooking (a campfire) : one ingredient cooked into one
 // result.
 enum class CookingKind : std::uint8_t { Smelting, Blasting, Smoking, Campfire };
@@ -187,6 +200,7 @@ private:
 struct CraftingMatch {
     ItemStack result;
     int recipeIndex = -1;
+    int kept = -1;  // the cell of the CraftingInput a special recipe leaves where it is (a copied book's original)
 };
 
 class RecipeManager {
@@ -208,7 +222,7 @@ public:
 
     [[nodiscard]] bool isFromGameData() const { return fromGameData_; }
     [[nodiscard]] bool isFromCache() const { return fromCache_; }
-    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size() + imbue_.size() + rockets_.size() + brewing_.size(); }
+    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size() + imbue_.size() + rockets_.size() + special_.size() + brewing_.size(); }
     [[nodiscard]] const std::vector<ShapedRecipe>& shaped() const { return shaped_; }
     [[nodiscard]] const std::vector<ShapelessRecipe>& shapeless() const { return shapeless_; }
     [[nodiscard]] const std::vector<TransmuteRecipe>& transmute() const { return transmute_; }
@@ -239,6 +253,7 @@ private:
     std::vector<TransmuteRecipe> transmute_;
     std::vector<ImbueRecipe> imbue_;
     std::vector<RocketRecipe> rockets_;
+    std::vector<SpecialRecipe> special_;
     std::vector<CookingRecipe> cooking_;
     std::vector<BrewingRecipe> brewing_;
 };

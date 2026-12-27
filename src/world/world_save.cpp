@@ -1,5 +1,7 @@
 #include "falcon/world/world_save.hpp"
 
+#include "falcon/world/dye.hpp"
+
 #include "falcon/util/log.hpp"
 #include "falcon/world/books.hpp"
 #include "falcon/world/item_registry.hpp"
@@ -508,6 +510,7 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     }
     stack.mapId = static_cast<int>(tag.getInt("mapId", -1));
     if (const NbtTag* book = tag.get("book"); book != nullptr && book->type == NbtTag::Type::Compound) stack.book = bookFromNbt(*book);
+    if (const int dyed = dye::dyedColor(stack.components); dyed >= 0) stack.tintColor = dyed;
     // Potions carry their liquid colour in the "minecraft:custom_color" component (0xAARRGGBB integer).
     if (!stack.components.empty()) {
         const std::string& comp = stack.components;
