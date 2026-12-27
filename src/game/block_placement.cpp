@@ -55,6 +55,25 @@ int clockwise(int face) {  // Direction.getClockWise (about Y)
 
 }  // namespace
 
+Block doorHingedByNeighbours(const BlockRegistry& registry, Block door, int x, int y, int z, const std::function<Block(int, int, int)>& at) {
+    const std::string_view facing = registry.get(door, "facing");
+    const int way = facing == "east" ? kEast : facing == "west" ? kWest : facing == "south" ? kSouth : kNorth;
+    const int right = clockwise(way), left = opposite(right);
+    static constexpr int kStep[6][2] = {{1, 0}, {-1, 0}, {0, 0}, {0, 0}, {0, 1}, {0, -1}};  // by Face: x and z
+    const auto full = [&](int side, int up) { return registry.state(at(x + kStep[side][0], y + up, z + kStep[side][1])).has(kStateFullCollision); };
+    const auto lowerDoor = [&](int side) {
+        const Block b = at(x + kStep[side][0], y, z + kStep[side][1]);
+        return endsWith(registry.type(static_cast<int>(registry.state(b).block)).name, "_door") && registry.get(b, "half") == "lower";
+    };
+    const int balance = (full(left, 0) ? -1 : 0) + (full(left, 1) ? -1 : 0) + (full(right, 0) ? 1 : 0) + (full(right, 1) ? 1 : 0);
+    const bool doorLeft = lowerDoor(left), doorRight = lowerDoor(right);
+    if ((!doorLeft || doorRight) && balance <= 0) {
+        if ((!doorRight || doorLeft) && balance >= 0) return door;
+        return registry.with(door, "hinge", "left");
+    }
+    return registry.with(door, "hinge", "right");
+}
+
 Block blockStateForPlacement(const PlacementContext& context) {
     const BlockRegistry& registry = context.registry;
     const BlockType& type = registry.type(context.blockIndex);
