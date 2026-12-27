@@ -756,7 +756,7 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
   * boats and rafts on water, minecarts on a rail; armour onto the player or a mob that takes things; shears on a sheep or a full beehive; a glass bottle from water or a full
     beehive; a water bottle onto dirt (mud); honeycomb on copper; glowstone into a respawn anchor; spawn eggs and armour stands; powder snow and fish buckets; snowballs, eggs,
     experience bottles, wind charges, fire charges and firework rockets.
-  * **everything else** -- and every item in a **dropper**, which has only this one behaviour (`DropperBlock.getDispenseBehavior`) -- is thrown out as an item entity. Not done:
+  * **everything else** -- and every item in a **dropper**, which has only this one behaviour (`DropperBlock.getDispenseBehavior`) -- is thrown out as an item entity, except that a dropper facing a container puts it in there. Not done:
     a saddle or armour onto a horse, a chest onto a donkey, a brush on an armadillo, a pumpkin or wither skull that would build a golem or wither. (The game's dispenser does not
     fill or empty a cauldron.)
 * **Sounds**: `block.dispenser.dispense` (level event 1000), `block.dispenser.fail` (1001) and `block.dispenser.launch` (1002, for a shot), at the block.
