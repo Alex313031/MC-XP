@@ -2,6 +2,7 @@
 
 #include "falcon/game/item_names.hpp"
 #include "falcon/world/books.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/dye.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace falcon {
 namespace {
@@ -113,6 +115,61 @@ void addTemplateLines(std::vector<TooltipLine>& lines, const std::string& kind, 
     lines.push_back({" " + language.get(key + kind + ".ingredients"), kTooltipBlue});
 }
 
+// The firework colours of a component's "[I;1,2]" list by the dye they came from ("Red, Custom").
+std::string colorNames(std::string_view list, const Language& language) {
+    std::string out;
+    const std::size_t semicolon = list.find(';');
+    std::size_t at = semicolon == std::string_view::npos ? 1 : semicolon + 1;
+    while (at < list.size() && list[at] != ']') {
+        const long value = std::strtol(std::string(list.substr(at, 16)).c_str(), nullptr, 10);
+        std::string name = language.get("item.minecraft.firework_star.custom_color");
+        for (int i = 0; i < 16; ++i) {
+            if (dye::kFireworkColor[i] == static_cast<std::uint32_t>(value)) name = language.get(std::string("item.minecraft.firework_star.") + dye::kNames[i]);
+        }
+        out += out.empty() ? name : ", " + name;
+        const std::size_t comma = list.find(',', at);
+        if (comma == std::string_view::npos) break;
+        at = comma + 1;
+    }
+    return out;
+}
+
+std::string shapeName(std::string_view explosion, const Language& language) {
+    std::string_view shape = compoundField(explosion, "shape");
+    if (shape.size() >= 2 && (shape.front() == '"' || shape.front() == '\'')) shape = shape.substr(1, shape.size() - 2);
+    return language.get("item.minecraft.firework_star.shape." + std::string(shape.empty() ? "small_ball" : shape));
+}
+
+// FireworkExplosion.addAdditionalTooltip: its colours, what it fades to, and whether it trails and twinkles.
+void addExplosionDetails(std::vector<TooltipLine>& lines, std::string_view explosion, const std::string& indent, const Language& language) {
+    const std::string_view colors = compoundField(explosion, "colors");
+    if (const std::string names = colorNames(colors, language); !names.empty()) lines.push_back({indent + names, kTooltipGray});
+    if (const std::string names = colorNames(compoundField(explosion, "fade_colors"), language); !names.empty()) {
+        lines.push_back({indent + language.get("item.minecraft.firework_star.fade_to") + " " + names, kTooltipGray});
+    }
+    const auto set = [&](const char* key) {
+        const std::string_view value = compoundField(explosion, key);
+        return !value.empty() && value != "0b" && value != "false";
+    };
+    if (set("has_trail")) lines.push_back({indent + language.get("item.minecraft.firework_star.trail"), kTooltipGray});
+    if (set("has_twinkle")) lines.push_back({indent + language.get("item.minecraft.firework_star.flicker"), kTooltipGray});
+}
+
+// The elements of a list of compounds: "[{...},{...}]".
+std::vector<std::string_view> compoundsOf(std::string_view list) {
+    std::vector<std::string_view> out;
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (list[i] == '{') {
+            if (depth++ == 0) start = i;
+        } else if (list[i] == '}' && --depth == 0) {
+            out.push_back(list.substr(start, i - start + 1));
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 std::string formatTickDuration(int ticks) {
@@ -145,6 +202,24 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     if (name == "firework_rocket") {
         const int flight = projectiles::rocketFlightDuration(stack.components);
         if (flight > 0) lines.push_back({format(language.get("item.minecraft.firework_rocket.flight_duration"), std::to_string(flight)), kTooltipGray});
+        // (the bursts, alike ones counted together)
+        const std::vector<std::string_view> explosions = compoundsOf(compoundField(componentValue(stack.components, "fireworks"), "explosions"));
+        for (std::size_t i = 0; i < explosions.size(); ++i) {
+            if (std::find(explosions.begin(), explosions.begin() + static_cast<std::ptrdiff_t>(i), explosions[i]) != explosions.begin() + static_cast<std::ptrdiff_t>(i)) continue;
+            const auto count = std::count(explosions.begin(), explosions.end(), explosions[i]);
+            const std::string shape = shapeName(explosions[i], language);
+            lines.push_back({count == 1 ? format(language.get("item.minecraft.firework_rocket.single_star"), shape)
+                                        : format(language.get("item.minecraft.firework_rocket.multiple_stars"), std::to_string(count), shape),
+                             kTooltipGray});
+            addExplosionDetails(lines, explosions[i], "  ", language);
+        }
+    }
+    // FireworkExplosion.addToTooltip: a star's own burst.
+    if (name == "firework_star") {
+        if (const std::string_view burst = componentValue(stack.components, "firework_explosion"); !burst.empty()) {
+            lines.push_back({shapeName(burst, language), kTooltipGray});
+            addExplosionDetails(lines, burst, "", language);
+        }
     }
     // DyedItemColor.addToTooltip
     if (dye::dyedColor(stack.components) >= 0) lines.push_back({language.get("item.dyed"), kTooltipGray});
