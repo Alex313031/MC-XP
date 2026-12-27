@@ -152,6 +152,7 @@ FunctionRun GameSession::runFunction(const std::string& id, const NbtTag* argume
 
 // ServerFunctionManager.tick and TimerQueue.tick: #minecraft:load once, #minecraft:tick every tick, then what /schedule left due.
 void GameSession::tickFunctions() {
+    updateObjectives();
     const CommandOrigin spawn{spawn_[0], spawn_[1], spawn_[2], 0.0f, 0.0f};
     // The server runs these, not a player: there is no @s.
     const auto run = [&](const std::string& id) { runFunction(id, nullptr, false, 0, spawn); };

@@ -42,7 +42,7 @@ void GameSession::saveCommandData() const {
     json root = json::object();
     root["tags"] = tags_;
     for (const auto& [name, o] : objectives_) {
-        root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}};
+        root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}, {"statSeen", o.statSeen}};
     }
     root["sidebar"] = sidebarObjective_;
     if (spawnSet_) root["spawn"] = {{"x", spawn_[0]}, {"y", spawn_[1]}, {"z", spawn_[2]}, {"personal", personalSpawn_}};
@@ -94,6 +94,7 @@ void GameSession::loadCommandData() {
             o.display = v.value("display", name);
             o.scores = v.value("scores", std::map<std::string, int>());
             o.enabled = v.value("enabled", std::set<std::string>());
+            o.statSeen = v.value("statSeen", std::int64_t{-1});
         }
         sidebarObjective_ = root.value("sidebar", std::string());
         if (const auto spawn = root.find("spawn"); spawn != root.end()) {

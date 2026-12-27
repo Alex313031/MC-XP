@@ -1853,6 +1853,41 @@ void GameSession::runCommand(const std::string& text) {
 
 // One reading of /execute's modifiers, in the order they were typed: /execute's chain changes where a command runs from and which entity it runs as,
 // and the command after `run` is run once for each of the frames the chain leaves (ExecuteCommand.performCommand's own loop).
+// ServerPlayer.doTick and ServerStatsCounter.increment: health, food and the like follow the player; a statistic criterion
+// ("minecraft.mined:minecraft.stone") counts up with its statistic from when the objective was made.
+void GameSession::updateObjectives() {
+    for (auto& [name, objective] : objectives_) {
+        const std::string& criteria = objective.criteria;
+        std::optional<int> value;
+        if (criteria == "health") value = static_cast<int>(std::ceil(vitals_.health));
+        else if (criteria == "food") value = vitals_.food;
+        else if (criteria == "air") value = airSupply_;
+        else if (criteria == "armor") value = static_cast<int>(armorPoints());
+        else if (criteria == "level") value = vitals_.level;
+        else if (criteria == "xp") value = pointsAtLevel(vitals_.level) + static_cast<int>(vitals_.progress * static_cast<float>(xpForNextLevel(vitals_.level)));
+        if (value) {
+            objective.scores[services_.playerName] = *value;
+            continue;
+        }
+        std::string key;
+        if (criteria == "totalKillCount") {
+            key = "custom/mob_kills";
+        } else if (const std::size_t colon = criteria.find(':'); colon != std::string::npos && criteria.rfind("minecraft.", 0) == 0) {
+            std::string what = criteria.substr(colon + 1);
+            if (what.rfind("minecraft.", 0) == 0) what.erase(0, 10);
+            key = criteria.substr(10, colon - 10) + "/" + what;
+        } else {
+            continue;
+        }
+        const auto found = stats_.find(key);
+        const std::int64_t total = found != stats_.end() ? found->second : 0;
+        if (objective.statSeen >= 0 && total > objective.statSeen) {
+            objective.scores[services_.playerName] += static_cast<int>(total - objective.statSeen);
+        }
+        objective.statSeen = total;
+    }
+}
+
 std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& typedOrigin, int depth) {
     if (!commands_) {
         addChatMessage(std::string(kSection) + "cThe game's command list is missing, so Falcon cannot run commands");

@@ -851,6 +851,7 @@ private:
         long long when = 0;
     };
     void tickFunctions();
+    void updateObjectives();  // the criteria that count by themselves
     FunctionRun runFunction(const std::string& id, const NbtTag* arguments, bool selfIsPlayer, int selfMob, const CommandOrigin& origin);
     [[nodiscard]] const std::vector<std::string>* functionLines(const std::string& id);
     [[nodiscard]] std::vector<std::string> functionTag(const std::string& tag, int depth = 0) const;
@@ -1620,6 +1621,7 @@ private:
         std::string criteria, display;
         std::map<std::string, int> scores;
         std::set<std::string> enabled;  // a "trigger" objective: who may /trigger it once
+        std::int64_t statSeen = -1;     // a statistic criterion: the total it has counted up to (-1: not looked yet)
     };
     std::map<std::string, Objective> objectives_;
     std::string sidebarObjective_;  // /scoreboard objectives setdisplay sidebar
