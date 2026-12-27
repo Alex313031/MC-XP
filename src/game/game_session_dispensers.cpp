@@ -229,6 +229,11 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::Equip:
+            // EquipmentDispenseItemBehavior: the first body in the cell in front with that slot free wears it.
+            if (!equipFromDispenser(plan.stack, plan.cell)) throwOut();
+            held.shrink(1);
+            break;
         case DispenseKind::PlaceBlock:
             // ShulkerBoxDispenseBehavior: the box goes down in the cell in front.
             setBlock(plan.cell[0], plan.cell[1], plan.cell[2], plan.block);
@@ -238,6 +243,37 @@ void GameSession::dispenseFrom(int x, int y, int z) {
     if (held.isEmpty()) held = ItemStack();
     // One line a fire, so a scripted run can see what each redstone pulse did (and which slot it came from).
     falcon::log::line("%s at %d %d %d: %s from slot %d\n", blockName.c_str(), x, y, z, dispenseKindName(plan.kind), slot);  // (a test aid)
+}
+
+// LivingEntity.canEquipWithDispenser: the player, an armour stand, or a mob that takes things off the ground, with the slot empty.
+bool GameSession::equipFromDispenser(const ItemStack& stack, const std::array<int, 3>& cell) {
+    const Aabb space{static_cast<double>(cell[0]), static_cast<double>(cell[1]), static_cast<double>(cell[2]), cell[0] + 1.0, cell[1] + 1.0, cell[2] + 1.0};
+    const EquipSlot slot = stack.type().armorSlot;
+    const auto sound = [this, &cell] {
+        const std::array<double, 3> at = {cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5};
+        playWorldSound("item.armor.equip_generic", SoundSource::Blocks, 1.0f, 1.0f, &at);
+    };
+    if (!dead_ && info_.gameType != 3 && space.intersects(player_.boundingBox())) {
+        const int own = slot == EquipSlot::Head ? Inventory::kHead : slot == EquipSlot::Chest ? Inventory::kChest : slot == EquipSlot::Legs ? Inventory::kLegs : Inventory::kFeet;
+        if (inventory_.item(own).isEmpty()) {
+            inventory_.item(own) = stack;
+            sound();
+            return true;
+        }
+    }
+    if (mobSim_ == nullptr) return false;
+    const MobSlot worn = slot == EquipSlot::Head ? kMobHead : slot == EquipSlot::Chest ? kMobChest : slot == EquipSlot::Legs ? kMobLegs : kMobFeet;
+    for (Mob& m : mobSim_->mobs()) {
+        if (m.dead() || m.species == nullptr || !space.intersects(m.box())) continue;
+        if (!m.canPickUpLoot && std::string_view(m.species->id) != "armor_stand") continue;
+        if (!m.equipment[worn].isEmpty()) continue;
+        m.equipment[worn] = stack;
+        m.equipmentDropChance[worn] = 2.0f;  // (setGuaranteedDrop)
+        m.persistent = true;
+        sound();
+        return true;
+    }
+    return false;
 }
 
 // FALCON_TEST_DISPENSER=<dispenser|dropper>:<item>[:<count>]: that block three blocks in front of the player, at head height,

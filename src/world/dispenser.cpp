@@ -136,7 +136,12 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
     plan.stack = stack.copyWithCount(1);
     const std::string& name = stack.type().name;
     // DropperBlock.getDispenseBehavior: a dropper has one behaviour and it is the default one.
-    const DispenseKind kind = dropper ? DispenseKind::Drop : dispenseKindOf(name);
+    DispenseKind kind = dropper ? DispenseKind::Drop : dispenseKindOf(name);
+    // DispenserBlock.getDispenseMethod: an item with no behaviour of its own that can be worn is put on whoever is in front.
+    const EquipSlot slot = stack.type().armorSlot;
+    if (!dropper && kind == DispenseKind::Drop && (slot == EquipSlot::Head || slot == EquipSlot::Chest || slot == EquipSlot::Legs || slot == EquipSlot::Feet)) {
+        kind = DispenseKind::Equip;
+    }
     const int cx = plan.cell[0], cy = plan.cell[1], cz = plan.cell[2];
     const Block front = world.block ? world.block(cx, cy, cz) : Block::Air;
     const StateInfo& frontInfo = world.registry.state(front);
@@ -249,6 +254,9 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             }
             break;
         }
+        case DispenseKind::Equip:
+            plan.kind = DispenseKind::Equip;  // (who is there is the caller's to see)
+            return plan;
         case DispenseKind::Fail:
         case DispenseKind::Drop: break;
     }
@@ -283,6 +291,7 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::PlaceBlock: return "placed a block";
         case DispenseKind::Boat: return "set a boat down";
         case DispenseKind::Minecart: return "set a minecart down";
+        case DispenseKind::Equip: return "equipped armour";
     }
     return "nothing (fail)";
 }

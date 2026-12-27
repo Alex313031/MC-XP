@@ -979,6 +979,7 @@ private:
     void shootArrowFromPlayer(const ItemStack& arrow, double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit, float yawOffsetDegrees = 0.0f);
     // A thrown trident's flight, its return (loyalty) or where it lies when it has none, and the trident itself drawn in the air.
     void tickPlayerTridents();
+    bool equipFromDispenser(const ItemStack& stack, const std::array<int, 3>& cell);  // false with nobody there to wear it
     void pickUpArrows();  // AbstractArrow.playerTouch: the stuck arrows the player walks into
     // ThrownEnderpearl: the pearl takes the player where it broke, at the price of Player's five points of damage.
     void teleportToPearl(const LocalPotion& pearl);
