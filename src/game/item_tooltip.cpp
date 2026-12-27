@@ -1,6 +1,7 @@
 #include "falcon/game/item_tooltip.hpp"
 
 #include "falcon/game/item_names.hpp"
+#include "falcon/world/books.hpp"
 #include "falcon/world/potions.hpp"
 
 #include <algorithm>
@@ -137,6 +138,12 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         addTemplateLines(lines, "netherite_upgrade", language);
     } else if (name.ends_with("_armor_trim_smithing_template")) {
         addTemplateLines(lines, "armor_trim", language);
+    }
+    // WrittenBookContent.addToTooltip: "by <author>" and which copy it is.
+    if (name == "written_book") {
+        const BookContent& book = bookOf(stack);
+        if (!book.author.empty()) lines.push_back({format(language.get("book.byAuthor"), book.author), kTooltipGray});
+        if (book.present) lines.push_back({language.get(bookGenerationKey(book.generation)), kTooltipGray});
     }
     // ChargedProjectiles.addToTooltip: what a wound crossbow holds, three of it with multishot.
     if (name == "crossbow" && stack.charged && stack.loadedItem != Item::Air) {
