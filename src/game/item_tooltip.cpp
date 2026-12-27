@@ -227,6 +227,25 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
             }
         }
     }
+    // ItemContainerContents.addToTooltip is read from the components: the first five stacks of a shulker box or the like, and how
+    // many more there are.
+    if (const std::vector<std::string_view> held = compoundsOf(componentValue(stack.components, "container")); !held.empty()) {
+        constexpr std::size_t kShown = 5;
+        for (std::size_t i = 0; i < held.size() && i < kShown; ++i) {
+            const std::string_view item = compoundField(held[i], "item");  // ({slot:0,item:{id:..,count:..}})
+            const std::string_view entry = item.empty() ? held[i] : item;
+            std::string_view id = compoundField(entry, "id");
+            if (id.size() >= 2 && id.front() == '"') id = id.substr(1, id.size() - 2);
+            if (id.starts_with("minecraft:")) id.remove_prefix(10);
+            const auto known = itemRegistry().find(std::string(id));
+            if (!known) continue;
+            const long count = std::max(1L, std::strtol(std::string(compoundField(entry, "count")).c_str(), nullptr, 10));
+            lines.push_back({format(language.get("item.container.item_count"), itemDisplayName(ItemStack(*known, 1), language), std::to_string(count)), 0xFFFFFFFFu});
+        }
+        if (held.size() > kShown) {
+            lines.push_back({format(language.get("item.container.more_items"), std::to_string(held.size() - kShown)), 0xFFFFFFFFu});
+        }
+    }
     // FireworkExplosion.addToTooltip: a star's own burst.
     if (name == "firework_star") {
         if (const std::string_view burst = componentValue(stack.components, "firework_explosion"); !burst.empty()) {
