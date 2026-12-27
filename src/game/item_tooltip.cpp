@@ -157,21 +157,6 @@ void addExplosionDetails(std::vector<TooltipLine>& lines, std::string_view explo
     if (set("has_twinkle")) lines.push_back({indent + language.get("item.minecraft.firework_star.flicker"), kTooltipGray});
 }
 
-// The elements of a list of compounds: "[{...},{...}]".
-std::vector<std::string_view> compoundsOf(std::string_view list) {
-    std::vector<std::string_view> out;
-    int depth = 0;
-    std::size_t start = 0;
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        if (list[i] == '{') {
-            if (depth++ == 0) start = i;
-        } else if (list[i] == '}' && --depth == 0) {
-            out.push_back(list.substr(start, i - start + 1));
-        }
-    }
-    return out;
-}
-
 }  // namespace
 
 std::string formatTickDuration(int ticks) {

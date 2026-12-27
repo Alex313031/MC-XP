@@ -2,11 +2,13 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/world/bundle.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 // GameSession: using an item that takes time: the use starts with the click and ends when the key is let go, the hotbar slot is
 // changed or the time runs out (starting, updating and finishing the use of an item, with what each item can be used for). A meal is
@@ -209,6 +211,15 @@ void GameSession::completeUsingItem() {
         playWorldSound("entity.player.burp", SoundSource::Players, 0.5f, 0.9f + randomFloat() * 0.1f);
     }
     consumeEffectsOf(type);
+    // SuspiciousStewEffects.onConsume: what the flower in the pot put in it.
+    for (const std::string_view effect : compoundsOf(componentValue(before.components, "suspicious_stew_effects"))) {
+        std::string_view id = compoundField(effect, "id");
+        if (id.size() >= 2 && id.front() == '"') id = id.substr(1, id.size() - 2);
+        if (id.starts_with("minecraft:")) id.remove_prefix(10);
+        const std::string_view length = compoundField(effect, "duration");
+        const int ticks = length.empty() ? 160 : static_cast<int>(std::strtol(std::string(length).c_str(), nullptr, 10));
+        if (!id.empty() && ticks > 0) addEffect(std::string(id), ticks, 0, true);
+    }
     // The other two on_consume_effects a drink has: milk is clear_all_effects, honey is remove_effects of poison.
     if (type.name == "milk_bucket") {
         while (!effects_.empty()) removeEffect(std::string(effects_.front().id));  // (a copy: the entry goes away)

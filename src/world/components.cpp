@@ -82,6 +82,20 @@ std::string rebuilt(std::string_view components, std::string_view key, const std
 
 }  // namespace
 
+std::vector<std::string_view> compoundsOf(std::string_view list) {
+    std::vector<std::string_view> out;
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (list[i] == '{') {
+            if (depth++ == 0) start = i;
+        } else if (list[i] == '}' && --depth == 0) {
+            out.push_back(list.substr(start, i - start + 1));
+        }
+    }
+    return out;
+}
+
 std::string_view compoundField(std::string_view compound, std::string_view key) {
     for (const Entry& e : entriesOf(compound)) {
         if (e.key == key) return e.value;

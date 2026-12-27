@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace falcon {
 
@@ -16,5 +17,8 @@ namespace falcon {
 
 // The same readers for a compound's own field ("colors" of an explosion): "" when it has none.
 [[nodiscard]] std::string_view compoundField(std::string_view compound, std::string_view key);
+
+// The elements of a list of compounds, "[{...},{...}]".
+[[nodiscard]] std::vector<std::string_view> compoundsOf(std::string_view list);
 
 }  // namespace falcon
