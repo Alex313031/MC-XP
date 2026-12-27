@@ -315,6 +315,32 @@ std::vector<std::string> argumentCandidates(const CommandNode& node, const Comma
         if (!ctx.playerName.empty()) out.push_back(ctx.playerName);
         return out;
     }
+    // The fixed sets their argument types suggest (DimensionArgument, TeamColorArgument, ScoreboardSlotArgument, SlotsArgument ...).
+    static const char* const kColours[] = {"black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
+                                           "dark_gray", "blue", "green", "aqua", "red", "light_purple", "yellow", "white"};
+    if (p == "minecraft:dimension") return {"minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"};
+    if (p == "minecraft:entity_anchor") return {"eyes", "feet"};
+    if (p == "minecraft:heightmap") return {"motion_blocking", "motion_blocking_no_leaves", "ocean_floor", "world_surface"};
+    if (p == "minecraft:team_color") {
+        std::vector<std::string> out(std::begin(kColours), std::end(kColours));
+        out.push_back("reset");
+        return out;
+    }
+    if (p == "minecraft:scoreboard_slot") {
+        std::vector<std::string> out = {"below_name", "list", "sidebar"};
+        for (const char* colour : kColours) out.push_back(std::string("sidebar.team.") + colour);
+        return out;
+    }
+    if (p == "minecraft:objective_criteria") return {"air", "armor", "deathCount", "dummy", "food", "health", "level", "totalKillCount", "trigger", "xp"};
+    if (p == "minecraft:item_slot" || p == "minecraft:slot_source") {
+        std::vector<std::string> out = {"armor.chest", "armor.feet", "armor.head", "armor.legs", "weapon", "weapon.mainhand", "weapon.offhand"};
+        const std::pair<const char*, int> groups[] = {{"container.", 54}, {"enderchest.", 27}, {"hotbar.", 9}, {"inventory.", 27}};
+        for (const auto& [prefix, count] : groups) {
+            for (int i = 0; i < count; ++i) out.push_back(prefix + std::to_string(i));
+            if (p == "minecraft:slot_source") out.push_back(prefix + std::string("*"));
+        }
+        return out;
+    }
     if (p == "minecraft:item_stack" && ctx.names) return ctx.names("minecraft:item");
     if ((p == "minecraft:block_state" || p == "minecraft:block_predicate") && ctx.names) return ctx.names("minecraft:block");
     if ((p == "minecraft:resource" || p == "minecraft:resource_key" || p == "minecraft:resource_or_tag" || p == "minecraft:resource_or_tag_key") && ctx.names) {
