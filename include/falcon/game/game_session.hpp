@@ -619,6 +619,8 @@ private:
     void tickContainers();
     void tickConduits();  // (game_session_conduits.cpp)
     [[nodiscard]] int conduitFrameSize(int x, int y, int z) const;
+    void conduitAttack(int x, int y, int z);
+    std::map<std::array<int, 3>, int> conduitTargets_;  // the mob each hunting conduit is after (not saved)
     // ---- hoppers (game_session_hoppers.cpp)
     void tickHoppers();
     bool insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove);

@@ -2,12 +2,14 @@
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
 
+#include "falcon/world/mob.hpp"
 #include "falcon/world/weather.hpp"
 
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace falcon {
@@ -40,6 +42,33 @@ int GameSession::conduitFrameSize(int x, int y, int z) const {
     return frame;
 }
 
+// ConduitBlockEntity.updateAndAttackTarget: a monster that is wet and within eight blocks is picked, and takes four points of magic damage
+// every two seconds for as long as it stays one.
+void GameSession::conduitAttack(int x, int y, int z) {
+    if (!mobSim_) return;
+    const auto prey = [&](const Mob& m) {
+        if (m.dead() || m.species == nullptr) return false;
+        const std::string_view id = m.species->id;  // (the game's Enemy: the ones that only hunt by night are monsters all the same)
+        if (m.species->kind != MobKind::Hostile && id != "spider" && id != "cave_spider" && id != "enderman" && id != "zombified_piglin") return false;
+        if (std::abs(m.x - (x + 0.5)) > 8.5 || std::abs(m.y - (y + 0.5)) > 8.5 || std::abs(m.z - (z + 0.5)) > 8.5) return false;
+        return m.inWater || rainsAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), static_cast<int>(std::floor(m.z)));
+    };
+    int& target = conduitTargets_[{x, y, z}];
+    const Mob* found = target > 0 ? mobSim_->find(target) : nullptr;
+    if (found == nullptr || !prey(*found)) {
+        std::vector<const Mob*> near;
+        for (const Mob& m : mobSim_->mobs()) {
+            if (prey(m)) near.push_back(&m);
+        }
+        found = near.empty() ? nullptr : near[static_cast<std::size_t>(randomInt(static_cast<int>(near.size())))];
+        target = found != nullptr ? found->id : 0;
+    }
+    if (found == nullptr) return;
+    const std::array<double, 3> where = {found->x, found->y, found->z};
+    playWorldSound("block.conduit.attack.target", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    mobSim_->hurt(found->id, 4.0f, found->x, found->z, 0.0f, false, true);
+}
+
 void GameSession::tickConduits() {
     if (remote_ || dead_ || gameTime_ % 40 != 0) return;
     constexpr int kChunks = 6;  // a whole frame reaches 96 blocks
@@ -67,6 +96,7 @@ void GameSession::tickConduits() {
                     const double reach = frame / 7 * 16;
                     const double px = std::floor(player_.x) - x, py = std::floor(player_.y) - y, pz = std::floor(player_.z) - z;
                     if (wet && px * px + py * py + pz * pz < reach * reach) addEffect("conduit_power", 260, 0, true, true);
+                    if (frame >= 42) conduitAttack(x, y, z);  // (ConduitBlockEntity.updateHunting: only a whole frame hunts)
                 }
             }
         }
