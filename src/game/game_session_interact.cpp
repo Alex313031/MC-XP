@@ -122,6 +122,27 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             return true;
         }
     }
+    // BeehiveBlock.useItemOn: a full hive gives three honeycombs to shears, or a bottle of honey to a glass bottle, and starts over.
+    if ((block == "beehive" || block == "bee_nest") && registry_->get(clicked, "honey_level") == "5" && (item == "shears" || item == "glass_bottle")) {
+        if (item == "shears") {
+            popItem("honeycomb", 3, x, y, z);
+            sound("block.beehive.shear");
+            wearTool(stack, 1);
+        } else if (const auto honey = itemRegistry().find("honey_bottle")) {
+            ItemStack bottle(*honey, 1);
+            sound("item.bottle.fill");
+            if (!creative()) {
+                if (stack.count <= 1) {
+                    stack = bottle;
+                } else {
+                    stack.shrink(1);
+                    if (!inventory_.add(bottle)) dropFromPlayer(bottle);
+                }
+            }
+        }
+        setBlock(x, y, z, registry_->with(clicked, "honey_level", "0"));
+        return true;
+    }
     // HoneycombItem.useOn: waxing copper keeps it from weathering further.
     if (item == "honeycomb" && waxCopper(x, y, z)) {
         useUpOne(stack);
