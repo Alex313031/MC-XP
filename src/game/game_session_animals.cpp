@@ -18,9 +18,29 @@ namespace falcon {
 bool GameSession::interactAnimal(int mobId, bool offhand) {
     Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
     if (mob == nullptr || mob->species == nullptr || mob->dead()) return false;
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    // Allay.mobInteract: an item given to it is what it goes gathering; an empty hand takes it back.
+    if (std::string_view(mob->species->id) == "allay") {
+        ItemStack& kept = mob->equipment[kMobHand];
+        if (kept.isEmpty() && !held.isEmpty()) {
+            kept = held.copyWithCount(1);
+            mob->equipmentDropChance[kMobHand] = 1.0f;
+            if (!creative()) {
+                held.shrink(1);
+                if (held.isEmpty()) held = ItemStack();
+            }
+        } else if (!kept.isEmpty() && held.isEmpty()) {
+            held = kept;
+            kept = ItemStack();
+        } else {
+            return false;
+        }
+        const std::array<double, 3> at = {mob->x, mob->y, mob->z};
+        playWorldSound("entity.allay.item_given", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        return true;
+    }
     const AnimalFoods* foods = animalFoods_.get();
     if (foods == nullptr) return false;
-    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
     const std::string species = mob->species->id;
     const AnimalRule* rule = animalRule(species);
     const bool empty = held.isEmpty();

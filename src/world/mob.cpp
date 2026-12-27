@@ -88,6 +88,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"camel", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1, {{}}},
         {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1, {{}}},
         {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -684,6 +685,31 @@ void Mobs::die(Mob& m) {
 void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
     if (items.empty()) return;
     for (Mob& m : mobs_) {
+        if (!m.dead() && std::string_view(m.species->id) == "allay" && !m.equipment[kMobHand].isEmpty() && m.shootCooldown <= 0) {
+            // AllayAi: it looks for dropped items like the one it holds, and gathers them up to a stack.
+            double best = 16.0 * 16.0;
+            const Aabb at = m.box();
+            const Aabb reach{at.minX - 0.6, at.minY - 0.6, at.minZ - 0.6, at.maxX + 0.6, at.maxY + 0.6, at.maxZ + 0.6};
+            for (ItemEntity& item : items) {
+                if (item.stack.isEmpty() || item.pickupDelay > 0 || item.stack.item != m.equipment[kMobHand].item || m.stateTicks >= 64) continue;
+                if (item.box().intersects(reach)) {
+                    const int take = std::min(item.stack.count, 64 - m.stateTicks);
+                    m.stateTicks += take;
+                    item.stack.shrink(take);
+                    if (item.stack.isEmpty()) item.stack = ItemStack();
+                    if (host_.sound) host_.sound("entity.item.pickup", m.x, m.y, m.z, 0.2f, 2.0f, false);
+                    continue;
+                }
+                const double x = item.x - m.x, y = item.y - m.y, z = item.z - m.z;
+                if (x * x + y * y + z * z < best) {
+                    best = x * x + y * y + z * z;
+                    m.flyTargetX = item.x;
+                    m.flyTargetY = item.y;
+                    m.flyTargetZ = item.z;
+                    m.flyTimer = 5;
+                }
+            }
+        }
         if ((!m.canPickUpLoot && !m.trader) || m.dead()) continue;
         const Aabb box = m.box();
         const Aabb reach{box.minX - 1.0, box.minY - 0.5, box.minZ - 1.0, box.maxX + 1.0, box.maxY + 0.5, box.maxZ + 1.0};

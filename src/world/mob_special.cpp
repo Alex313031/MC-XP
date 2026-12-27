@@ -511,6 +511,44 @@ bool sniffer(MobActs& a) {
     return false;
 }
 
+// Allay: flies to the items it is gathering (mob.cpp's pickUpItems finds them), brings them to the player, and otherwise hovers near (AllayAi).
+void allay(MobActs& a) {
+    Mob& m = a.m;
+    if (m.shootCooldown > 0) --m.shootCooldown;
+    if (m.age % 10 == 0) m.health = std::min(m.healthValue(), m.health + 1.0f);
+    const bool holds = !m.equipment[kMobHand].isEmpty();
+    double tx = m.x, ty = m.y, tz = m.z;
+    if (holds && m.flyTimer > 0) {
+        --m.flyTimer;
+        tx = m.flyTargetX;
+        ty = m.flyTargetY;
+        tz = m.flyTargetZ;
+    } else if (holds && a.distSq < 64.0 * 64.0) {
+        tx = a.in.player[0];
+        ty = a.in.player[1] + 1.2;
+        tz = a.in.player[2];
+        if (a.distSq < 9.0 && m.stateTicks > 0) {
+            a.drop(m.equipment[kMobHand].type().name.c_str(), m.stateTicks);
+            a.sound("entity.allay.item_thrown", 1.0f, 1.0f);
+            m.stateTicks = 0;
+            m.shootCooldown = 100;
+        }
+    } else {
+        tx = m.x + std::sin(static_cast<double>(m.age) * 0.03) * 2.0;
+        tz = m.z + std::cos(static_cast<double>(m.age) * 0.03) * 2.0;
+        ty = m.y + std::sin(static_cast<double>(m.age) * 0.1) * 0.5;
+    }
+    const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
+    const double length = std::sqrt(x * x + y * y + z * z);
+    if (length > 1.5 || (holds && m.flyTimer > 0 && length > 0.2)) {
+        m.vx += x / length * 0.02;
+        m.vy += y / length * 0.02;
+        m.vz += z / length * 0.02;
+        a.turnBody(yawTowards(x, z), 20.0f);
+    }
+    a.lookAhead();
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -536,6 +574,10 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "allay") {
+        allay(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "sniffer") return sniffer(a);
     if (std::string_view(a.m.species->id) == "armadillo") return armadillo(a);
     if (std::string_view(a.m.species->id) == "camel") return camel(a);

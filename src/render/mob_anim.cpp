@@ -72,6 +72,10 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("left_mid_leg", 0, swing);
         turn("left_hind_leg", 0, -swing);
         turn("head", 0, 0.9f * pose.action + std::sin(age * 0.5f) * 0.1f * pose.action);
+    } else if (type == "allay") {  // AllayModel: the wings beat
+        const float flap = std::cos(age * 1.0f) * 0.4f;
+        turn("right_wing", 1, -flap);
+        turn("left_wing", 1, flap);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }
