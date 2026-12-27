@@ -111,6 +111,17 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    // PotionItem.useOn: a water bottle soaks dirt into mud (not from underneath), and the empty bottle stays.
+    if (item == "potion" && stack.potion.type == "water" && hit.face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt")) {
+        if (const auto mud = registry_->find("mud")) {
+            setBlock(x, y, z, *mud);
+            sound("entity.generic.splash");
+            sound("item.bottle.empty");
+            for (int i = 0; i < 5; ++i) particles_.spawnNamed("splash", x + randomFloat(), y + 1.0, z + randomFloat(), 0.0, 1.0, 0.0);
+            if (const auto bottle = itemRegistry().find("glass_bottle"); bottle && !creative()) stack = ItemStack(*bottle, 1);
+            return true;
+        }
+    }
     // HoneycombItem.useOn: waxing copper keeps it from weathering further.
     if (item == "honeycomb" && waxCopper(x, y, z)) {
         useUpOne(stack);
