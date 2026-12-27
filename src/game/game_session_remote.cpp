@@ -627,7 +627,16 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         remoteMenuOpen_ = true;
         containerOpenRequested_ = true;
     };
+    h.openMount = [this](int id, int columns, int entity) { openRemoteMount(id, columns, entity); };
     h.containerContent = [this](int id, const std::vector<ItemStack>& items, const ItemStack& carried) {
+        if (horseContainerId_ == id && horseMenu_) {
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const int inventorySlot = horseMenu_->setFromServer(static_cast<int>(i), items[i]);
+                if (inventorySlot >= 0 && inventorySlot < 41) remoteSlots_[static_cast<std::size_t>(inventorySlot)] = items[i];
+            }
+            horseMenu_->setCarried(carried);
+            return;
+        }
         if (!remoteMenuOpen_ || remoteMenu_->containerId() != id) return;
         for (std::size_t i = 0; i < items.size(); ++i) {
             const int inventorySlot = remoteMenu_->setFromServer(static_cast<int>(i), items[i]);
@@ -636,6 +645,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         remoteMenu_->setCarried(carried);
     };
     h.containerSlot = [this](int id, int slot, const ItemStack& stack) {
+        if (horseContainerId_ == id && horseMenu_) {
+            const int inventorySlot = horseMenu_->setFromServer(slot, stack);
+            if (inventorySlot >= 0 && inventorySlot < 41) remoteSlots_[static_cast<std::size_t>(inventorySlot)] = stack;
+            return;
+        }
         if (!remoteMenuOpen_ || remoteMenu_->containerId() != id) return;
         const int inventorySlot = remoteMenu_->setFromServer(slot, stack);
         if (inventorySlot >= 0 && inventorySlot < 41) remoteSlots_[static_cast<std::size_t>(inventorySlot)] = stack;
@@ -651,13 +665,18 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (remoteMenuOpen_ && remoteMenu_->containerId() == id) remoteMenu_->setData(index, value);
     };
     h.containerClose = [this](int id) {
+        if (horseContainerId_ == id) {
+            horseContainerId_ = 0;
+            containerCloseRequested_ = true;
+        }
         if (remoteMenuOpen_ && remoteMenu_->containerId() == id) {
             remoteMenuOpen_ = false;
             containerCloseRequested_ = true;
         }
     };
     h.cursor = [this](const ItemStack& stack) {
-        if (remoteMenuOpen_) remoteMenu_->setCarried(stack);
+        if (horseContainerId_ != 0 && horseMenu_) horseMenu_->setCarried(stack);
+        else if (remoteMenuOpen_) remoteMenu_->setCarried(stack);
         else inventoryMenu_->setCarried(stack);
     };
     h.selfFlags = [this](int flags) { selfOnFire_ = (flags & 1) != 0; };
@@ -1230,7 +1249,8 @@ void GameSession::tickRiding(const PlayerInput& input) {
         seatBody.z = vehicle->z;
         seatBody.yaw = vehicle->yaw;
     }
-    const std::array<double, 3> seat = seatBody.seat(isRaft, index, count);
+    // (a boat has its own places; an animal or a cart seats its rider where EntityType's passenger attachment says)
+    const std::array<double, 3> seat = isBoat ? seatBody.seat(isRaft, index, count) : remote_->riderSeat(*vehicle, index);
     player_.x = seat[0];
     player_.y = seat[1];
     player_.z = seat[2];
@@ -1319,6 +1339,9 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             mob.scale = p.baby ? 0.5f : 1.0f;
             mob.swell = p.maxSwell > 0 ? std::clamp((static_cast<float>(p.oldSwell) + static_cast<float>(p.swell - p.oldSwell) * partial) / static_cast<float>(p.maxSwell), 0.0f, 1.0f) : 0.0f;
             mob.tamed = (p.tamableFlags & 4) != 0;
+            mob.saddled = !p.equipment[7].isEmpty();
+            mob.bodyArmor = p.equipment[6].isEmpty() ? std::string() : horseArmorMaterial(p.equipment[6].type().name);
+            mob.ridden = remote_->passengersOf(id) != nullptr;
             if (p.sheepWool >= 0) mob.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(p.sheepWool, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
             for (std::size_t piece = 0; piece < 4; ++piece) {
                 const ItemStack& armor = p.equipment[5 - piece];

@@ -7,14 +7,22 @@
 #include "falcon/world/inventory.hpp"
 #include "falcon/world/menu.hpp"
 
+#include <functional>
 #include <string>
 
 namespace falcon {
 
 class HorseMenu final : public ContainerMenu {
 public:
-    // `saddle` and `armor`: whether the animal has those slots; `columns`: the width of its chest, 0 with none (three rows of it).
-    HorseMenu(MenuPlayer player, bool saddle, bool armor, int columns);
+    // `saddle` and `armor`: whether the animal has those slots; `columns`: the width of its chest, 0 with none (three rows of it). `carpet`: the
+    // armour slot is a llama's, which takes a carpet. The slots are numbered as the game numbers them whichever of the two the animal has: 0 the
+    // saddle, 1 the body armour, then the chest and the player's own.
+    HorseMenu(MenuPlayer player, bool saddle, bool armor, int columns, bool carpet = false);
+
+    // AbstractMountInventoryScreen's picture of the animal, drawn into the box by whoever opened the window (mouse in GUI units).
+    std::function<void(GuiGraphics&, int x0, int y0, int x1, int y1, float mouseX, float mouseY)> drawMount;
+    // A server's window: what it says a slot holds. The number of that slot in the Inventory when it is one of the player's, else -1.
+    int setFromServer(int menuSlot, ItemStack stack);
 
     ItemStack quickMoveStack(int index) override;
 

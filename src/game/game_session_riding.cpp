@@ -2,6 +2,9 @@
 // sneaking gets them off again. What the animal does under them is the mob's own (world/mount.hpp).
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/screen_services.hpp"
+#include "falcon/ui/gui_graphics.hpp"
+#include "falcon/net/multiplayer_client.hpp"
+#include "falcon/render/player_preview.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -227,6 +230,10 @@ void GameSession::openHorseInventory(int mobId) {
         if (const auto saddle = itemRegistry().find("saddle")) horseMenu_->gear().item(0) = ItemStack(*saddle, 1);
     }
     horseMenu_->gear().item(1) = mob->mount.bodyArmor;
+    horseMenu_->drawMount = [this, mobId](GuiGraphics& g, int x0, int y0, int x1, int y1, float mouseX, float mouseY) {
+        if (const Mob* shown = mobSim_ ? mobSim_->find(mobId) : nullptr) drawMountPreview(g, x0, y0, x1, y1, mouseX, mouseY, shown->species->id, shown->mount.variant, shown->height);
+    };
+    horseContainerId_ = 0;
     for (int i = 0; i < horseMenu_->chest().size() && i < static_cast<int>(mob->mount.chest.size()); ++i) horseMenu_->chest().item(i) = mob->mount.chest[static_cast<std::size_t>(i)];
     horseMenu_->onClicked = [this](int, int, ClickType, const std::vector<std::pair<int, ItemStack>>&, const ItemStack&) { syncHorseMenu(); };
     horseMenu_->onRemoved = [this] {
@@ -238,10 +245,74 @@ void GameSession::openHorseInventory(int mobId) {
     horseOpenRequested_ = true;
 }
 
+void GameSession::drawMountPreview(GuiGraphics& g, int x0, int y0, int x1, int y1, float mouseX, float mouseY, const std::string& type, int variant, float height) {
+    if (!playerPreview_ || horseMenu_ == nullptr) return;
+    PlayerPreview::View view;
+    view.x0 = x0;
+    view.y0 = y0;
+    view.x1 = x1;
+    view.y1 = y1;
+    view.guiScale = std::max(g.guiScale(), 1);
+    view.scale = 17.0f;    // AbstractMountInventoryScreen: scale 17, offset 0.25
+    view.offsetY = 0.25f;
+    view.mouseX = mouseX;
+    view.mouseY = mouseY;
+    PlayerPreview::Mount mount;
+    mount.type = type;
+    mount.coat = coatPicture(type, variant);
+    if (mount.coat.empty()) mount.coat = type == "donkey" || type == "mule" ? "horse/" + type : type + "/" + type;
+    mount.markings = markingsPicture(type, variant);
+    mount.saddled = !horseMenu_->gear().item(0).isEmpty();
+    if (const ItemStack& armor = horseMenu_->gear().item(1); !armor.isEmpty()) mount.armor = horseArmorMaterial(armor.type().name);
+    mount.height = height;
+    const Image picture = playerPreview_->renderMount(view, mount);
+    g.textures().add("falcon:mount_preview", picture);
+    g.blit(g.textures().get("falcon:mount_preview"), x0, y0, 0.0f, 0.0f, x1 - x0, y1 - y0, x1 - x0, y1 - y0);
+}
+
+void GameSession::openRemoteMount(int containerId, int columns, int entityId) {
+    const net::RemotePlayer* animal = remote_ ? remote_->entity(entityId) : nullptr;
+    const std::string* type = animal != nullptr ? remote_->mobName(animal->type) : nullptr;
+    if (type == nullptr) {
+        if (remote_) remote_->sendContainerClose(containerId);
+        return;
+    }
+    const std::string species = *type;
+    const bool llama = species == "llama" || species == "trader_llama";
+    stopUsingItem();
+    horseMenu_ = std::make_unique<HorseMenu>(inventoryMenu_->player(), !llama, llama || species == "horse" || species == "zombie_horse", std::clamp(columns, 0, 5), llama);
+    horseMenu_->onClicked = [this, containerId](int slot, int button, ClickType click, const std::vector<std::pair<int, ItemStack>>& changed, const ItemStack& carried) {
+        if (remote_ && remote_->inPlay()) remote_->sendContainerClick(containerId, slot, button, static_cast<int>(click), changed, carried);
+    };
+    horseMenu_->onRemoved = [this, containerId] {
+        if (remote_ && remote_->inPlay() && horseContainerId_ == containerId) remote_->sendContainerClose(containerId);
+        horseContainerId_ = 0;
+    };
+    const float height = species == "llama" || species == "trader_llama" ? 1.87f : species == "donkey" ? 1.5f : species == "camel" ? 2.375f : 1.6f;
+    horseMenu_->drawMount = [this, species, height](GuiGraphics& g, int x0, int y0, int x1, int y1, float mouseX, float mouseY) {
+        drawMountPreview(g, x0, y0, x1, y1, mouseX, mouseY, species, 0, height);
+    };
+    horseContainerId_ = containerId;
+    horseMenuMobId_ = -1;
+    horseMenuTitle_ = services_.language.get("entity.minecraft." + species);
+    horseOpenRequested_ = true;
+}
+
 bool GameSession::openRiddenInventory() {
+    if (remote_) {  // MultiPlayerGameMode.isServerControlledInventory: on an animal with a window of its own, or a chest boat, the server opens it
+        if (!riding()) return false;
+        const net::RemotePlayer* vehicle = remote_->entity(remote_->vehicle());
+        const std::string* type = vehicle != nullptr ? remote_->mobName(vehicle->type) : nullptr;
+        if (type == nullptr) return false;
+        const std::string& t = *type;
+        const bool own = isHorseKind(t) || t == "trader_llama" || t == "camel" || t == "skeleton_horse" || t == "zombie_horse" || t.ends_with("_chest_boat") || t.ends_with("_chest_raft") ||
+                         t.ends_with("nautilus");
+        if (own) remote_->sendOpenInventory();
+        return own;
+    }
     const Mob* mob = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
-    if (mob == nullptr || !mob->tamed || !isHorseKind(mob->species->id)) return false;
-    openHorseInventory(ridingMobId_);
+    if (mob == nullptr || !isHorseKind(mob->species->id)) return false;
+    openHorseInventory(ridingMobId_);  // (nothing opens on an untamed one: AbstractHorse.openCustomInventoryScreen)
     return true;
 }
 

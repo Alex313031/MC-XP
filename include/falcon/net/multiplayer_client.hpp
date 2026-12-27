@@ -91,7 +91,7 @@ struct RemotePlayer {
     int lerpSteps = 0, headSteps = 0;
     float bodyYaw = 0, bodyYawO = 0;  // Where a player's body faces: it follows the way they walk, the head turns on it
     // What is held and worn, by EquipmentSlot (the game's order): main hand, off hand, feet, legs, chest, head.
-    std::array<ItemStack, 6> equipment;
+    std::array<ItemStack, 8> equipment;  // EquipmentSlot's order: the hands, feet to head, the body (horse armour) and the saddle
     bool onGround = true;
     bool sneaking = false;
     // The swing of an arm (LivingEntity.swing / updateSwingTime): six ticks, started by the animate packet; `swing` is how far it is (0..1), `swingO` how far it was a tick ago.
@@ -288,6 +288,7 @@ struct RemoteHandler {
     // A container that is not the player's own: the server opens one (its id, the number of its menu type in the registry, its title), says what its slots hold (the menu's own
     // numbering: the container's slots, then the player's 27 and the hotbar), the numbers it shows (a furnace's fire), and closes it. `cursor` is the stack on the cursor.
     std::function<void(int id, int menuType, const StyledText& title)> openContainer;
+    std::function<void(int id, int columns, int entityId)> openMount;  // the window of a horse, a donkey, a mule or a llama (ClientboundMountScreenOpenPacket)
     std::function<void(int id, const std::vector<ItemStack>& items, const ItemStack& carried)> containerContent;
     std::function<void(int id, int slot, const ItemStack&)> containerSlot;
     std::function<void(int id, int index, int value)> containerData;
@@ -472,6 +473,9 @@ public:
     // The player uses something on an entity (ServerboundInteractPacket): the point that was hit, relative to the entity, and whether sneaking. A boat is boarded, a villager trades,
     // a frame takes the item, an armor stand is dressed ... all of it by the server's answer.
     void sendInteract(int entityId, double dx, double dy, double dz, bool secondary);
+    void sendOpenInventory();  // the inventory key on a mount with a window of its own (ServerboundPlayerCommandPacket OPEN_INVENTORY)
+    // Where the `index`th rider of an animal or a cart sits (Entity.positionRider), as the rider's feet.
+    [[nodiscard]] std::array<double, 3> riderSeat(const RemotePlayer& mount, int index) const;
     void sendAttack(int entityId);  // the player hits this entity (ServerboundAttackPacket)
     void holdActions(bool on) { connection_.hold(on); }  // (Connection::hold)
     void releaseActions() { connection_.release(); }

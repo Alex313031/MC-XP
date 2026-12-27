@@ -1000,10 +1000,6 @@ void MultiplayerClient::tickPlayers() {
             return name.size() >= t.size() && name.compare(name.size() - t.size(), t.size(), t) == 0;
         };
         const bool boat = ends("_boat") || ends("_raft"), raft = ends("_raft");
-        const MountSeat* table = nullptr;
-        for (const MountSeat& s : kMountSeats) {
-            if (name == s.type) table = &s;
-        }
         for (std::size_t i = 0; i < riders.size(); ++i) {
             const auto found = players_.find(riders[i]);
             if (found == players_.end() || riders[i] == controlledEntity_) continue;
@@ -1020,17 +1016,10 @@ void MultiplayerClient::tickPlayers() {
                 sy = at[1];
                 sz = at[2];
             } else {
-                float ax = 0.0f, ay = 0.5f, az = 0.0f;  // (a mount that is not in the table: about at its middle)
-                if (table != nullptr) {
-                    const int slot = std::min(static_cast<int>(i), std::max(0, table->riders - 1));
-                    ax = table->seat[slot][0];
-                    ay = table->seat[slot][1];
-                    az = table->seat[slot][2];
-                }
-                const double angle = static_cast<double>(-v.yaw * 0.017453292f);  // Vec3.yRot
-                sx = v.x + ax * std::cos(angle) + az * std::sin(angle);
-                sy = v.y + ay - 0.6;
-                sz = v.z + az * std::cos(angle) - ax * std::sin(angle);
+                const std::array<double, 3> at = riderSeat(v, static_cast<int>(i));
+                sx = at[0];
+                sy = at[1];
+                sz = at[2];
             }
             rider.x = rider.sx = sx;
             rider.y = rider.sy = sy;
@@ -1306,6 +1295,15 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             unpackBlockPos(r.i64(), x, y, z);
             const int data = r.i32();
             if (r.ok && h.levelEvent) h.levelEvent(type, x, y, z, data);
+            break;
+        }
+        case 42: {  // mount_screen_open: the container, how many columns of chest, the animal
+            const int container = r.varint();
+            const int columns = r.varint();
+            const int entity = r.i32();
+            if (!r.ok) break;
+            if (h.openMount) h.openMount(container, columns, entity);
+            else sendContainerClose(container);
             break;
         }
         case 60: {  // open_screen: a chest, a furnace ...: the id of the container, the number of its menu type, its title
@@ -2152,6 +2150,10 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 break;
             }
             if (const auto it = players_.find(id); it != players_.end() && r.ok) {
+                // TamableAnimal and AbstractHorse.spawnTamingParticles: seven hearts when it gives in, seven puffs of smoke when it does not
+                if ((status == 6 || status == 7) && h.particles) {
+                    h.particles(status == 7 ? "heart" : "smoke", it->second.x, it->second.y + 1.0, it->second.z, 0.5, 0.4, 0.5, 0.02, 0.02, 0.02, 7, 0, false, false);
+                }
                 if (status == 2 || status == 33 || status == 36 || status == 37 || status == 44) it->second.hurtTime = 10;
                 if (status == 3) {
                     it->second.dying = true;
@@ -2195,7 +2197,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 bool known = true;
                 const ItemStack stack = readItemStack(r, componentIds_, known);
                 if (!known) break;  // (a component that cannot be read: nothing more of the packet can be told apart)
-                if (it != players_.end() && r.ok && slot >= 0 && slot < 6) it->second.equipment[static_cast<std::size_t>(slot)] = stack;
+                if (it != players_.end() && r.ok && slot >= 0 && slot < 8) it->second.equipment[static_cast<std::size_t>(slot)] = stack;
             }
             break;
         }
@@ -2535,6 +2537,29 @@ void MultiplayerClient::sendInteract(int entityId, double dx, double dy, double 
     writeLpVec3(w, dx, dy, dz);
     w.boolean(secondary);
     connection_.send(26, w.data);
+}
+
+void MultiplayerClient::sendOpenInventory() {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.varint(selfEntity_);
+    w.varint(5);  // OPEN_INVENTORY
+    w.varint(0);
+    connection_.send(42, w.data);
+}
+
+std::array<double, 3> MultiplayerClient::riderSeat(const RemotePlayer& v, int index) const {
+    const std::string* name = mobName(v.type);
+    float ax = 0.0f, ay = 0.5f, az = 0.0f;  // (a mount that is not in the table: about at its middle)
+    for (const MountSeat& s : kMountSeats) {
+        if (name == nullptr || *name != s.type) continue;
+        const int slot = std::min(index, std::max(0, s.riders - 1));
+        ax = s.seat[slot][0];
+        ay = s.seat[slot][1];
+        az = s.seat[slot][2];
+    }
+    const double angle = static_cast<double>(-v.yaw * 0.017453292f);  // Vec3.yRot
+    return {v.x + ax * std::cos(angle) + az * std::sin(angle), v.y + ay - 0.6, v.z + az * std::cos(angle) - ax * std::sin(angle)};
 }
 
 void MultiplayerClient::sendSwing() {

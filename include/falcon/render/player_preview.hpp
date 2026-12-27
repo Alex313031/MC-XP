@@ -5,7 +5,9 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace falcon {
@@ -38,11 +40,27 @@ public:
     // The picture of the box: (x1 - x0) * guiScale by (y1 - y0) * guiScale pixels, transparent round the figure.
     [[nodiscard]] Image render(const View& view) const;
 
+    // The animal in the window of a horse, a donkey, a mule or a llama (AbstractMountInventoryScreen): its model and coat with what is painted over it
+    // ("" for none), its saddle and its armour ("" for none), turned after the mouse like the player is. `coat` and `markings` are paths under
+    // textures/entity/ with no ".png"; `height` is the animal's box in blocks. Null picture when the model or the coat cannot be read.
+    struct Mount {
+        std::string type;  // "horse"
+        std::string coat, markings;
+        bool saddled = false;
+        std::string armor;  // a horse armour's material
+        float height = 1.6f;
+    };
+    [[nodiscard]] Image renderMount(const View& view, const Mount& mount);
+
 private:
     EntityPart model_;
     EntityPart slimModel_;  // minecraft:player_slim#main (the same figure with 3-pixel arms)
     bool hasSlim_ = false;
     Image skin_;
+    const ResourceManager* resources_ = nullptr;
+    std::filesystem::path dataDir_;
+    std::map<std::string, std::optional<EntityPart>> mountModels_;  // read once, the first time a window wants them
+    std::map<std::string, Image> mountImages_;
 };
 
 }  // namespace falcon

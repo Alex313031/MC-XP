@@ -231,6 +231,11 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     // Cow.mobInteract's bucket is the bucket's own: left to useBucket, which fills one with milk.
     if ((species == "cow" || species == "mooshroom") && itemName == "bucket") return false;
 
+    // AbstractHorse.mobInteract: sneaking at a tamed, grown one opens its window, whatever is in the hand.
+    if (isHorseKind(species) && mob->tamed && !mob->baby() && player_.sneaking) {
+        openHorseInventory(mobId);
+        return true;
+    }
     // Animal.mobInteract: the food of the species. A grown animal falls in love (and goes looking for a partner); a baby grows a tenth of the way it
     // had left to grow. One that is in its cooldown, or already in love, takes nothing and does not use the food. A hurt wolf is healed two points a
     // piece by the meat it is fed, in love or not (Wolf.mobInteract).

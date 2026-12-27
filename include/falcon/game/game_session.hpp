@@ -656,6 +656,10 @@ private:
     bool saddleMob(int mobId, bool offhand);      // a saddle put on an animal, or shorn off it
     // The window of a horse, a donkey, a mule or a llama (HorseInventoryMenu).
     void openHorseInventory(int mobId);
+    // The same window for an animal of a server (ClientboundMountScreenOpenPacket): the server fills it and is told its clicks.
+    void openRemoteMount(int containerId, int columns, int entityId);
+    void drawMountPreview(GuiGraphics& graphics, int x0, int y0, int x1, int y1, float mouseX, float mouseY, const std::string& type, int variant, float height);
+    int horseContainerId_ = 0;  // a server's mount window that is open, or 0
     void syncHorseMenu();   // what was moved in the window goes onto the animal
     void tickHorseMenu();   // the window shuts when the animal dies or is too far
     std::unique_ptr<HorseMenu> horseMenu_;
