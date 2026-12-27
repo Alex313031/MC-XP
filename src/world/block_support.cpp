@@ -510,11 +510,8 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
         const auto water = registry_->find("water");
         return water ? *water : block;
     }
-    // ScaffoldingBlock.tick: one that is seven from any footing comes apart.
-    if (joins_[index] == Join::Scaffolding) {
-        const Block now = scaffoldingShaped(block, x, y, z, at);
-        return registry_->get(now, "distance") == "7" ? commonBlocks().air : now;
-    }
+    // Scaffolding changes on its own tick (BlockPhysics::updateScaffolding), which drops it or lets it fall.
+    if (joins_[index] == Join::Scaffolding) return block;
     // CampfireBlock.updateShape: on a bale of hay it is a signal fire.
     if (joins_[index] == Join::Campfire) {
         return registry_->with(block, "signal_fire", registry_->type(static_cast<int>(registry_->state(at(x, y - 1, z)).block)).name == "hay_block" ? "true" : "false");

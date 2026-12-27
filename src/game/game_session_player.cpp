@@ -286,7 +286,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         tickBurning();
         tickContact();
         tickFreezing();
-        tickBlockHarm();
+        tickOreStep();
         tickBubbleColumn();
         tickEffects();
         if (ready_ && !remote_) itemEntities_.tick(renderer_.level(), [this](int cx, int cz) { return renderer_.isChunkRendered(cx, cz); });  // (on a server the items are the server's: pumpRemote puts them there)
