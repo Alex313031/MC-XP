@@ -160,6 +160,7 @@ void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& a
     else if (name == "composter" && registry_.get(b, "level") == "7") schedule(x, y, z, 20);
     else if (name == "soul_sand" || name == "magma_block") schedule(x, y, z, 20);  // (the water over it becomes bubbles)
     else if (name == "bubble_column") schedule(x, y, z, 5);
+    else if (name == "sculk_shrieker" && registry_.get(b, "shrieking") == "true") schedule(x, y, z, 90);
     else if (name == "scaffolding") schedule(x, y, z, 1);
     else if (name == "sniffer_egg") {  // SnifferEggBlock.onPlace: a third of a day to the next crack, half that on moss
         const bool boosted = registry_.type(at(x, y - 1, z)).name == "moss_block";
@@ -207,6 +208,10 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
     }
     if (name == "scaffolding") {
         updateScaffolding(x, y, z);
+        return;
+    }
+    if (name == "sculk_shrieker") {  // SculkShriekerBlock.tick: the shriek is over
+        if (host_.setBlock && registry_.get(b, "shrieking") == "true") host_.setBlock(x, y, z, registry_.with(b, "shrieking", "false"));
         return;
     }
     if (name == "sponge") {
