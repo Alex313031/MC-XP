@@ -184,6 +184,7 @@ struct CommandRunner {
         out.gameMode = kModes[std::clamp(s.info_.gameType, 0, 3)];
         out.level = s.vitals_.level;
         out.score = scoreOf(s.services_.playerName);
+        out.team = s.teamOf(s.services_.playerName);
         return out;
     }
     [[nodiscard]] SelectorSubject mobSubject(const Mob& m) const {
@@ -194,6 +195,7 @@ struct CommandRunner {
         out.yaw = m.yaw;
         out.pitch = m.headPitch;
         out.score = scoreOf(mobHolder(m));
+        out.team = s.teamOf(mobHolder(m));
         out.tags = &m.tags;
         return out;
     }
@@ -453,6 +455,8 @@ struct CommandRunner {
     void cloneBlocks();
     void randomCommand();
     void tagCommand();
+    void teamCommand();
+    void teamMessage();
     void locateCommand();
     void titleCommand();
     void advancementCommand();

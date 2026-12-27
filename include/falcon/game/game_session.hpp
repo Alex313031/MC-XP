@@ -1603,6 +1603,15 @@ private:
     };
     std::map<std::string, Objective> objectives_;
     std::string sidebarObjective_;  // /scoreboard objectives setdisplay sidebar
+    struct Team {  // /team (PlayerTeam); members are score holders
+        std::string display, color, prefix, suffix;  // color: a ChatFormatting name, "" for none
+        bool friendlyFire = true, seeFriendlyInvisibles = true;
+        std::string nametagVisibility = "always", deathMessageVisibility = "always", collisionRule = "always";
+        std::set<std::string> members;
+    };
+    std::map<std::string, Team> teams_;
+    [[nodiscard]] std::string teamOf(const std::string& holder) const;    // the team a holder is in, "" for none
+    [[nodiscard]] std::string teamedName(const std::string& holder) const;  // the name in the team's colour, with its prefix and suffix
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)

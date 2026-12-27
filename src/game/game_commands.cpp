@@ -91,7 +91,7 @@ void CommandRunner::run() {
     if (command == "spawnpoint") return spawnpoint(false);
     if (command == "help") return help();
     if (command == "item") return itemReplace();
-    if (command == "say" || command == "me" || command == "msg" || command == "tellraw" || command == "teammsg") return messageCommands();
+    if (command == "say" || command == "me" || command == "msg" || command == "tellraw") return messageCommands();
     if (command == "seed") {
         const std::string seed = std::to_string(s.info_.seed);
         sayLink("commands.seed.success", {seed}, 0, "copy_to_clipboard", "value", seed, "chat.copy.click");
@@ -116,6 +116,8 @@ void CommandRunner::run() {
     if (command == "clone") return cloneBlocks();
     if (command == "random") return randomCommand();
     if (command == "tag") return tagCommand();
+    if (command == "team") return teamCommand();
+    if (command == "teammsg" || command == "tm") return teamMessage();
     if (command == "locate") return locateCommand();
     if (command == "title") return titleCommand();
     if (command == "advancement") return advancementCommand();

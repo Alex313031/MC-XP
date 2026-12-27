@@ -671,6 +671,7 @@ add_library(falcon_core
     src/game/snbt.cpp
     src/game/text_component.cpp
     src/game/game_commands.cpp
+    src/game/game_commands_team.cpp
     src/game/game_rules.cpp
     src/game/overlays.cpp
     src/game/creative_tabs.cpp
