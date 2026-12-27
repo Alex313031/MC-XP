@@ -287,7 +287,16 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (!remote_) spawnBlockBreakParticles(broken, x, y, z);
     if (!survival || remote_ || !gameRuleOn("block_drops")) return;  // (on a server the loot is the server's)
     const ItemStack tool = inventory_.selectedItem();
-    collectDrop(broken, x, y, z, tool, !mining_ || mining_->correctForDrops(tool, broken));
+    // DecoratedPotBlock.playerWillDestroy: a tool shatters a pot into its four sides; a bare hand or silk touch takes it whole.
+    const std::string& held = tool.isEmpty() ? std::string() : tool.type().name;
+    if (registry_->type(broken).name == "decorated_pot" && enchantmentLevel(tool, "minecraft:silk_touch") == 0 &&
+        (held.ends_with("_sword") || held.ends_with("_pickaxe") || held.ends_with("_axe") || held.ends_with("_shovel") || held.ends_with("_hoe") || held == "trident" || held == "mace")) {
+        popItem("brick", 4, x, y, z);
+        const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+        playWorldSound("block.decorated_pot.shatter", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    } else {
+        collectDrop(broken, x, y, z, tool, !mining_ || mining_->correctForDrops(tool, broken));
+    }
     // IceBlock.playerDestroy: ice dug without silk touch leaves water, where something is under it to hold it (and not in the Nether).
     if (registry_->type(broken).name == "ice" && dimension_ != 1 && enchantmentLevel(tool, "minecraft:silk_touch") == 0) {
         const StateInfo& below = registry_->state(renderer_.level().block(x, y - 1, z));
