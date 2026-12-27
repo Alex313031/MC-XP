@@ -616,6 +616,11 @@ private:
     void tickRidingMob(const PlayerInput& input);
     void seatOnMob();  // puts the rider where the animal has got to
     int ridingMobId_ = -1;  // the animal the player sits on, or -1
+    int jumpRidingTicks_ = 0;       // LocalPlayer.jumpRidingTicks: how long the jump key has been held on a mount (below 0 just after)
+    float jumpRidingScale_ = 0.0f;  // and how full the bar is
+    bool jumpRidingHeld_ = false;
+    [[nodiscard]] bool showsJumpBar() const;  // on a saddled horse, donkey or mule
+    void drawJumpBar(GuiGraphics& g, int guiWidth, int guiHeight);
     // FALCON_TEST_ANIMALS (a test aid: a scripted capture cannot type /summon): a row of animals in front of the player, each name possibly with ":baby",
     // ":love", ":sheared" or ":tame" after it.
     void openTestAnimals();

@@ -2,6 +2,7 @@
 // sneaking gets them off again. What the animal does under them is the mob's own (world/mount.hpp).
 #include "falcon/game/game_session.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -86,6 +87,9 @@ void GameSession::boardMob(int mobId) {
     ridingBoatId_ = -1;
     ridingMinecartId_ = -1;
     ridingMobId_ = mobId;
+    jumpRidingTicks_ = 0;
+    jumpRidingScale_ = 0.0f;
+    jumpRidingHeld_ = false;
     mob->mount.ridden = true;
     mob->path.clear();
     const std::array<double, 3> seat = seatOf(*mob);
@@ -108,6 +112,7 @@ void GameSession::dismountMob() {
     if (mob == nullptr) return;
     mob->mount.ridden = false;
     mob->mount.steered = false;
+    mob->mount.jumpPending = 0.0f;
     const Level& level = renderer_.level();
     const double yaw = static_cast<double>(mob->yaw) / kDegreesPerRadian;
     const double out = static_cast<double>(mob->width + 0.6f) * 0.5 + 0.05;
@@ -151,6 +156,38 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
     if (mob->mount.ahead <= 0.0f) mob->mount.ahead *= 0.25f;
     mob->mount.riderYaw = player_.yaw;
     mob->mount.riderPitch = player_.pitch;
+    // LocalPlayer.aiStep: the jump is charged while the key is held and made when it is let go.
+    if (!mob->mount.steered) {
+        jumpRidingScale_ = 0.0f;
+    } else {
+        if (jumpRidingTicks_ < 0 && ++jumpRidingTicks_ == 0) jumpRidingScale_ = 0.0f;
+        if (jumpRidingHeld_ && !input.jump) {
+            jumpRidingTicks_ = -10;
+            mob->mount.jumpPending = mountJumpScale(static_cast<int>(std::floor(jumpRidingScale_ * 100.0f)));
+        } else if (!jumpRidingHeld_ && input.jump) {
+            jumpRidingTicks_ = 0;
+            jumpRidingScale_ = 0.0f;
+        } else if (jumpRidingHeld_) {
+            jumpRidingScale_ = mountJumpCharge(++jumpRidingTicks_);
+        }
+    }
+    jumpRidingHeld_ = input.jump;
+}
+
+bool GameSession::showsJumpBar() const {
+    const Mob* mob = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    return mob != nullptr && isHorseKind(mob->species->id) && mob->mount.saddled;
+}
+
+// JumpableVehicleBarRenderer: it takes the experience bar's place.
+void GameSession::drawJumpBar(GuiGraphics& g, int guiWidth, int guiHeight) {
+    const int left = (guiWidth - 182) / 2, top = guiHeight - 24 - 5;
+    g.blitSprite("hud/jump_bar_background", left, top, 182, 5);
+    if (const int filled = static_cast<int>(jumpRidingScale_ * 183.0f); filled > 0) {
+        g.pushScissor(left, top, left + std::min(filled, 182), top + 5);
+        g.blitSprite("hud/jump_bar_progress", left, top, 182, 5);
+        g.popScissor();
+    }
 }
 
 // Entity.positionRider, after the animal has moved.

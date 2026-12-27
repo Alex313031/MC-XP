@@ -740,6 +740,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         if (info_.gameType != 3) drawHotbar(g, guiWidth, guiHeight);  // (a spectator has no hotbar: no inventory)
         drawActionBar(g, guiWidth, guiHeight);  // the server's or a mod's line just over the hotbar
         if (survivalBars()) drawSurvivalBars(g, guiWidth, guiHeight);
+        else if (showsJumpBar()) drawJumpBar(g, guiWidth, guiHeight);
         drawEffectIcons(g, guiWidth);
         drawNameTags(g, guiWidth, guiHeight, camera());
         renderModHud(g, guiWidth, guiHeight);
@@ -990,11 +991,15 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         for (int i = 0; i < bubbles + popping; ++i) g.blitSprite(i < bubbles ? "hud/air" : "hud/air_bursting", l.foodX(i), l.rowY - 10, 9, 9);
     }
     // The experience strip: the sprite is 182 wide and only the filled part of it is drawn.
-    g.blitSprite("hud/experience_bar_background", l.xpLeft, l.xpTop, 182, 5);
-    if (const int filled = experienceFillWidth(vitals_.progress); filled > 0) {
-        g.pushScissor(l.xpLeft, l.xpTop, l.xpLeft + filled, l.xpTop + 5);
-        g.blitSprite("hud/experience_bar_progress", l.xpLeft, l.xpTop, 182, 5);
-        g.popScissor();
+    if (showsJumpBar()) {  // (on a saddled horse the jump bar stands where the experience does)
+        drawJumpBar(g, guiWidth, guiHeight);
+    } else {
+        g.blitSprite("hud/experience_bar_background", l.xpLeft, l.xpTop, 182, 5);
+        if (const int filled = experienceFillWidth(vitals_.progress); filled > 0) {
+            g.pushScissor(l.xpLeft, l.xpTop, l.xpLeft + filled, l.xpTop + 5);
+            g.blitSprite("hud/experience_bar_progress", l.xpLeft, l.xpTop, 182, 5);
+            g.popScissor();
+        }
     }
     if (vitals_.level > 0) {
         const std::string level = std::to_string(vitals_.level);

@@ -1820,6 +1820,17 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
         const double ahead = reins ? static_cast<double>(m.mount.ahead) : input, aside = reins ? static_cast<double>(m.mount.sideways) : 0.0;
         const double px = fx * ahead + fz * aside, pz = fz * ahead - fx * aside;
+        if (reins && m.mount.jumpPending > 0.0f && m.onGround) {  // AbstractHorse.executeRidersJump
+            const double scale = static_cast<double>(m.mount.jumpPending);
+            const float jumpFactor = registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor;
+            m.vy = static_cast<double>(m.mount.jumpStrength) * scale * static_cast<double>(jumpFactor);
+            if (ahead > 0.0) {  // (and a push forward)
+                m.vx += fx * 0.4 * scale;
+                m.vz += fz * 0.4 * scale;
+            }
+            m.mount.jumpPending = 0.0f;
+            if (host_.sound) host_.sound("entity.horse.jump", m.x, m.y, m.z, 0.4f, 1.0f, false);
+        }
         if (m.inWater) {
             if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             if (m.moveSpeed > 0.0f && m.horizontalCollision) m.vy += 0.04;

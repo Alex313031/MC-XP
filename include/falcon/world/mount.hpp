@@ -19,12 +19,19 @@ struct MountState {
     float sideways = 0.0f;      // getRiddenInput: what the rider's keys ask for, left and ahead, -1..1
     float ahead = 0.0f;
     float riderYaw = 0.0f, riderPitch = 0.0f;
+    float jumpPending = 0.0f;   // AbstractHorse.playerJumpPendingScale: the jump asked for and not yet made, 0..1
     float landedFall = 0.0f;    // how far the fall that has just ended was, for the rider to take their share of; 0 when none
 };
 
 // AbstractHorse's own: horses, donkeys, mules and llamas.
 [[nodiscard]] bool isHorseKind(std::string_view species);
 
+// LocalPlayer.aiStep: how full the jump bar is after the key has been held this many ticks. It fills in ten and then sags back towards 0.8.
+[[nodiscard]] constexpr float mountJumpCharge(int ticks) {
+    return ticks < 10 ? static_cast<float>(ticks) * 0.1f : 0.8f + 2.0f / static_cast<float>(ticks - 9) * 0.1f;
+}
+// AbstractHorse.getPlayerJumpPendingScale: the jump a bar let go at this much (0..100) makes.
+[[nodiscard]] constexpr float mountJumpScale(int charge) { return charge >= 90 ? 1.0f : 0.4f + 0.4f * static_cast<float>(charge) / 90.0f; }
 // The animals a saddle goes on (the saddle's equippable entities, among those Falcon has): horses, donkeys, mules, pigs and striders.
 [[nodiscard]] bool takesSaddle(std::string_view species);
 // The equipment slot's own rule (AbstractHorse.canUseSlot, Pig's): grown, and for a horse tamed.
