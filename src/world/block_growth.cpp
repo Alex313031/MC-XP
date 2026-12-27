@@ -239,6 +239,24 @@ void BlockPhysics::growPitcher(int x, int y, int z, int age) {
     host_.setBlock(x, y, z, registry_.with(next, "half", "lower"));
 }
 
+// The nylium in the three by three by three about a block of netherrack ("" when there is none).
+std::string BlockPhysics::nyliumBeside(int x, int y, int z) const {
+    for (int dx = -1; dx <= 1; ++dx) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dz = -1; dz <= 1; ++dz) {
+                const std::string& name = registry_.type(block(x + dx, y + dy, z + dz)).name;
+                if (name == "crimson_nylium" || name == "warped_nylium") return name;
+            }
+        }
+    }
+    return {};
+}
+
+// Block.popResource of the block's own item.
+void BlockPhysics::dropSelf(int x, int y, int z, const std::string& name) {
+    if (const auto item = itemRegistry().find(name)) items_.spawn(ItemStack(*item, 1), x + 0.5, y + 0.5, z + 0.5, 0.0, 0.2, 0.0, 10, nextFloat() * 6.2831855f);
+}
+
 bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     const Block b = block(x, y, z);
     const std::string& name = registry_.type(b).name;
@@ -260,6 +278,12 @@ bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     if (name == "cave_vines" || name == "cave_vines_plant") return registry_.get(b, "berries") == "false";
     if (name == "torchflower_crop") return true;
     if (name == "pitcher_crop") return registry_.get(block(x, registry_.get(b, "half") == "upper" ? y - 1 : y, z), "age") != "4";
+    if (name == "short_grass" || name == "fern" || name == "short_dry_grass") return clear;
+    if (name == "sunflower" || name == "lilac" || name == "rose_bush" || name == "peony" || name == "pink_petals" || name == "wildflowers") return true;
+    if (name == "bush" || name == "firefly_bush") return true;
+    if (name == "rooted_dirt") return registry_.isAir(block(x, y - 1, z));
+    if (name == "crimson_nylium" || name == "warped_nylium") return clear;
+    if (name == "netherrack") return clear && !nyliumBeside(x, y, z).empty();
     return false;
 }
 
@@ -325,6 +349,54 @@ bool BlockPhysics::boneMealOther(int x, int y, int z) {
     if (name == "pitcher_crop") {
         const int foot = registry_.get(b, "half") == "upper" ? y - 1 : y;
         growPitcher(x, foot, z, std::atoi(std::string(registry_.get(block(x, foot, z), "age")).c_str()) + 1);
+        return true;
+    }
+    if (name == "short_grass") return placeDouble(x, y, z, "tall_grass");  // (TallGrassBlock.performBonemeal)
+    if (name == "fern") return placeDouble(x, y, z, "large_fern");
+    if (name == "short_dry_grass") {
+        const auto tall = registry_.find("tall_dry_grass");
+        return tall && host_.setBlock && host_.setBlock(x, y, z, *tall);
+    }
+    if (name == "sunflower" || name == "lilac" || name == "rose_bush" || name == "peony") {  // TallFlowerBlock: another one falls out of it
+        dropSelf(x, y, z, name);
+        return true;
+    }
+    if (name == "pink_petals" || name == "wildflowers") {  // FlowerBedBlock: one more flower, and past four one is shed
+        const int amount = std::atoi(std::string(registry_.get(b, "flower_amount")).c_str());
+        if (amount < 4) return host_.setBlock && host_.setBlock(x, y, z, registry_.with(b, "flower_amount", std::to_string(amount + 1)));
+        dropSelf(x, y, z, name);
+        return true;
+    }
+    if (name == "bush" || name == "firefly_bush") {  // BonemealableBlock.getSpreadableNeighborPos: a second one beside it
+        static constexpr int kSides[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        const int from = nextInt(4);
+        for (int i = 0; i < 4; ++i) {
+            const int bx = x + kSides[(from + i) % 4][0], bz = z + kSides[(from + i) % 4][1];
+            if (!registry_.isAir(block(bx, y, bz)) || !registry_.state(block(bx, y - 1, bz)).has(kStateOpaqueCube)) continue;
+            return host_.setBlock && host_.setBlock(bx, y, bz, registry_.defaultState(registry_.state(b).block));
+        }
+        return true;
+    }
+    if (name == "rooted_dirt") {
+        const auto roots = registry_.find("hanging_roots");
+        return roots && host_.setBlock && host_.setBlock(x, y - 1, z, *roots);
+    }
+    if (name == "netherrack") {  // NetherrackBlock.performBonemeal: it takes the nylium beside it
+        const auto nylium = registry_.find(nyliumBeside(x, y, z));
+        return nylium && host_.setBlock && host_.setBlock(x, y, z, *nylium);
+    }
+    if (name == "crimson_nylium" || name == "warped_nylium") {  // NyliumBlock.performBonemeal: the forest's plants come up round about
+        const bool crimson = name == "crimson_nylium";
+        const auto roots = registry_.find(crimson ? "crimson_roots" : "warped_roots"), fungus = registry_.find(crimson ? "crimson_fungus" : "warped_fungus"),
+                   other = registry_.find(crimson ? "warped_fungus" : "nether_sprouts");
+        if (!roots || !fungus || !other || !host_.setBlock) return false;
+        for (int i = 0; i < 27; ++i) {
+            const int bx = x + nextInt(3) - nextInt(3), bz = z + nextInt(3) - nextInt(3), by = y + 1 + nextInt(2) - nextInt(2);
+            const std::string& floor = registry_.type(block(bx, by - 1, bz)).name;
+            if (!registry_.isAir(block(bx, by, bz)) || (floor != "crimson_nylium" && floor != "warped_nylium")) continue;
+            const int roll = nextInt(100);
+            host_.setBlock(bx, by, bz, roll < 87 ? *roots : roll < 98 ? *fungus : *other);
+        }
         return true;
     }
     return false;

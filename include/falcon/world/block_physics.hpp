@@ -207,6 +207,8 @@ private:
     void boneMealGrass(int x, int y, int z);
     void boneMealMoss(int x, int y, int z);
     void growHugeMushroom(int x, int y, int z);
+    [[nodiscard]] std::string nyliumBeside(int x, int y, int z) const;
+    void dropSelf(int x, int y, int z, const std::string& name);
     void growPitcher(int x, int y, int z, int age);
     void growTorchflower(int x, int y, int z);
     bool growDripleaf(int x, int y, int z);
