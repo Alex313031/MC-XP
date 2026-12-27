@@ -648,6 +648,7 @@ private:
     // ---- the animals (game_session_animals.cpp) ----
     // Mob.interact on an animal: its food (Animal.mobInteract), a sheep's shears or dye, the bone, cod or seeds that tame one (TamableAnimal.tame), and
     // the empty hand that sits a tamed one down. False when the animal has nothing to do with the item, so that the click carries on to the block.
+    void renderLeads(const std::array<double, 3>& camPos);  // (game_session_animals.cpp)
     bool interactAnimal(int mobId, bool offhand);
     // ---- riding an animal (game_session_riding.cpp) ----
     bool interactMount(int mobId, bool offhand);  // a hand on a horse, a donkey, a mule or a llama: gets on it

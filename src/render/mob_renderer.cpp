@@ -946,6 +946,62 @@ void MobRenderer::renderBorderWall(const Matrix4f& viewProj, const std::vector<s
     gl::Disable(gl::BLEND);
 }
 
+void MobRenderer::renderLead(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<double, 3>& from, const std::array<double, 3>& to,
+                             const std::array<float, 3>& light) {
+    if (hookTexture_ == nullptr) {
+        Image white;
+        white.width = white.height = 1;
+        white.rgba = {255, 255, 255, 255};
+        hookTexture_ = std::make_unique<Texture2D>(white, FilterMode::Nearest);
+    }
+    constexpr int kSteps = 24;
+    const double sag = std::min(0.5, 0.06 * std::hypot(to[0] - from[0], to[2] - from[2]));
+    const auto at = [&](int i) {
+        const double u = static_cast<double>(i) / kSteps;
+        return std::array<double, 3>{from[0] + (to[0] - from[0]) * u - cam[0], from[1] + (to[1] - from[1]) * u - sag * std::sin(u * 3.14159265358979) - cam[1],
+                                     from[2] + (to[2] - from[2]) * u - cam[2]};
+    };
+    std::vector<Vertex> list;
+    for (int i = 0; i < kSteps; ++i) {
+        const std::array<double, 3> a = at(i), b = at(i + 1);
+        const double d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const double mid[3] = {(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5};
+        double n[3] = {d[1] * mid[2] - d[2] * mid[1], d[2] * mid[0] - d[0] * mid[2], d[0] * mid[1] - d[1] * mid[0]};  // across the rope and the eye
+        const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (length < 1.0e-9) continue;
+        for (double& c : n) c *= 0.025 / length;
+        const float shade = i % 2 == 0 ? 1.0f : 0.7f;
+        const auto corner = [&](const std::array<double, 3>& p, double side) {
+            list.push_back({static_cast<float>(p[0] + n[0] * side), static_cast<float>(p[1] + n[1] * side), static_cast<float>(p[2] + n[2] * side), 0.5f, 0.5f, shade});
+        };
+        corner(a, -1.0);
+        corner(a, 1.0);
+        corner(b, 1.0);
+        corner(a, -1.0);
+        corner(b, 1.0);
+        corner(b, -1.0);
+    }
+    if (list.empty()) return;
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    shader_.use();
+    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+    gl::Uniform3f(uLight_, light[0], light[1], light[2]);
+    gl::Uniform1i(uSkin_, 0);
+    gl::Uniform3f(uTint_, 0.5f, 0.4f, 0.3f);
+    gl::Uniform1f(uHurt_, 0.0f);
+    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
+    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, 1.0e9f, 1.0e9f);
+    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, 1.0e9f, 1.0e9f);
+    gl::BindVertexArray(vao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    hookTexture_->bind(0);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
+    gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
+    gl::BindVertexArray(0);
+}
+
 void MobRenderer::renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position,
                                  float yaw, const std::array<float, 3>& light) {
     const auto textureOf = [&](const std::string& file) -> Texture2D* {

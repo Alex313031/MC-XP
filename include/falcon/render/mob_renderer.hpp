@@ -116,6 +116,8 @@ public:
     // The wall of the world border (WorldBorderRenderer): the game's forcefield picture, added onto what is behind it. `corners` are
     // x, y, z (relative to the camera), u, v, four to a tile; `colour` is already faded by the distance.
     void renderBorderWall(const Matrix4f& viewProj, const std::vector<std::array<float, 5>>& corners, const std::array<float, 3>& colour);
+    // A lead's rope (LeashFeatureRenderer): a sagging brown strip from `from` to `to` in the world, every other length of it darker.
+    void renderLead(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<double, 3>& from, const std::array<double, 3>& to, const std::array<float, 3>& light);
     // A painting: the picture ("kebab": textures/painting/kebab.png) on a square of widthBlocks x heightBlocks, its middle at `position`, facing `yaw` (0 is south).
     void renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position, float yaw,
                         const std::array<float, 3>& light);

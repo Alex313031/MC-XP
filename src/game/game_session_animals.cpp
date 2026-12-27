@@ -14,6 +14,23 @@
 
 namespace falcon {
 
+// The ropes of the mobs on a lead, to the player's hand.
+void GameSession::renderLeads(const std::array<double, 3>& camPos) {
+    if (remote_ || !mobs_ || !mobSim_) return;
+    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    const double turn = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
+    // (the right hand: below the eyes and a little to the side of the look)
+    const std::array<double, 3> hand = {eye[0] - std::cos(turn) * 0.35, eye[1] - 0.6, eye[2] - std::sin(turn) * 0.35};
+    for (const Mob& m : mobSim_->mobs()) {
+        if (!m.leashed || m.dead()) continue;
+        const double x = m.xo + (m.x - m.xo) * partialTick_, y = m.yo + (m.y - m.yo) * partialTick_, z = m.zo + (m.z - m.zo) * partialTick_;
+        int sky = 15, block = 0;
+        renderer_.lightAtWithCarried(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y + 0.5)), static_cast<int>(std::floor(z)), sky, block);
+        mobs_->renderLead(renderer_.viewProjection(), camPos, {x, y + static_cast<double>(m.height) * 0.7, z}, hand,
+                          entityLightColor(sky, block, static_cast<float>(services_.options.gamma)));
+    }
+}
+
 // The click of the held item on an animal: what Mob.interact does before the block behind it is looked at. False when the animal has nothing to say to
 // this item, so that the click carries on to the block — which is how a bucket still milks a cow, and a block is still put down beside a sheep.
 bool GameSession::interactAnimal(int mobId, bool offhand) {
