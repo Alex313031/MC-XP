@@ -1698,6 +1698,34 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (m.age % 10 == 0) hurt(m.id, 4.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             m.burn = 300;
         }
+        // What the blocks it stands in and on do to it (BaseFireBlock and CampfireBlock.entityInside, MagmaBlock.stepOn, CactusBlock's contact).
+        // Each at most once in half a second, as the blows' own grace time has it.
+        {
+            const double half = static_cast<double>(m.width) / 2.0;
+            float fire = 0.0f;
+            bool cactus = false;
+            for (int y = fl(m.y + 0.001); y <= fl(m.y + static_cast<double>(m.height) - 0.001); ++y) {
+                for (int x = fl(m.x - half - 0.07); x <= fl(m.x + half + 0.07); ++x) {
+                    for (int z = fl(m.z - half - 0.07); z <= fl(m.z + half + 0.07); ++z) {
+                        const std::string_view name = registry.type(level.block(x, y, z)).name;
+                        if (name == "cactus") cactus = true;  // (its sides stand a sixteenth in, so touching is enough)
+                        const bool inside = x + 1 > m.x - half && x < m.x + half && z + 1 > m.z - half && z < m.z + half;
+                        if (inside && (name == "fire" || name == "soul_fire")) {
+                            fire = std::max(fire, name == "fire" ? 1.0f : 2.0f);
+                            if (!fireImmune) m.burn = std::max(m.burn, 160);
+                        }
+                    }
+                }
+            }
+            const Block under = level.block(fl(m.x), fl(m.y - 0.05), fl(m.z));
+            const std::string_view floor = registry.type(under).name;
+            if (m.onGround && floor == "magma_block") fire = std::max(fire, 1.0f);
+            if ((floor == "campfire" || floor == "soul_campfire") && registry.get(under, "lit") == "true") fire = std::max(fire, floor == "campfire" ? 1.0f : 2.0f);
+            if (m.age % 10 == 0) {
+                if (fire > 0.0f && !fireImmune) hurt(m.id, fire, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+                else if (cactus) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false);
+            }
+        }
         if (m.burn > 0) {
             --m.burn;
             if (m.inWater) m.burn = 0;

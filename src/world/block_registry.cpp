@@ -712,6 +712,8 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
     add("kelp_plant", kStateHasModel);
     add("brown_mushroom", kStateHasModel | kStateRandomTicks);
     add("mycelium", solid);
+    add("magma_block", solid);
+    add("fire", kStateHasModel);
     BlockRegistryBuilder::finish(*reg);
     return reg;
 }

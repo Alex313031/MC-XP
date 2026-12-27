@@ -189,8 +189,8 @@ random per chunk and per feature, the game's `FeatureSorter` order, and the plac
   and only the empty bucket is left; an empty bucket on a cow gives milk. In creative nothing is used up.
 - Lava now flows (the same `FluidSimulator` as water, with lava's numbers: every 30 ticks, two blocks of spread, two levels lost a block; in the Nether every 10, four blocks and one level),
   makes no sources of its own, and meets water as the game has it: lava beside or under water becomes obsidian if it is a source and cobblestone if it flows, lava running down onto water makes
-  stone, with the fizz. Water in the Nether turns to steam. Cauldrons, powder snow and fish buckets are in their own section below; still not done: lava burning mobs that fall in (a dropped item
-  burns, see below), and the four-points-a-tick lava damage on a mob. (Dispensers and droppers that go off on redstone are below.)
+  stone, with the fizz. Water in the Nether turns to steam. Cauldrons, powder snow and fish buckets are in their own section below. Lava hurts and lights a mob that falls in, and fire, magma, lit campfires
+  and cactus hurt mobs too; rain does not put a burning mob out. (Dispensers and droppers that go off on redstone are below.)
 - `/tp` to coordinates puts the loading screen up when the destination's chunks are not made yet (it used to let the player fall through the unloaded air while they came); near by it is
   instant as before. `tp <location>` has no rotation, as in the game: `tp @s x y z yaw pitch`.
 - The Nether's fog follows the biome with a delay: the colour is the average of the biomes within 16 blocks of the camera and moves towards it over a couple of seconds, so crossing from one

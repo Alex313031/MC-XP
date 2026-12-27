@@ -196,6 +196,28 @@ void testAnimals() {
             LCHECK(experience > xpBeforeCow);
         }
     }
+    {  // standing in fire and on magma hurts
+        const auto fire = blockRegistry().find("fire"), magma = blockRegistry().find("magma_block");
+        LCHECK(fire && magma);
+        if (!fire || !magma) return;
+        Level hot = flatWorld(*stone);
+        hot.setBlock(0, 0, 0, *fire);
+        hot.setBlock(8, -1, 8, *magma);
+        Mobs mobs(host, 31);
+        const MobTick in = calmTick(hot);
+        Mob* inFire = mobs.spawn("pig", 0.5, 0.0, 0.5, true);
+        const int fireId = inFire != nullptr ? inFire->id : 0;
+        Mob* onMagma = mobs.spawn("cow", 8.5, 0.0, 8.5, true);
+        const int magmaId = onMagma != nullptr ? onMagma->id : 0;
+        LCHECK(fireId != 0 && magmaId != 0);
+        if (fireId == 0 || magmaId == 0) return;
+        const float pigHealth = mobs.find(fireId)->health, cowHealth = mobs.find(magmaId)->health;
+        for (int t = 0; t < 30; ++t) mobs.tick(in);
+        const Mob* pigNow = mobs.find(fireId);
+        const Mob* cowNow = mobs.find(magmaId);
+        LCHECK(pigNow == nullptr || pigNow->health < pigHealth);
+        LCHECK(cowNow == nullptr || cowNow->health < cowHealth);
+    }
     {  // feeding a baby grows it: a tenth of the way it had left each time, and it is grown when the age reaches 0
         Mobs mobs(host, 22);
         const MobTick in = calmTick(level);
