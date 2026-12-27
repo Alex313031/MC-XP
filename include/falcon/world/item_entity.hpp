@@ -18,6 +18,10 @@ struct ItemEntity {
     static constexpr double kSize = 0.25;
     static constexpr int kLifetimeTicks = 6000;
     static constexpr int kNeverPickUp = 32767;
+    // ItemEntity's unlimited lifetime (a trident left lying): an age under this never reaches the despawn. It still counts up, for the bob and
+    // the turn the renderer takes from it, and goes back to -32768 before it gets there.
+    static constexpr int kUnlimitedBelow = -16384;
+    [[nodiscard]] bool unlimited() const { return age < kUnlimitedBelow; }
     // Ticks an item has to lie in a flame before it is gone (Entity.baseTick's fire on a body that is not fire immune). The game's own
     // number is not readable from the data files here: a second is Falcon's, and lava takes an item at once.
     static constexpr int kFireTicks = 20;

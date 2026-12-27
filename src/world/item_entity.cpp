@@ -241,7 +241,7 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         }
         const bool moved = blockFloor(e.xo) != blockFloor(e.x) || blockFloor(e.yo) != blockFloor(e.y) || blockFloor(e.zo) != blockFloor(e.z);
         if ((tickCount_ + e.id) % (moved ? 2 : 40) == 0) mergeWithNeighbours(e);
-        ++e.age;
+        e.age = e.unlimited() && e.age + 1 >= ItemEntity::kUnlimitedBelow ? -32768 : e.age + 1;
         if (e.age >= ItemEntity::kLifetimeTicks || e.y < static_cast<double>(kMinY) - 64.0) e.stack = ItemStack();
     }
     mergeGridOn_ = false;
@@ -252,7 +252,7 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
 // ItemEntity.mergeWithNeighbours: a stack of the same item within half a block either way (not above or below) joins this one while there is room;
 // the bigger stack stays, the age and the pickup delay are the ones that suit both.
 void ItemEntities::mergeWithNeighbours(ItemEntity& item) {
-    if (item.pickupDelay == ItemEntity::kNeverPickUp || item.age >= ItemEntity::kLifetimeTicks || item.stack.count >= item.stack.maxStackSize()) return;
+    if (item.pickupDelay == ItemEntity::kNeverPickUp || item.unlimited() || item.age >= ItemEntity::kLifetimeTicks || item.stack.count >= item.stack.maxStackSize()) return;
     const Aabb near{item.x - 0.125 - 0.5, item.y, item.z - 0.125 - 0.5, item.x + 0.125 + 0.5, item.y + 0.25, item.z + 0.125 + 0.5};
     // The candidates, in the order of the list (which neighbour is taken first is part of the result). The grid was made at the start of the tick: an item that
     // has moved since is at most a block or two from its cell, well inside the next cell over.
@@ -270,7 +270,7 @@ void ItemEntities::mergeWithNeighbours(ItemEntity& item) {
     for (std::size_t n = 0; n < count; ++n) {
         ItemEntity& other = items_[mergeGridOn_ ? static_cast<std::size_t>(candidates[n]) : n];
         if (&other == &item || other.stack.isEmpty() || !other.box().intersects(near)) continue;
-        if (other.pickupDelay == ItemEntity::kNeverPickUp || other.age >= ItemEntity::kLifetimeTicks) continue;
+        if (other.pickupDelay == ItemEntity::kNeverPickUp || other.unlimited() || other.age >= ItemEntity::kLifetimeTicks) continue;  // (ItemEntity.isMergable)
         if (!isSameItemSameComponents(item.stack, other.stack)) continue;
         ItemEntity& big = other.stack.count < item.stack.count ? item : other;
         ItemEntity& small = &big == &item ? other : item;
