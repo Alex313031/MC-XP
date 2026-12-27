@@ -156,6 +156,16 @@ bool GameSession::hopperPull(int x, int y, int z, BlockStorage& hopper) {
 
 // HopperBlockEntity.suckInItems with no container on top: the items lying in the bowl and in the block above it go in, a stack at a time.
 bool GameSession::hopperCollect(int x, int y, int z, BlockStorage& hopper) {
+    // ComposterBlock.OutputContainer: a ready composter on top hands down its bone meal and is empty again.
+    const Block above = renderer_.level().block(x, y + 1, z);
+    if (registry_->type(above).name == "composter" && registry_->get(above, "level") == "8") {
+        const auto meal = itemRegistry().find("bone_meal");
+        if (!meal) return false;
+        ItemStack stack(*meal, 1);
+        if (!putOne(stack, hopper.items, everySlot(hopper.items))) return false;
+        setBlock(x, y + 1, z, registry_->with(above, "level", "0"));
+        return true;
+    }
     const Aabb bowl{static_cast<double>(x), y + 0.6875, static_cast<double>(z), x + 1.0, y + 2.0, z + 1.0};
     for (ItemEntity& entity : itemEntities_.items()) {
         if (entity.stack.isEmpty() || !entity.box().intersects(bowl)) continue;
