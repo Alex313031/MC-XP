@@ -2052,7 +2052,13 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if ((sp.traits & kMobBurnsInDaylight) != 0 && in.daylightBurns && isDay(in.dayTime) && !m.inWater && !rained && host_.light) {
             int sky = 0, block = 0;
             host_.light(fl(m.x), fl(m.y + static_cast<double>(m.height) - 0.1), fl(m.z), sky, block);
-            if (sky >= 15) m.burn = std::max(m.burn, 160);  // (sunlight on its head: Zombie.isSunBurnTick)
+            // Mob.burnUndead: a helmet takes the sun instead, and wears out under it.
+            ItemStack& helmet = m.equipment[kMobHead];
+            if (sky >= 15 && helmet.isEmpty()) {
+                m.burn = std::max(m.burn, 160);  // (sunlight on its head: Zombie.isSunBurnTick)
+            } else if (sky >= 15 && helmet.isDamageable() && random() < 0.5f) {
+                if (++helmet.damage >= helmet.maxDamage()) helmet = ItemStack();
+            }
         }
         if ((sp.traits & kMobHurtByWater) != 0 && (m.inWater || rained) && m.age % 10 == 0) {
             hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
