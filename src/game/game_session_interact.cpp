@@ -140,6 +140,25 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    // CakeBlock.useItemOn: a candle stuck into a cake nobody has cut yet.
+    if (block == "cake" && handFree && (item == "candle" || item.ends_with("_candle")) && registry_->get(clicked, "bites") == "0") {
+        if (const auto topped = registry_->find(item + "_cake")) {
+            setBlock(x, y, z, *topped);
+            useUpOne(stack);
+            sound("block.cake.add_candle");
+            return true;
+        }
+    }
+    // CandleCakeBlock: eating takes the first slice, and the candle drops off.
+    if (block.ends_with("candle_cake") && handFree && (creative() || vitals_.food < 20)) {
+        if (const auto cake = registry_->find("cake")) {
+            vitals_.food = std::min(20, vitals_.food + 2);
+            vitals_.saturation = std::min(vitals_.saturation + 0.4f, static_cast<float>(vitals_.food));
+            setBlock(x, y, z, registry_->with(*cake, "bites", "1"));
+            popItem(block.substr(0, block.size() - 5).c_str(), 1, x, y, z);
+            return true;
+        }
+    }
     // CakeBlock: a slice by hand, the whole of it gone after the seventh.
     if (block == "cake" && handFree && (creative() || vitals_.food < 20)) {
         vitals_.food = std::min(20, vitals_.food + 2);
