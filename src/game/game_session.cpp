@@ -377,6 +377,14 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     return rainsAt(x, y, z) ? precipitationAt(x, y, z) : weather::Precipitation::None;
                 };
                 host.coldAt = [this](int x, int y, int z) { return precipitationAt(x, y, z) == weather::Precipitation::Snow; };
+                host.beforeDawn = [this] {
+                    const long long hour = dayTime_ % 24000;
+                    return hour >= 21600 && hour < 22550;
+                };
+                host.hatchBaby = [this](const char* species, double x, double y, double z) {
+                    if (!mobSim_) return;
+                    if (const Mob* mob = mobSim_->spawn(species, x, y, z, true)) mobSim_->setAge(mob->id, -24000);
+                };
                 host.pushPlayer = [this](double dx, double dy, double dz) {
                     player_.vx += dx;
                     player_.vy += dy;

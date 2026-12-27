@@ -91,6 +91,9 @@ public:
         std::function<weather::Precipitation(int, int, int)> precipitation;
         // Whether the biome is cold enough there for water to freeze (Biome.warmEnoughToRain says no). Unset: nothing freezes.
         std::function<bool(int, int, int)> coldAt;
+        // The last hours before dawn, when turtle eggs crack readily, and the baby turtles that come out of them. Unset: they never hatch.
+        std::function<bool()> beforeDawn;
+        std::function<void(const char* species, double x, double y, double z)> hatchBaby;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity
         // The living things near an explosion besides the player (the mobs), and what it does to one: hurt it by `damage` and add
         // (pushX, pushY, pushZ) to its velocity (Explosion.hurtEntities). Unset: a bang hurts only the player.

@@ -176,6 +176,12 @@ bool BlockPhysics::playerStands(double px, double py, double pz, double fallen) 
     if (name == "farmland" && fallen > 0.5 && nextFloat() < static_cast<float>(fallen - 0.5)) {  // FarmBlock.fallOn
         if (const auto dirt = registry_.find("dirt")) return host_.setBlock(x, y, z, *dirt);
     }
+    // TurtleEggBlock.stepOn and fallOn: an egg of the clutch is crushed, one time in three on landing and in a hundred underfoot.
+    if (name == "turtle_egg" && nextInt(fallen > 0.0 ? 3 : 100) == 0) {
+        const int eggs = std::atoi(std::string(registry_.get(b, "eggs")).c_str());
+        host_.setBlock(x, y, z, eggs > 1 ? registry_.with(b, "eggs", std::to_string(eggs - 1)) : Block::Air);
+        if (host_.sound) host_.sound("entity.turtle.egg_break", 0.7f, 0.9f + nextFloat() * 0.2f, x + 0.5, y + 0.5, z + 0.5);
+    }
     if (name == "big_dripleaf" && registry_.get(b, "tilt") == "none") host_.setBlock(x, y, z, registry_.with(b, "tilt", "unstable"));  // BigDripleafBlock.entityInside
     return false;
 }
@@ -382,6 +388,22 @@ bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
     }
     if (name == "chorus_flower") {
         growChorus(x, y, z, b);
+        return true;
+    }
+    if (name == "turtle_egg") {  // TurtleEggBlock.randomTick: on sand it cracks twice and then hatches, mostly just before dawn
+        const std::string& floor = registry_.type(block(x, y - 1, z)).name;
+        if (!host_.hatchBaby || !host_.setBlock || (floor != "sand" && floor != "red_sand" && floor != "suspicious_sand")) return true;
+        if (!(host_.beforeDawn && host_.beforeDawn()) && nextInt(500) != 0) return true;
+        const int hatch = std::atoi(std::string(registry_.get(b, "hatch")).c_str());
+        if (hatch < 2) {
+            host_.setBlock(x, y, z, registry_.with(b, "hatch", std::to_string(hatch + 1)));
+            if (host_.sound) host_.sound("entity.turtle.egg_crack", 0.7f, 0.9f + nextFloat() * 0.2f, x + 0.5, y + 0.5, z + 0.5);
+            return true;
+        }
+        const int eggs = std::atoi(std::string(registry_.get(b, "eggs")).c_str());
+        host_.setBlock(x, y, z, Block::Air);
+        if (host_.sound) host_.sound("entity.turtle.egg_hatch", 0.7f, 0.9f + nextFloat() * 0.2f, x + 0.5, y + 0.5, z + 0.5);
+        for (int i = 0; i < eggs; ++i) host_.hatchBaby("turtle", x + 0.3 + i * 0.2, y, z + 0.3);
         return true;
     }
     return weatherCopper(x, y, z, b);
