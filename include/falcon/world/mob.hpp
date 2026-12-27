@@ -13,6 +13,7 @@
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
+#include "falcon/world/mount.hpp"
 #include "falcon/world/trading.hpp"
 
 #include <array>
@@ -214,6 +215,7 @@ struct Mob {
     // What a baby took from its parents (Animal's attribute inheritance); 0 means "the species' own".
     float baseSpeed = 0.0f;
     float baseHealth = 0.0f;
+    MountState mount;  // what a horse, a donkey, a mule or a llama has beyond that (world/mount.hpp)
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }

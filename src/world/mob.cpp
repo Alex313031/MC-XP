@@ -409,6 +409,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.z = m.zo = z;
     m.yaw = m.yawo = random() * 360.0f - 180.0f;
     m.health = species->health;
+    rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
     m.persistent = persistent;
     m.ambientTimer = -randomInt(80);
     m.eggTimer = 6000 + randomInt(6000);
@@ -778,6 +779,12 @@ void Mobs::finishBirths() {
         baby->baseSpeed = speed;
         baby->baseHealth = healthMax;
         baby->health = baby->healthValue();
+        if (isHorseKind(type)) {  // (find again: spawning may have moved the parents)
+            const Mob* first = find(idA);
+            const Mob* second = find(idB);
+            baby = &mobs_.back();
+            if (first != nullptr && second != nullptr) inheritMountAttributes(*baby, *first, *second, [this] { return random(); });
+        }
         applyAgeSize(*baby);
         // Animal.spawnChildFromBreeding drops the one to seven points a new animal is worth as an ExperienceOrb between its parents.
         if (host_.addExperience) host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), x, y + 0.5, z);
@@ -2214,6 +2221,7 @@ NbtTag Mobs::toNbt() const {
         t.put("Sheared", NbtTag::ofBool(m.sheared));
         if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
         if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
+        if (m.mount.jumpStrength > 0.0f) t.put("JumpStrength", flt(static_cast<double>(m.mount.jumpStrength)));
         {  // what it wears and holds (Mob's own tags: HandItems and ArmorItems, CanPickUpLoot, and the drop chance of every slot the game keeps)
             NbtTag kit = NbtTag::compound();
             for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
@@ -2292,7 +2300,10 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->sheared = t.getBool("Sheared");
             if (m->sheared) m->woolTimer = kSheepRegrowTicks / 2;
             m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));
-            m->baseHealth = static_cast<float>(t.getDouble("HealthAttr"));
+            // (a horse saved before it rolled its own numbers keeps the ones spawn() has just rolled for it)
+            if (t.get("SpeedAttr") != nullptr || !isHorseKind(m->species->id)) m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));
+            if (t.get("HealthAttr") != nullptr || !isHorseKind(m->species->id)) m->baseHealth = static_cast<float>(t.getDouble("HealthAttr"));
+            m->mount.jumpStrength = static_cast<float>(t.getDouble("JumpStrength", static_cast<double>(m->mount.jumpStrength)));
             // What it wears and holds, as it was saved: the kit a loaded mob has is the saved one (the roll at spawn is overwritten, as the game's
             // own NBT overwrites the equipment of a mob it reads), so a zombie in an iron helmet does not come back in leather.
             m->equipment = {};

@@ -521,6 +521,7 @@ add_library(falcon_core
     src/world/mob.cpp
     src/world/breeding.cpp
     src/world/mob_path.cpp
+    src/world/mount.cpp
     src/world/mob_spawn.cpp
     src/world/random_ticks.cpp
     src/world/plant_ticks.cpp
