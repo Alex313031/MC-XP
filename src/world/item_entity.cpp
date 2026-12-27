@@ -218,6 +218,10 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
             e.vy -= 0.04;  // gravity
         }
         pushByWater(level, registry, e);
+        // BubbleColumnBlock.entityInside: an upward column (soul sand) carries it up, a whirlpool (magma) pulls it down.
+        if (const Block at = level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z)); registry.type(at).name == "bubble_column") {
+            e.vy = registry.get(at, "drag") == "true" ? std::max(-0.3, e.vy - 0.03) : std::min(0.7, e.vy + 0.06);
+        }
         // Stuck inside a block (one was placed on it): the game pushes it to the nearest free space, here it is lifted out.
         if (aabbCollides(level, e.box().deflated(1.0E-7))) {
             pushToOpenSpace(level, e);
