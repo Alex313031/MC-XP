@@ -44,7 +44,7 @@ jobs:
       - name: What the programs import
         shell: pwsh
         run: |
-          foreach ($exe in 'dist-launcher\FalconLauncher.exe', 'build\licensed\Falcon.exe') {
+          foreach ($exe in 'dist-launcher\FalconLauncher.exe', 'build\licensed\Falcon.exe', 'build\launcher\fxkrnl32.dll') {
             if (Test-Path $exe) { "== $exe"; objdump -p $exe | Select-String 'DLL Name|^\s+[0-9a-f]+\s+(<none>\s+)?[0-9a-f]+\s+\w+\s*$' }
           }
 

@@ -217,9 +217,6 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     if(MINGW)
         target_link_options(falcon_xp_shim PRIVATE -static)
     endif()
-    if(FALCON_WIN2000 AND MINGW AND TARGET falcon_win2k)  # (the shim's own C runtime imports)
-        target_sources(falcon_xp_shim PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
-    endif()
     add_dependencies(falcon_launcher_rc falcon_xp_shim)
 
     # The design's pictures and fonts (assets/), turned into arrays in the program (src/ui/art.hpp).
@@ -262,6 +259,7 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     endif()
     if(FALCON_WIN2000 AND MINGW AND TARGET falcon_win2k)
         target_sources(falcon_launcher PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
+        target_link_libraries(falcon_launcher PRIVATE ws2_32)  # (the replacements for the address lookups)
     endif()
     if(NOT MSVC AND FALCON_STRIP)
         # Same switch as the game's exe: -DFALCON_STRIP=OFF keeps a launcher whose symbols a debugger (and the release process) can read.
