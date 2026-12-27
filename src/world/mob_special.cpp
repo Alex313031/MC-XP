@@ -480,6 +480,37 @@ bool armadillo(MobActs& a) {
     return true;
 }
 
+// Sniffer: every few minutes it stops, noses into the ground and turns up an ancient seed (SnifferAi's sniffing and digging).
+bool sniffer(MobActs& a) {
+    Mob& m = a.m;
+    if (m.hurtTime > 0 || m.panic > 0 || m.baby()) {
+        m.stateTicks = 0;
+        m.action = 0.0f;
+        return false;
+    }
+    if (m.stateTicks > 0) {
+        a.stop();
+        a.lookAhead();
+        m.action = std::min(1.0f, m.action + 0.05f);
+        if (m.stateTicks % 20 == 0) a.sound("entity.sniffer.digging", 1.0f, 1.0f);
+        if (--m.stateTicks == 0) {
+            a.drop(a.randomInt(2) == 0 ? "torchflower_seeds" : "pitcher_pod", 1);
+            a.sound("entity.sniffer.drop_seed", 1.0f, 1.0f);
+        }
+        return true;
+    }
+    m.action = std::max(0.0f, m.action - 0.05f);
+    if (m.onGround && a.randomInt(2400) == 0) {
+        const std::string_view ground =
+            blockRegistry().type(a.level.block(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y - 0.5)), static_cast<int>(std::floor(m.z)))).name;
+        if (ground == "grass_block" || ground == "dirt" || ground == "podzol" || ground == "coarse_dirt" || ground == "moss_block" || ground == "mud") {
+            m.stateTicks = 120;
+            a.sound("entity.sniffer.sniffing", 1.0f, 1.0f);
+        }
+    }
+    return false;
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -505,6 +536,7 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "sniffer") return sniffer(a);
     if (std::string_view(a.m.species->id) == "armadillo") return armadillo(a);
     if (std::string_view(a.m.species->id) == "camel") return camel(a);
     if (const std::string_view id = a.m.species->id; id == "ravager" || id == "zoglin") {
