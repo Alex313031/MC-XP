@@ -1239,15 +1239,20 @@ void CommandRunner::effectCommand() {
 
 // ---- /enchant (EnchantCommand) ----------------------------------------------------------------------------------
 // enchant <targets> <enchantment> [<level>]: the enchantment goes on the item in the player's main hand, under the same rules the game keeps (the
-// item must be one it supports, and the level no higher than its own maximum).
+// item must be one it supports, and the level no higher than its own maximum). A mob's is the one in its hand.
 void CommandRunner::enchant() {
-    if (!picksPlayer(arg("targets"))) return;
+    const std::vector<Target> picked = targets(arg("targets"));
+    if (picked.empty()) return;
+    const Target& who = picked.front();
     const EnchantmentRegistry* registry = s.enchantments();
     const std::string id = "minecraft:" + stripNamespace(arg("enchantment"));
     const EnchantmentDef* def = registry != nullptr ? registry->find(id) : nullptr;
     if (def == nullptr) return fail("Unknown enchantment '" + arg("enchantment") + "'");
-    ItemStack& held = s.inventory_.item(s.inventory_.selected);
-    if (held.isEmpty()) return fail(tr("commands.enchant.failed.itemless", {s.services_.playerName}));
+    Mob* mob = !who.player && s.mobSim_ != nullptr ? s.mobSim_->find(who.mobId) : nullptr;
+    if (!who.player && mob == nullptr) return fail(tr("commands.enchant.failed.entity", {who.name}));
+    ItemStack& held = who.player ? s.inventory_.item(s.inventory_.selected) : mob->equipment[kMobHand];
+    const std::string whoName = who.player ? s.services_.playerName : who.name;
+    if (held.isEmpty()) return fail(tr("commands.enchant.failed.itemless", {whoName}));
     if (!def->supports(held.item)) {
         return fail(tr("commands.enchant.failed.incompatible", {"[" + itemDisplayName(held, s.services_.language) + "]"}));
     }
@@ -1258,7 +1263,7 @@ void CommandRunner::enchant() {
     }
     if (level <= enchantmentLevel(held, id)) return fail(tr("commands.enchant.failed"));
     applyEnchantment(held, id, level);
-    say(tr("commands.enchant.success.single", {enchantmentDisplayName(id, level, s.services_.language, def->maxLevel), s.services_.playerName}));
+    say(tr("commands.enchant.success.single", {enchantmentDisplayName(id, level, s.services_.language, def->maxLevel), whoName}));
 }
 
 // ---- /damage (DamageCommand) ------------------------------------------------------------------------------------
