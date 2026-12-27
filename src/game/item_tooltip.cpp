@@ -138,6 +138,16 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     } else if (name.ends_with("_armor_trim_smithing_template")) {
         addTemplateLines(lines, "armor_trim", language);
     }
+    // ChargedProjectiles.addToTooltip: what a wound crossbow holds, three of it with multishot.
+    if (name == "crossbow" && stack.charged && stack.loadedItem != Item::Air) {
+        ItemStack loaded(stack.loadedItem, 1);
+        loaded.potion = makePotionContents(stack.loadedPotion);
+        const std::string shown = "[" + itemDisplayName(loaded, language) + "]";
+        const bool multishot = std::any_of(stack.enchantments.begin(), stack.enchantments.end(), [](const AppliedEnchantment& e) { return e.id == "minecraft:multishot"; });
+        lines.push_back({multishot ? format(language.get("item.minecraft.crossbow.projectile.multiple"), "3", shown)
+                                   : format(language.get("item.minecraft.crossbow.projectile.single"), shown),
+                         0xFFFFFFFFu});
+    }
     // JukeboxPlayable.addToTooltip: the song of a disc ("C418 - cat"); DiscFragmentItem: which disc the piece is of.
     if (name.starts_with("music_disc_")) lines.push_back({language.get("jukebox_song.minecraft." + name.substr(11)), kTooltipGray});
     if (name == "disc_fragment_5") lines.push_back({language.get("item.minecraft.disc_fragment_5.desc"), kTooltipGray});
