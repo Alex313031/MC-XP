@@ -524,6 +524,8 @@ private:
     bool useShelf(ItemStack& stack, const BlockHit& hit);  // a chiseled bookshelf's six places
     bool usePot(ItemStack& stack, const BlockHit& hit);    // one item of the hand into a decorated pot
     bool useJukebox(ItemStack& stack, int x, int y, int z);  // a music disc in, or the one inside out
+    bool useCampfire(ItemStack& stack, const BlockHit& hit);  // food onto one of a campfire's four places
+    void tickCampfire(BlockStorage& storage, const std::array<int, 3>& pos);
     [[nodiscard]] std::array<double, 3> hitPoint(const BlockHit& hit) const;  // where in the world the aim met the block
     void takeInHand(ItemStack& hand, ItemStack got);                          // (an empty hand holds it, else the inventory)
     [[nodiscard]] bool blockTakesFood(const ItemStack& stack) const;  // the aimed block answers before the item is eaten or drunk

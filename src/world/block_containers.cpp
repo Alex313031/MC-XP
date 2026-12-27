@@ -34,6 +34,7 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "chiseled_bookshelf") return StorageKind::ChiseledBookshelf;
     if (name == "decorated_pot") return StorageKind::DecoratedPot;
     if (name == "jukebox") return StorageKind::Jukebox;
+    if (name == "campfire" || name == "soul_campfire") return StorageKind::Campfire;
     return StorageKind::None;
 }
 
@@ -67,6 +68,7 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::ChiseledBookshelf: return 6;
         case StorageKind::DecoratedPot: return 1;
         case StorageKind::Jukebox: return 1;
+        case StorageKind::Campfire: return 4;
         case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
@@ -146,6 +148,11 @@ NbtTag BlockStorages::toNbt() const {
         }
         if (storage->kind == StorageKind::Lectern) t.put("page", integer(storage->lectern.page));
         if (storage->kind == StorageKind::ChiseledBookshelf) t.put("lastSlot", integer(storage->lastShelfSlot));
+        if (storage->kind == StorageKind::Campfire) {
+            for (int i = 0; i < 4; ++i) {
+                t.put("cook" + std::to_string(i), integer(storage->campfire.progress[i])).put("cookTotal" + std::to_string(i), integer(storage->campfire.total[i]));
+            }
+        }
         if (storage->kind == StorageKind::Crafter) {
             const CrafterState& c = storage->crafter;
             t.put("disabled", integer(c.disabled)).put("craftingTicks", integer(c.craftingTicks));
@@ -166,7 +173,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Jukebox)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Campfire)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
@@ -199,6 +206,12 @@ void BlockStorages::fromNbt(const NbtTag& list) {
         }
         if (kind == StorageKind::Lectern) storage.lectern.page = std::max(0, static_cast<int>(t.getInt("page")));
         if (kind == StorageKind::ChiseledBookshelf) storage.lastShelfSlot = static_cast<int>(t.getInt("lastSlot", -1));
+        if (kind == StorageKind::Campfire) {
+            for (int i = 0; i < 4; ++i) {
+                storage.campfire.progress[i] = static_cast<int>(t.getInt("cook" + std::to_string(i)));
+                storage.campfire.total[i] = static_cast<int>(t.getInt("cookTotal" + std::to_string(i)));
+            }
+        }
         if (kind == StorageKind::Crafter) {
             CrafterState& c = storage.crafter;
             c.disabled = static_cast<std::uint16_t>(t.getInt("disabled") & 0x1FF);

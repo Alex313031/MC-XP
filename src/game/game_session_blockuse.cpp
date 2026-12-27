@@ -9,6 +9,7 @@
 
 #include "falcon/world/block_physics.hpp"
 #include "falcon/world/cauldron.hpp"
+#include "falcon/world/recipes.hpp"
 #include "falcon/world/redstone.hpp"
 
 #include <array>
@@ -131,6 +132,10 @@ bool GameSession::blockTakesFood(const ItemStack& stack) const {
     const std::string& block = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
     const std::string& item = stack.type().name;
     if (item == "potion") return stack.potion.type == "water" && target_->face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt");
+    if ((block == "campfire" || block == "soul_campfire") && stack.type().food.has_value()) {
+        const auto recipes = currentRecipeManager();
+        if (recipes && recipes->findCooking(CookingKind::Campfire, stack) != nullptr) return true;
+    }
     if (block != "composter") return false;
     return item == "apple" || item == "beetroot" || item == "carrot" || item == "potato" || item == "baked_potato" || item == "bread" || item == "cookie" ||
            item == "pumpkin_pie" || item == "melon_slice" || item == "dried_kelp" || item == "sweet_berries" || item == "glow_berries";
@@ -234,6 +239,51 @@ bool GameSession::useJukebox(ItemStack& stack, int x, int y, int z) {
     playWorldSound(song, SoundSource::Records, 4.0f, 1.0f, &where);
     particles_.spawnNamed("note", x + 0.5, y + 1.2, z + 0.5, randomFloat(), 0.0, 0.0);
     return true;
+}
+
+// CampfireBlock.useItemOn: food with a campfire recipe goes into the first free place.
+bool GameSession::useCampfire(ItemStack& stack, const BlockHit& hit) {
+    const std::string& block = registry_->type(renderer_.level().block(hit.x, hit.y, hit.z)).name;
+    if (stack.isEmpty() || (block != "campfire" && block != "soul_campfire")) return false;
+    const auto recipes = currentRecipeManager();
+    const CookingRecipe* recipe = recipes ? recipes->findCooking(CookingKind::Campfire, stack) : nullptr;
+    if (recipe == nullptr) return false;
+    BlockStorage& storage = storages_.ensure({hit.x, hit.y, hit.z}, StorageKind::Campfire);
+    for (int i = 0; i < 4; ++i) {
+        ItemStack& place = storage.items.item(i);
+        if (!place.isEmpty()) continue;
+        place = stack.copyWithCount(1);
+        storage.campfire.progress[i] = 0;
+        storage.campfire.total[i] = recipe->cookingTime;
+        useUpOne(stack);
+        return true;
+    }
+    return true;  // (full: the click is still the campfire's)
+}
+
+// CampfireBlockEntity.cookTick, and cooldownTick when the fire is out: what is done jumps off the side.
+void GameSession::tickCampfire(BlockStorage& storage, const std::array<int, 3>& pos) {
+    const Block fire = renderer_.level().block(pos[0], pos[1], pos[2]);
+    const std::string& name = registry_->type(fire).name;
+    if (name != "campfire" && name != "soul_campfire") return;
+    const bool lit = registry_->get(fire, "lit") == "true";
+    for (int i = 0; i < 4; ++i) {
+        ItemStack& place = storage.items.item(i);
+        int& progress = storage.campfire.progress[i];
+        if (place.isEmpty()) continue;
+        if (!lit) {
+            progress = std::max(0, progress - 2);
+            continue;
+        }
+        if (++progress < storage.campfire.total[i]) continue;
+        const auto recipes = currentRecipeManager();
+        const CookingRecipe* recipe = recipes ? recipes->findCooking(CookingKind::Campfire, place) : nullptr;
+        const ItemStack done = recipe != nullptr ? recipe->result : place;
+        itemEntities_.spawn(done, pos[0] + 0.5 + randomFloat() * 0.5 - 0.25, pos[1] + 0.6, pos[2] + 0.5 + randomFloat() * 0.5 - 0.25, randomFloat() * 0.1 - 0.05, 0.15,
+                            randomFloat() * 0.1 - 0.05, 10, randomFloat() * 6.2831855f);
+        place = ItemStack();
+        progress = 0;
+    }
 }
 
 }  // namespace falcon

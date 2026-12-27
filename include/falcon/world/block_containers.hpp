@@ -19,7 +19,7 @@ namespace falcon {
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
 // ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
 // Lectern is one slot with a book on it; Crafter is the nine-slot grid a redstone pulse crafts from.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -99,6 +99,12 @@ struct SpawnerState {
     int requiredPlayerRange = 16;
 };
 
+// What a campfire keeps (CampfireBlockEntity): how long each of its four places has been cooking, and how long it needs.
+struct CampfireState {
+    int progress[4] = {0, 0, 0, 0};
+    int total[4] = {0, 0, 0, 0};
+};
+
 // The contents of one block of the world.
 struct BlockStorage {
     explicit BlockStorage(StorageKind k) : kind(k), items(storageSlotCount(k)) {}
@@ -112,6 +118,7 @@ struct BlockStorage {
     LecternState lectern;
     CrafterState crafter;
     SpawnerState spawner;
+    CampfireState campfire;
     int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
 };
 

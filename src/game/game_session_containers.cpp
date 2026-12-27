@@ -338,6 +338,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::ChiseledBookshelf:  // (books go in and out by hand: GameSession::useShelf)
         case StorageKind::DecoratedPot:       // (and a pot's one stack: GameSession::usePot)
         case StorageKind::Jukebox:            // (and a jukebox's disc: GameSession::useJukebox)
+        case StorageKind::Campfire:           // (and a campfire's food: GameSession::useCampfire)
             break;
         case StorageKind::None: break;
     }
@@ -354,6 +355,10 @@ void GameSession::tickContainers() {
     const auto recipes = currentRecipeManager();
     std::vector<std::pair<std::array<int, 3>, bool>> flips;
     for (auto& [pos, storage] : storages_.all()) {
+        if (storage->kind == StorageKind::Campfire) {
+            if (renderer_.level().isLoaded(pos[0], pos[2])) tickCampfire(*storage, pos);
+            continue;
+        }
         if (!isFurnaceKind(storage->kind) && storage->kind != StorageKind::BrewingStand) continue;
         if (!renderer_.level().isLoaded(pos[0], pos[2])) continue;
         const std::string& type = registry_->type(renderer_.level().block(pos[0], pos[1], pos[2])).name;

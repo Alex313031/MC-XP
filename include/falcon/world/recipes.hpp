@@ -89,7 +89,7 @@ struct RocketRecipe {
 };
 
 // smelting (a furnace), blasting (a blast furnace: ores and metal), smoking (a smoker: food) and campfire cooking (a campfire) : one ingredient cooked into one
-// result. No block entity of Falcon's is a campfire, so a campfire recipe is in the table and is found by findCooking, and nothing cooks in a campfire yet.
+// result.
 enum class CookingKind : std::uint8_t { Smelting, Blasting, Smoking, Campfire };
 struct CookingRecipe {
     std::string id;
