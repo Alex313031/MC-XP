@@ -1037,6 +1037,16 @@ PlayerInput GameSession::sampleInput() const {
     return input;
 }
 
+// The drops of a block that fell off what held it (a torch, a flower, the other half of a door). No tool did it, and in creative the other half of something
+// two blocks big gives nothing (DoublePlantBlock / BedBlock.playerWillDestroy). Snow's loot wants an entity to have dug it, so it gives nothing either.
+void GameSession::dropUnsupported(Block gone, int x, int y, int z) {
+    if (!loot_ || !gameRuleOn("block_drops") || registry_->type(gone).name == "snow") return;
+    if (creative() && (!registry_->get(gone, "half").empty() || !registry_->get(gone, "part").empty())) return;
+    for (const ItemStack& stack : loot_->drops(gone, ItemStack(), rng_, 0.0f)) {
+        itemEntities_.spawn(stack, x + 0.5, y + 0.25, z + 0.5, randomFloat() * 0.2 - 0.1, 0.2, randomFloat() * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
+    }
+}
+
 bool GameSession::setBlock(int x, int y, int z, Block block) {
     const Block old = renderer_.level().block(x, y, z);
     if (!renderer_.setBlock(x, y, z, block)) return false;
@@ -1086,7 +1096,13 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
                 const Block neighbour = at(nx, ny, nz);
                 Block now = support_ ? support_->afterNeighborChange(neighbour, nx, ny, nz, at, &light) : neighbour;
                 if (physics_ && now == neighbour) now = physics_->afterNeighborChange(neighbour, nx, ny, nz, at);  // (a block over a hole falls, fire follows what burns)
+                // Level.destroyBlock: a waterlogged plant that cannot stay leaves its water, and what it was drops.
+                const bool destroyed = now != neighbour && registry_->isAir(now);
+                if (destroyed && registry_->state(neighbour).has(kStateWater)) {
+                    if (const auto water = registry_->find("water")) now = *water;
+                }
                 if (now != neighbour && renderer_.setBlock(nx, ny, nz, now)) {
+                    if (destroyed) dropUnsupported(neighbour, nx, ny, nz);
                     fluids_.blockChanged(renderer_.level(), nx, ny, nz);
                     lavaFluids_.blockChanged(renderer_.level(), nx, ny, nz);
                     pending.push_back({nx, ny, nz});

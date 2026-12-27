@@ -755,6 +755,7 @@ private:
     [[nodiscard]] std::vector<std::string> debugLinesRight() const;
     void refreshSystemLines();
     void collectDrop(Block broken, int x, int y, int z, const ItemStack& tool, bool correctTool);
+    void dropUnsupported(Block gone, int x, int y, int z);  // (a block that lost what held it)
     // A block taken out of the world by the player: the block goes, it sounds, and in survival it drops what its loot table says (and wears the tool).
     void breakBlockAt(int x, int y, int z, bool survival);
     // ClientLevel.addDestroyBlockEffect: the bits a broken block throws, out of its own particle picture, through the cells of its shape (TerrainParticle).
