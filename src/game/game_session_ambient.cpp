@@ -19,6 +19,7 @@ enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
     kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor,
+    kWitherRose, kLever,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -60,6 +61,8 @@ Ambient ambientOf(const std::string& n) {
     if (n == "bubble_column") return kBubbleUp;
     if (n == "ender_chest") return kEnderChest;
     if (n == "respawn_anchor") return kRespawnAnchor;
+    if (n == "wither_rose") return kWitherRose;
+    if (n == "lever") return kLever;
     return kNone;
 }
 
@@ -376,6 +379,21 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             if (randomInt(100) == 0) say("block.respawn_anchor.ambient", 1.0f, 1.0f);
             put("reverse_portal", x + 0.5 + (0.5 - r()) * 0.8, y + 1.0, z + 0.5 + (0.5 - r()) * 0.8, 0.0, r() * 0.04, 0.0);
             break;
+        case kWitherRose:  // WitherRoseBlock.animateTick: wisps of smoke about the flower
+            for (int i = 0; i < 3; ++i) {
+                if (randomInt(2) == 0) put("smoke", x + 0.5 + r() / 5.0, y + 0.5 - r(), z + 0.5 + r() / 5.0);
+            }
+            break;
+        case kLever: {  // LeverBlock.animateTick: a pulled lever sheds red dust by its handle
+            if (registry_->get(block, "powered") != "true" || randomFloat() >= 0.25f) break;
+            int sx = 0, sz = 0;
+            facing(sx, sz);
+            const std::string_view face = registry_->get(block, "face");
+            // (makeParticle: a tenth against the facing and two tenths against the way it sticks out of what holds it)
+            const int cx = face == "wall" ? sx : 0, cz = face == "wall" ? sz : 0, cy = face == "floor" ? 1 : face == "ceiling" ? -1 : 0;
+            particles_.spawnTinted("dust", x + 0.5 - 0.1 * sx - 0.2 * cx, y + 0.5 - 0.2 * cy, z + 0.5 - 0.1 * sz - 0.2 * cz, 0.0, 0.0, 0.0, redstoneDust);
+            break;
+        }
         default: break;
     }
 }
