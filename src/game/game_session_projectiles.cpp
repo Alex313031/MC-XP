@@ -613,8 +613,8 @@ void GameSession::tickPlayerTridents() {
                 continue;
             }
             // Without loyalty the trident lies where it stopped until it is picked up: as the item it is (its wear and enchantments go
-            // with it), which does not despawn.
-            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
+            // with it), and despawns as an arrow does (ThrownTrident.tickDespawn only spares a Loyalty one).
+            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = ItemEntity::kLifetimeTicks - 1200;  // (an arrow in the ground: a minute, AbstractArrow.tickDespawn)
             it = tridents_.erase(it);
             continue;
         }
@@ -626,7 +626,7 @@ void GameSession::tickPlayerTridents() {
         t.vz *= drag;
         t.vy = t.vy * drag - 0.05;
         if (t.age > 600) {  // (a throw that met nothing for half a minute: it lies where it is)
-            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
+            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = ItemEntity::kLifetimeTicks - 1200;  // (an arrow in the ground: a minute, AbstractArrow.tickDespawn)
             it = tridents_.erase(it);
             continue;
         }
