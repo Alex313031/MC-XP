@@ -19,7 +19,7 @@ enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
     kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor,
-    kWitherRose, kLever,
+    kWitherRose, kLever, kSand, kDeadBush, kDryGrass,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -63,6 +63,9 @@ Ambient ambientOf(const std::string& n) {
     if (n == "respawn_anchor") return kRespawnAnchor;
     if (n == "wither_rose") return kWitherRose;
     if (n == "lever") return kLever;
+    if (n == "sand" || n == "red_sand") return kSand;
+    if (n == "dead_bush") return kDeadBush;
+    if (n == "short_dry_grass" || n == "tall_dry_grass") return kDryGrass;
     return kNone;
 }
 
@@ -379,6 +382,40 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             if (randomInt(100) == 0) say("block.respawn_anchor.ambient", 1.0f, 1.0f);
             put("reverse_portal", x + 0.5 + (0.5 - r()) * 0.8, y + 1.0, z + 0.5 + (0.5 - r()) * 0.8, 0.0, r() * 0.04, 0.0);
             break;
+        case kSand: {  // AmbientDesertBlockSoundsPlayer.playAmbientSandSounds: the desert hisses where sand lies all around
+            if (randomInt(2100) != 0 || !registry_->isAir(renderer_.level().block(x, y + 1, z))) break;
+            // shouldPlayAmbientSandSound: three of the four columns eight blocks off have open sand near this height.
+            int sandy = 0;
+            for (const auto& [dx, dz] : {std::pair{8, 0}, std::pair{-8, 0}, std::pair{0, 8}, std::pair{0, -8}}) {
+                for (int dy = 5; dy >= -5; --dy) {
+                    const std::string_view name = registry_->type(renderer_.level().block(x + dx, y + dy, z + dz)).name;
+                    if ((name == "sand" || name == "red_sand") && registry_->isAir(renderer_.level().block(x + dx, y + dy + 1, z + dz))) {
+                        ++sandy;
+                        break;
+                    }
+                }
+            }
+            if (sandy >= 3) playWorldSound("block.sand.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            break;
+        }
+        case kDeadBush:     // playAmbientDeadBushSounds
+        case kDryGrass: {   // playAmbientDryGrassSounds
+            if (randomInt(kind == kDeadBush ? 130 : 200) != 0) break;
+            // #triggers_ambient_desert_dry_vegetation_block_sounds: sand, red sand and terracotta, two deep under the plant.
+            const auto desert = [&](int dy) {
+                const std::string_view name = registry_->type(renderer_.level().block(x, y + dy, z)).name;
+                return name == "sand" || name == "red_sand" || (name.ends_with("terracotta") && !name.ends_with("glazed_terracotta"));
+            };
+            if (!desert(-1) || !desert(-2)) break;
+            if (kind == kDryGrass) {
+                playWorldSound("block.dry_grass.ambient", SoundSource::Ambient, 1.0f, 1.0f);  // (heard at the player, as playPlayerSound does)
+                break;
+            }
+            // In the badlands a bush sounds a third as often.
+            if (registry_->type(renderer_.level().block(x, y - 1, z)).name != "sand" && randomInt(3) != 0) break;
+            playWorldSound("block.deadbush.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            break;
+        }
         case kWitherRose:  // WitherRoseBlock.animateTick: wisps of smoke about the flower
             for (int i = 0; i < 3; ++i) {
                 if (randomInt(2) == 0) put("smoke", x + 0.5 + r() / 5.0, y + 0.5 - r(), z + 0.5 + r() / 5.0);
