@@ -18,8 +18,8 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 
 - `world/mob.*`, `mob_path.cpp`, `mob_spawn.cpp`: pigs, cows, sheep, chickens; zombies, husks, skeletons, creepers, spiders; endermen; zombified piglins, blazes, ghasts; the Ender Dragon and the
   end crystals. They are drawn from the game's own models by `MobRenderer`.
-- Body: the game's `LivingEntity` physics (gravity 0.08, drag, ground friction, the speed attribute turned into acceleration, step height 0.6, jumping, swimming up, fall damage, lava, drowning
-  not), knockback, hurt flash, the fall on the side when dead, burning in daylight for zombies and skeletons, endermen hurt by water.
+- Body: the game's `LivingEntity` physics (gravity 0.08, drag, ground friction, the speed attribute turned into acceleration, step height 0.6, jumping, swimming up, fall damage, lava, drowning,
+  suffocation and cramming), knockback, hurt flash, the fall on the side when dead, burning in daylight for zombies and skeletons, endermen hurt by water.
 - Brain (not the game's goal selectors): passive mobs stroll (one try in 120 ticks, ten blocks), look at the player, and run when hit; hostile ones notice the player within their follow range,
   walk a path found with A* over the blocks (`findMobPath`: steps up one block, drops three, avoids lava, fire and deep water, goes round walls), strike when close (damage scaled by the
   difficulty as the game does), a creeper swells for 30 ticks within three blocks and blows up (power 3), skeletons keep their distance and shoot arrows (speed 1.6, spread by difficulty), spiders
@@ -49,9 +49,13 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 - **What spawns where** is read from each biome's `natural_mob_spawns` attribute (`world/spawn_tables.cpp`), with the game's category caps; a nether fortress and an ocean monument are
   told by their blocks. The other species (`world/mob_special.cpp`): magma cubes and slimes by size, glow squid, dolphins, axolotls, frogs and tadpoles, guardians, shulkers, vexes, the wither,
   ravagers, zoglins, camels, armadillos, sniffers, allays, breezes, the creaking, and skeleton and zombie horses, each with a short form of its own goals.
-- Not done: spawn costs and the structures' other spawn lists, the creaking heart, mobs picking up blocks, doors, boats and minecarts for mobs, pathfinding to open doors,
+- Not done: spawn costs and the structures' other spawn lists, the creaking heart, doors, boats and minecarts for mobs, pathfinding to open doors,
   fire on a burning mob. Raids and patrols are not started: they hang on a bad omen effect, a village's bed and bell memory and pillager waves, and `world/trading.cpp` has none of that.
   Villagers and their trades are in the section below.
+- **Between creatures** (`world/mob_goals.cpp`): creepers flee cats, skeletons wolves, villagers the undead and raiders (and go to bed at night); zombies hunt and infect villagers; iron and snow
+  golems fight monsters; wild animals hunt and flee one another and tamed wolves fight what their owner hits; endermen carry blocks; zombie villagers can be cured, piglins bartered with and
+  put off with gold; drowning, powder snow and leaving the Nether convert creatures; charged creepers leave heads. **Not done**: leads, mobs riding mobs (jockeys), llama spit, drowned throwing
+  tridents.
 
 ## Animals: breeding, taming, wool
 
@@ -70,7 +74,7 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   the time it has left off (a tenth of 20 minutes is 2 minutes a feeding; the last ten seconds are the age counting down a tick at a time).
 - **Taming** (TamableAnimal.tame): a wolf with a bone (one in three), a cat or an ocelot with cod or salmon (one in three), a parrot with seeds (one in ten); the item is used up whether or not
   the animal gives in. A tamed one keeps near the player (comes past ten blocks, is put beside them past twelve), sits down where it is when right-clicked with an empty hand, and a wolf wears the
-  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by riding it (see below). **Not done**: a llama's caravan and its spit, the wolf attacking what its owner hits. A tamed cat's or
+  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by riding it (see below). **Not done**: a llama's caravan and its spit. A tamed cat's or
   wolf's collar is drawn in its dye. Animals walk after the food held out to them (TemptGoal).
 - **Riding** (`world/mount.*`, `game/game_session_riding.cpp`): an empty hand gets on a horse, a donkey, a mule or a llama; an untamed one runs about and throws its rider until its temper (raised by
   each attempt and by food) wins. Horses roll their own health, speed and jump strength, a colour and markings, and foals take after their parents; a horse and a donkey make a mule; only tamed, unhurt
