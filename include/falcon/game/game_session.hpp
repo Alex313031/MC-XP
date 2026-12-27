@@ -521,6 +521,7 @@ private:
     // What a click with an item does to a block (game_session_interact.cpp).
     bool useItemOnBlock(ItemStack& stack, const BlockHit& hit);
     bool useRespawnAnchor(ItemStack& stack, const BlockHit& hit);
+    void explodeBed(int x, int y, int z);  // (a bed outside the Overworld)
     bool placeOnWater(ItemStack& stack, const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);  // lily pads, frogspawn
     [[nodiscard]] Block sameShape(Block from, Block to) const;
     void useUpOne(ItemStack& stack);

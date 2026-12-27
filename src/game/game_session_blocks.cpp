@@ -967,6 +967,12 @@ void GameSession::interact(double dt, bool active) {
     // morning (the sleeping pose and the fade are not drawn).
     if (target_ && !remote_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "_bed") &&
         !(player_.sneaking && !useStack.isEmpty())) {
+        if (dimension_ != 0) {
+            explodeBed(target_->x, target_->y, target_->z);
+            swingArm(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
         const long long t = ((dayTime() % 24000) + 24000) % 24000;
         if (t >= 12542 && t < 23460) {
             beginSleep(target_->x, target_->y, target_->z);

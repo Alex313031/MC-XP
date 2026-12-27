@@ -61,4 +61,15 @@ bool GameSession::useRespawnAnchor(ItemStack& stack, const BlockHit& hit) {
     return true;
 }
 
+// BedBlock.useWithoutItem where nobody can sleep (the Nether, the End): both halves go and the bed blows up, power 5, with fire.
+void GameSession::explodeBed(int x, int y, int z) {
+    const Block bed = renderer_.level().block(x, y, z);
+    const std::string_view facing = registry_->get(bed, "facing");
+    const int sign = registry_->get(bed, "part") == "head" ? -1 : 1;
+    const int dx = facing == "east" ? sign : facing == "west" ? -sign : 0, dz = facing == "south" ? sign : facing == "north" ? -sign : 0;
+    setBlock(x, y, z, Block::Air);
+    setBlock(x + dx, y, z + dz, Block::Air);
+    if (physics_) physics_->explode(x + 0.5, y + 0.5, z + 0.5, 5.0f, true);
+}
+
 }  // namespace falcon
