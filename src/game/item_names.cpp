@@ -58,6 +58,8 @@ std::string itemDisplayName(const ItemStack& stack, const Language& language) {
     if (!stack.variantName.empty()) return stack.variantName;
     // CompassItem.getName: a compass bound to a lodestone is named for the lodestone, not the compass.
     if (stack.lodestone.present) return language.get("item.minecraft.lodestone_compass");
+    // ItemStack.getHoverName: a written book is called by its title.
+    if (stack.book.written() && stack.type().name == "written_book") return stack.book.title;
     const ItemType& type = stack.type();
     return language.get(type.translationKey.empty() ? "item.minecraft." + type.name : type.translationKey);
 }
