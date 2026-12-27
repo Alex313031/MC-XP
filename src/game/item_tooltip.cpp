@@ -3,6 +3,7 @@
 #include "falcon/game/item_names.hpp"
 #include "falcon/world/books.hpp"
 #include "falcon/world/potions.hpp"
+#include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -138,6 +139,11 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         addTemplateLines(lines, "netherite_upgrade", language);
     } else if (name.ends_with("_armor_trim_smithing_template")) {
         addTemplateLines(lines, "armor_trim", language);
+    }
+    // Fireworks.addToTooltip: how long a rocket flies.
+    if (name == "firework_rocket") {
+        const int flight = projectiles::rocketFlightDuration(stack.components);
+        if (flight > 0) lines.push_back({format(language.get("item.minecraft.firework_rocket.flight_duration"), std::to_string(flight)), kTooltipGray});
     }
     // InstrumentComponent.addToTooltip: the call a goat horn blows (ponder unless its components say another).
     if (name == "goat_horn") {
