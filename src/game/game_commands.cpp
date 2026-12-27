@@ -1167,18 +1167,24 @@ void CommandRunner::messageCommands() {
 }
 
 // ---- /effect (EffectCommands) ---------------------------------------------------------------------------------
-// effect clear [<targets>] [<effect>] and effect give <targets> <effect> [<seconds>|infinite] [<amplifier>] [<hideParticles>]. The effects Falcon
-// keeps are the player's own (GameSession::addEffect); a mob has none at all, so a selector that reaches one is answered the way the game answers a
-// body that is immune: it is left alone and counted as nothing.
+// effect clear [<targets>] [<effect>] and effect give <targets> <effect> [<seconds>|infinite] [<amplifier>] [<hideParticles>]. The player's effects are
+// the session's (GameSession::addEffect), a mob's are the simulation's (Mobs::addEffect).
 void CommandRunner::effectCommand() {
     const std::string named = stripNamespace(arg("effect"));
     if (has("clear")) {
         const std::vector<Target> picked = targets(find("targets") != nullptr ? arg("targets") : "@s");
         if (picked.empty()) return;
-        int cleared = 0, ignored = 0;
+        int cleared = 0;
+        std::string clearedName = s.services_.playerName;
         for (const Target& t : picked) {
             if (!t.player) {
-                ++ignored;
+                Mob* mob = s.mobSim_ != nullptr ? s.mobSim_->find(t.mobId) : nullptr;
+                if (mob == nullptr) continue;
+                const std::size_t had = mob->effects.size();
+                std::erase_if(mob->effects, [&](const Mob::Effect& e) { return named.empty() || e.id == named; });
+                if (mob->effects.size() == had) continue;
+                clearedName = t.name;
+                ++cleared;
                 continue;
             }
             if (named.empty()) {
@@ -1192,12 +1198,11 @@ void CommandRunner::effectCommand() {
                 ++cleared;
             }
         }
-        if (ignored > 0 && cleared == 0) return fail("Falcon keeps no effects on mobs yet (only the player's own)");
         if (cleared == 0) return fail(tr(named.empty() ? "commands.effect.clear.everything.failed" : "commands.effect.clear.specific.failed"));
         const std::string effectName = named.empty() ? std::string() : tr("effect.minecraft." + named);
         if (cleared == 1) {
             return say(tr(named.empty() ? "commands.effect.clear.everything.success.single" : "commands.effect.clear.specific.success.single",
-                          {effectName, s.services_.playerName}));
+                          {effectName, clearedName}));
         }
         return say(tr(named.empty() ? "commands.effect.clear.everything.success.multiple" : "commands.effect.clear.specific.success.multiple",
                       {effectName, std::to_string(cleared)}));
@@ -1215,14 +1220,20 @@ void CommandRunner::effectCommand() {
     const int amplifier = find("amplifier") != nullptr ? std::max(0, std::atoi(arg("amplifier").c_str())) : 0;
     const bool showIcon = arg("hideParticles") != "true";
     int given = 0;
+    std::string givenTo = s.services_.playerName;
     for (const Target& t : picked) {
-        if (!t.player) continue;
-        s.addEffect(named, duration, amplifier, showIcon);
+        if (t.player) {
+            s.addEffect(named, duration, amplifier, showIcon);
+        } else {
+            if (s.mobSim_ == nullptr || s.mobSim_->find(t.mobId) == nullptr) continue;
+            s.mobSim_->addEffect(t.mobId, named, duration, amplifier);
+            givenTo = t.name;
+        }
         ++given;
     }
     if (given == 0) return fail(tr("commands.effect.give.failed"));
     const std::string name = tr("effect.minecraft." + named) + (amplifier > 0 ? " " + tr("enchantment.level." + std::to_string(amplifier + 1)) : "");
-    if (given == 1) return say(tr("commands.effect.give.success.single", {name, s.services_.playerName}));
+    if (given == 1) return say(tr("commands.effect.give.success.single", {name, givenTo}));
     say(tr("commands.effect.give.success.multiple", {name, std::to_string(given)}));
 }
 
