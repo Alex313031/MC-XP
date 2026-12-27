@@ -678,6 +678,7 @@ add_library(falcon_core
     src/game/game_session_spawners.cpp
     src/game/game_session_trading.cpp
     src/game/game_session_animals.cpp
+    src/game/game_session_riding.cpp
     src/game/game_session_enchanting.cpp
     src/game/game_session_anvil.cpp
     src/game/game_session_stations.cpp

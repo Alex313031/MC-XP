@@ -608,6 +608,13 @@ private:
     // Mob.interact on an animal: its food (Animal.mobInteract), a sheep's shears or dye, the bone, cod or seeds that tame one (TamableAnimal.tame), and
     // the empty hand that sits a tamed one down. False when the animal has nothing to do with the item, so that the click carries on to the block.
     bool interactAnimal(int mobId, bool offhand);
+    // ---- riding an animal (game_session_riding.cpp) ----
+    bool interactMount(int mobId, bool offhand);  // a hand on a horse, a donkey, a mule or a llama: gets on it
+    void boardMob(int mobId);
+    void dismountMob();
+    void tickRidingMob(const PlayerInput& input);
+    void seatOnMob();  // puts the rider where the animal has got to
+    int ridingMobId_ = -1;  // the animal the player sits on, or -1
     // FALCON_TEST_ANIMALS (a test aid: a scripted capture cannot type /summon): a row of animals in front of the player, each name possibly with ":baby",
     // ":love", ":sheared" or ":tame" after it.
     void openTestAnimals();

@@ -172,6 +172,8 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                     player_.horizontalCollision = local->body.horizontalCollision;
                 }
                 player_.usingItem = false;
+            } else if (ridingMobId_ >= 0) {
+                tickRidingMob(input);
             } else if (riding()) {
                 tickRiding(input);
             } else {
@@ -284,6 +286,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickWeather();
         if (ready_ && remote_) tickWeatherSound();  // (the rain of a server is the server's to start; the sound the client keeps looping is its own)
         if (ready_ && !remote_) tickMobs();
+        if (ridingMobId_ >= 0) seatOnMob();
         if (ready_ && !remote_) tickPortal();
         if (ready_ && !remote_) tickDragonFight();
         // The water that flows: its updates that are due this tick.
@@ -744,7 +747,7 @@ void GameSession::tickStatistics(bool jumped) {
         causeExhaustion(player_.sprinting ? 0.2f : 0.05f);  // Player.jumpFromGround
     }
     const std::array<double, 3> now = {player_.x, player_.y, player_.z};
-    if (statPositionKnown_ && !riding() && !ridingLocalBoat() && !ridingLocalMinecart()) {
+    if (statPositionKnown_ && !riding() && !ridingLocalBoat() && !ridingLocalMinecart() && ridingMobId_ < 0) {
         const double dx = now[0] - statPosition_[0], dy = now[1] - statPosition_[1], dz = now[2] - statPosition_[2];
         const double flat = std::hypot(dx, dz);
         if (flat < 10.0 && std::abs(dy) < 10.0) {  // (a jump of more than that is a teleport or a portal, not a walk)
@@ -842,6 +845,7 @@ void GameSession::respawn() {
     // The player comes back at the spawn, out of whatever they were sitting in (a boat or a cart would otherwise pull them back to it a tick later).
     ridingBoatId_ = -1;
     ridingMinecartId_ = -1;
+    if (ridingMobId_ >= 0) dismountMob();
     exhaustion_ = 0.0f;
     airSupply_ = 300;
     player_.freezeTime = 0;  // (the cold of powder snow is the body's: a new life starts warm)

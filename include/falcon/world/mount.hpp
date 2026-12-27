@@ -13,6 +13,7 @@ struct Mob;
 struct MountState {
     float jumpStrength = 0.0f;  // the jump_strength attribute; 0 for an animal that has none
     int temper = 0;             // AbstractHorse.temper: how close an untamed one is to giving in, 0..mountMaxTemper
+    bool ridden = false;        // the player is on its back (not saved: the game puts its rider down on leaving)
 };
 
 // AbstractHorse's own: horses, donkeys, mules and llamas.

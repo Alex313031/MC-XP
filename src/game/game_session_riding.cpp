@@ -1,0 +1,127 @@
+// GameSession: the player on an animal's back. AbstractHorse.mobInteract and doPlayerRide put them there, Entity.positionRider keeps them there, and
+// sneaking gets them off again. What the animal does under them is the mob's own (world/mount.hpp).
+#include "falcon/game/game_session.hpp"
+
+#include <cmath>
+#include <string>
+#include <string_view>
+
+namespace falcon {
+namespace {
+
+constexpr double kDegreesPerRadian = 57.29577951308232;
+constexpr double kRiderAttachment = 0.6;  // Player.DEFAULT_VEHICLE_ATTACHMENT: how far below the seat the rider's feet hang
+
+// EntityTypes' passengerAttachments, and the llama's step back along its body.
+double seatHeight(std::string_view species) {
+    if (species == "donkey") return 1.1125;
+    if (species == "mule") return 1.2125;
+    if (species == "llama") return 1.37;
+    if (species == "pig") return 0.86875;
+    if (species == "strider") return 1.7;
+    return 1.44375;
+}
+
+std::array<double, 3> seatOf(const Mob& m) {
+    const std::string_view species = m.species->id;
+    const double yaw = static_cast<double>(m.yaw) / kDegreesPerRadian;
+    const double back = species == "llama" ? -0.3 : 0.0;
+    return {m.x - std::sin(yaw) * back, m.y + seatHeight(species) - kRiderAttachment, m.z + std::cos(yaw) * back};
+}
+
+}  // namespace
+
+bool GameSession::interactMount(int mobId, bool offhand) {
+    Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
+    if (mob == nullptr || mob->dead() || mob->baby() || mob->mount.ridden || !isHorseKind(mob->species->id)) return false;
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (!held.isEmpty() && !mob->tamed) {  // AbstractHorse.makeMad: an untamed one will not have things held at it
+        const std::array<double, 3> where = {mob->x, mob->y + 1.0, mob->z};
+        playWorldSound(std::string("entity.") + mob->species->id + ".angry", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        return true;
+    }
+    if (player_.sneaking) return false;
+    boardMob(mobId);
+    return true;
+}
+
+void GameSession::boardMob(int mobId) {
+    Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
+    if (mob == nullptr) return;
+    stopUsingItem();
+    if (usingSpyglass_) stopUsingSpyglass();
+    ridingBoatId_ = -1;
+    ridingMinecartId_ = -1;
+    ridingMobId_ = mobId;
+    mob->mount.ridden = true;
+    mob->path.clear();
+    const std::array<double, 3> seat = seatOf(*mob);
+    player_.setPosition(seat[0], seat[1], seat[2]);
+    player_.xo = player_.x;
+    player_.yo = player_.y;
+    player_.zo = player_.z;
+    player_.yaw = player_.yawO = mob->yaw;  // (doPlayerRide turns the rider the animal's way)
+    player_.vx = player_.vy = player_.vz = 0.0;
+    player_.fallDistance = 0.0;
+    if (physics_) physics_->reset();
+}
+
+// LivingEntity.getDismountLocationForPassenger: beside the animal, on whichever side there is room, else on top of where it stands.
+void GameSession::dismountMob() {
+    Mob* mob = mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    ridingMobId_ = -1;
+    player_.vx = player_.vy = player_.vz = 0.0;
+    player_.fallDistance = 0.0;
+    if (mob == nullptr) return;
+    mob->mount.ridden = false;
+    const Level& level = renderer_.level();
+    const double yaw = static_cast<double>(mob->yaw) / kDegreesPerRadian;
+    const double out = static_cast<double>(mob->width + 0.6f) * 0.5 + 0.05;
+    double x = mob->x, y = mob->y + seatHeight(mob->species->id), z = mob->z;
+    for (const double side : {1.0, -1.0}) {
+        const double sx = mob->x + std::cos(yaw) * out * side, sz = mob->z + std::sin(yaw) * out * side;
+        const int bx = static_cast<int>(std::floor(sx)), by = static_cast<int>(std::floor(mob->y + 0.01)), bz = static_cast<int>(std::floor(sz));
+        if (!mobBlocks(level.block(bx, by, bz)) && !mobBlocks(level.block(bx, by + 1, bz)) && mobBlocks(level.block(bx, by - 1, bz))) {
+            x = sx;
+            y = mob->y;
+            z = sz;
+            break;
+        }
+    }
+    player_.setPosition(x, y, z);
+    player_.xo = player_.x;
+    player_.yo = player_.y;
+    player_.zo = player_.z;
+    if (physics_) physics_->reset();
+}
+
+// The player's side of a tick on an animal, before the mobs think: what was where a tick ago, and whether they are getting off.
+void GameSession::tickRidingMob(const PlayerInput& input) {
+    const Mob* mob = mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    player_.xo = player_.x;
+    player_.yo = player_.y;
+    player_.zo = player_.z;
+    player_.yawO = player_.yaw;
+    player_.pitchO = player_.pitch;
+    player_.vx = player_.vy = player_.vz = 0.0;
+    player_.fallDistance = 0.0;
+    player_.usingItem = false;
+    if (mob == nullptr || mob->dead() || !mob->mount.ridden || input.shift) dismountMob();  // (thrown off, or getting off)
+}
+
+// Entity.positionRider, after the animal has moved.
+void GameSession::seatOnMob() {
+    Mob* mob = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    if (mob == nullptr) return;
+    if (!mob->mount.ridden || mob->dead()) {
+        dismountMob();
+        return;
+    }
+    const std::array<double, 3> seat = seatOf(*mob);
+    player_.x = seat[0];
+    player_.y = seat[1];
+    player_.z = seat[2];
+    player_.onGround = mob->onGround;
+}
+
+}  // namespace falcon

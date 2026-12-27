@@ -450,7 +450,7 @@ int Mobs::pick(const std::array<double, 3>& eye, const std::array<double, 3>& lo
     int found = -1;
     double best = maxDistance;
     for (const Mob& m : mobs_) {
-        if (m.dead()) continue;
+        if (m.dead() || m.mount.ridden) continue;  // (the crosshair never rests on what one is sitting on)
         const Aabb b = m.box();
         const double lo[3] = {b.minX, b.minY, b.minZ}, hi[3] = {b.maxX, b.maxY, b.maxZ};
         double tNear = 0.0, tFar = best;
@@ -1663,7 +1663,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         MobBrain brain(*this, m, in);
         m.moveSpeed = 0.0f;
         m.wantsJump = false;
-        if (sp.kind == MobKind::Passive) brain.passive();
+        if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
+        if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();
         else if (flies) brain.flyer();
         else brain.hostile();

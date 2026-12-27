@@ -320,6 +320,9 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             // head turns with the look.
             const LocalBoat* riding = ridingLocalBoat() ? localBoat(ridingBoatId_) : nullptr;
             pose.bodyYaw = riding != nullptr ? riding->yawo + wrap(riding->body.yaw - riding->yawo) * t : bodyYawOld_ + wrap(bodyYaw_ - bodyYawOld_) * t;
+            if (const Mob* mount = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr; mount != nullptr) {
+                pose.bodyYaw = mount->yawo + wrap(mount->yaw - mount->yawo) * t;
+            }
             pose.headYaw = wrap(viewYaw() - pose.bodyYaw);
             pose.headPitch = player_.pitch;
             pose.walkPosition = walkPosition_ - walkSpeed_ * (1.0f - t);
@@ -328,7 +331,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             pose.swingOffHand = hand_.swingOffHand();
             pose.crouching = player_.sneaking;
             pose.invisible = hasEffect("invisibility");  // (the game draws no body for an invisible player: only what is in their hands is seen)
-            pose.riding = ridingLocalBoat() || ridingLocalMinecart();  // (sitting on the boat or in the cart: the legs go forward)
+            pose.riding = ridingLocalBoat() || ridingLocalMinecart() || ridingMobId_ >= 0;  // (sitting on the boat or in the cart: the legs go forward)
             pose.ageTicks = playerAgeTicks_ + partialTick_;
             pose.parts = services_.options.modelParts;
             if (const char* skin = std::getenv("FALCON_BODY_SKIN")) pose.skin = std::atoi(skin);  // (tests: one of the default skins, 0-17)

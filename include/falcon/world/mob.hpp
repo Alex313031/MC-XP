@@ -353,6 +353,9 @@ public:
     Fed feed(int id);
     // AbstractHorse.fedFood: what a horse, a donkey, a mule or a llama gets from this item. False when it takes nothing and the item is not used.
     bool feedMount(int id, std::string_view item);
+    // RunAroundLikeCrazyGoal: an untamed animal with the player on it. Now and then it either gives in (the likelier the higher its temper) or
+    // throws them, a little better disposed. True while it is still carrying them untamed.
+    bool buckRider(Mob& m);
     // TamableAnimal.tame, with the species' own chance (the caller has already used up the bone, the cod or the seeds). True when it worked.
     bool tame(int id);
     void emitAround(const Mob& m, const char* name, int count);

@@ -81,12 +81,8 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         useOne();
         return true;
     }
-    // AbstractHorse.mobInteract: a horse, a donkey, a mule or a llama that nobody has tamed has to be ridden until it gives in. Falcon does not let the
-    // player sit on an animal, so an empty hand is the whole of the attempt: one in three each time, and it is tamed when one works.
-    if (rule != nullptr && rule->tameByHand && !mob->tamed && !mob->baby() && empty) {
-        mobSim_->tame(mobId);
-        return true;
-    }
+    // AbstractHorse.mobInteract: get on. One that nobody has tamed bucks until it gives in or throws the rider.
+    if (interactMount(mobId, offhand)) return true;
     // Wolf.mobInteract / Cat.mobInteract: an empty hand on a tamed one tells it to sit down where it is, and another tells it to come along.
     if (mob->tamed && empty && (species == "wolf" || species == "cat" || species == "ocelot" || species == "parrot")) {
         mobSim_->setSitting(mobId, !mob->sitting);

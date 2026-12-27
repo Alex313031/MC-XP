@@ -71,6 +71,21 @@ bool Mobs::feedMount(int id, std::string_view item) {
     return used;
 }
 
+bool Mobs::buckRider(Mob& m) {
+    if (randomInt(50) != 0) return true;  // (the goal looks every other tick, one time in twenty-five)
+    const bool llama = std::string_view(m.species->id) == "llama";
+    if (randomInt(mountMaxTemper(llama)) < m.mount.temper) {  // AbstractHorse.tameWithName
+        m.tamed = true;
+        emitAround(m, "heart", 7);
+        return false;
+    }
+    m.mount.temper = std::min(mountMaxTemper(llama), m.mount.temper + 5);
+    m.mount.ridden = false;
+    emitAround(m, "smoke", 7);
+    if (host_.sound) host_.sound(std::string("entity.") + m.species->id + ".angry", m.x, m.y + 1.0, m.z, 1.0f, 1.0f, false);
+    return false;
+}
+
 void rollMountAttributes(Mob& m, const std::function<float()>& random) {
     if (m.species == nullptr || !isHorseKind(m.species->id)) return;
     const auto below = [&](int bound) { return static_cast<float>(std::min(bound - 1, static_cast<int>(random() * static_cast<float>(bound)))); };
