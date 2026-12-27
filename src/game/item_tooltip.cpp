@@ -266,6 +266,14 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     }
     // Item.getTooltipLines: an unbreakable thing says so.
     if (stack.components.find("unbreakable") != std::string::npos) lines.push_back({language.get("item.unbreakable"), kTooltipBlue});
+    // MapId.addToTooltip
+    if (stack.mapId >= 0) lines.push_back({format(language.get("filled_map.id"), std::to_string(stack.mapId)), kTooltipGray});
+    // SpawnerBlock.appendHoverText: an empty spawner says how it is set.
+    if ((name == "spawner" || name == "trial_spawner") && stack.components.empty()) {
+        lines.push_back({"", kTooltipGray});
+        lines.push_back({language.get("block.minecraft.spawner.desc1"), kTooltipGray});
+        lines.push_back({" " + language.get("block.minecraft.spawner.desc2"), kTooltipBlue});
+    }
     // DyedItemColor.addToTooltip
     if (dye::dyedColor(stack.components) >= 0) lines.push_back({language.get("item.dyed"), kTooltipGray});
     // InstrumentComponent.addToTooltip: the call a goat horn blows (ponder unless its components say another).
