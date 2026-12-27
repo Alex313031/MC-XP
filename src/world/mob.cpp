@@ -2576,6 +2576,17 @@ void Mobs::tick(const MobTick& in) {
         if ((m.species->traits & kMobDragon) == 0 && dx * dx + dz * dz > maxTickDist * maxTickDist) continue;
         tickMob(m, in);
     }
+    // LivingEntity.pushEntities and the maxEntityCramming rule: a mob squeezed in with 24 others takes six points now and then.
+    if (tickCount_ % 10 == 0 && mobs_.size() > 24) {
+        std::vector<int> crammed;
+        for (const Mob& m : mobs_) {
+            if (m.dead()) continue;
+            const Aabb box = m.box();
+            const auto touching = std::count_if(mobs_.begin(), mobs_.end(), [&](const Mob& o) { return &o != &m && !o.dead() && box.intersects(o.box()); });
+            if (touching >= 24 && randomInt(4) == 0) crammed.push_back(m.id);
+        }
+        for (const int id : crammed) hurt(id, 6.0f, find(id)->x, find(id)->z, 0.0f, false, true);
+    }
     finishBirths();  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
     tickShots(in);
     despawn(in);
