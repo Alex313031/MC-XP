@@ -2505,10 +2505,11 @@ void Mobs::tickShots(const MobTick& in) {
                 (void)brain.teleportRandom();
             }
         }
-        if (p.ownerId <= 0) {
+        const bool mobArrow = p.ownerId > 0 && p.kind == Projectile::Kind::Arrow;  // (a skeleton's arrow meets whatever stands in its way)
+        if (p.ownerId <= 0 || mobArrow) {
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
             for (Mob& m : mobs_) {
-                if (m.dead() || !point.intersects(m.box())) continue;
+                if (m.dead() || m.id == p.ownerId || !point.intersects(m.box())) continue;
                 if (p.kind == Projectile::Kind::Arrow && std::string_view(m.species->id) == "breeze") {  // (Breeze.deflection: arrows bounce off its wind)
                     p.vx *= -0.5;
                     p.vy *= -0.5;
@@ -2525,6 +2526,14 @@ void Mobs::tickShots(const MobTick& in) {
                 if (fireball) amount = p.damage;
                 hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f + p.knockback, /*byPlayer=*/p.ownerId < 0);
                 if (p.flame || fireball) m.burn = std::max(m.burn, 100);  // (flame: four seconds alight, as fire aspect's own)
+                // #creeper_drop_music_discs: a creeper a skeleton shoots dead leaves a disc.
+                if (mobArrow && m.dead() && std::string_view(m.species->id) == "creeper" && host_.dropItem) {
+                    if (const Mob* shooter = find(p.ownerId); shooter != nullptr && (shooter->species->traits & kMobArcher) != 0 && std::string_view(shooter->species->id) != "pillager") {
+                        static constexpr const char* kDiscs[] = {"music_disc_13", "music_disc_cat", "music_disc_blocks", "music_disc_chirp", "music_disc_far", "music_disc_mall",
+                                                                 "music_disc_mellohi", "music_disc_stal", "music_disc_strad", "music_disc_ward", "music_disc_11", "music_disc_wait"};
+                        if (const auto disc = itemRegistry().find(kDiscs[randomInt(12)])) host_.dropItem(ItemStack(*disc, 1), m.x, m.y + 0.3, m.z);
+                    }
+                }
                 for (const MobEffectSpec& spec : p.effects) addEffect(m.id, spec.id, spec.duration, spec.amplifier);
                 if (host_.sound) host_.sound("entity.arrow.hit_player", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
                 if (p.pierce > 0) {
