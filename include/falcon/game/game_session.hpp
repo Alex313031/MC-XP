@@ -1574,6 +1574,10 @@ private:
     double partialTick_ = 0.0;      // how far the frame is into the next tick (0..1), for the interpolated camera
     std::array<double, 3> spawn_{};
     int spawnDimension_ = 0;  // where that point is: the Nether once a respawn anchor has set it
+    std::array<double, 3> worldSpawn_{};  // where spawn_ goes back to when the player's own is gone
+    bool spawnAnchor_ = false;            // spawn_ is a respawn anchor's: coming back there costs it a charge
+    bool anchorSpendPending_ = false;     // that charge is still to be taken, once the anchor's chunk is there
+    void tickRespawnAnchor();             // (game_session_blockuse.cpp)
     // A bed: the player lies still, the screen fades black, the clock skips to morning and then the
     // player stands up (ServerPlayer.startSleepInBed, without the multiplayer wake rules).
     bool sleeping_ = false;

@@ -681,6 +681,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     }
     falcon::log::line("spawn found: %.1f %.1f %.1f (%s)\n", spawn.x, spawn.y, spawn.z, overworld_ ? "game generator" : "simple terrain");
     spawn_ = {spawn.x, spawn.y, spawn.z};
+    worldSpawn_ = spawn_;
     player_.setPosition(spawn.x, spawn.y, spawn.z);
     spawnFixupPending_ = !remote_;
     player_.canFly = info.gameType == 1 || info.gameType == 3;  // creative and spectator
@@ -1233,6 +1234,7 @@ void GameSession::settleSpawn() {
             if (groundName.find("leaves") != std::string::npos || groundName.find("_log") != std::string::npos || groundName.find("_wood") != std::string::npos || groundName == "mushroom_stem") continue;  // (ground, not a tree top)
             falcon::log::line("spawn moved to %.1f %.1f %.1f (the generator's spawn was inside a block)\n", cx + 0.5, static_cast<double>(y), cz + 0.5);
             spawn_ = {cx + 0.5, static_cast<double>(y), cz + 0.5};
+            if (!personalSpawn_) worldSpawn_ = spawn_;
             player_.setPosition(spawn_[0], spawn_[1], spawn_[2]);
             player_.vx = player_.vy = player_.vz = 0.0;
             spawnFixupPending_ = false;

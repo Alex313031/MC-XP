@@ -112,6 +112,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                 spawn_ = sleepBed_;
                 spawnDimension_ = 0;
                 spawnSet_ = personalSpawn_ = true;
+                spawnAnchor_ = false;
                 // SleepStatus: more than 100 % of the players can never be in bed, so the night is not skipped.
                 if (std::atoi(gameRuleValue("players_sleeping_percentage").c_str()) <= 100) setDayTime((dayTime() / 24000 + 1) * 24000);
                 sleepSpawnSet_ = true;
@@ -321,6 +322,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_) tickContainers();
         if (ready_) tickHoppers();
         if (ready_) tickConduits();
+        tickRespawnAnchor();
         if (ready_ && !remote_) tickSpawners();
         if (ready_) tickBeacons();  // every 80 ticks a beacon hands its powers to whoever stands in its reach
         if (ready_ && !remote_) tickCrafters();  // the six ticks a crafter shows while it crafts (its pulse is redstone's)
@@ -916,6 +918,7 @@ void GameSession::respawn() {
     player_.fallDistance = 0.0;
     player_.lastFallDamage = 0;
     stepClock_ = StepClock();
+    anchorSpendPending_ = spawnAnchor_;
     if (dimension_ != spawnDimension_) travelTo(spawnDimension_, spawn_[0], spawn_[1], spawn_[2], false);
 }
 

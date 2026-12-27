@@ -1103,6 +1103,8 @@ void CommandRunner::spawnpoint(bool world) {
     s.spawnDimension_ = s.dimension_;
     s.spawnSet_ = true;
     s.personalSpawn_ = !world;
+    s.spawnAnchor_ = false;
+    if (world) s.worldSpawn_ = s.spawn_;
     s.spawnYaw_ = static_cast<float>(std::atof(arg("rotation").c_str()));  // ("yaw pitch": the yaw leads)
     const std::string rotation = arg("rotation");
     const std::string angle = rotation.empty() ? "0.0" : rotation.substr(0, rotation.find(' '));

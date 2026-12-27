@@ -66,11 +66,38 @@ bool GameSession::useRespawnAnchor(ItemStack& stack, const BlockHit& hit) {
     }
     spawn_ = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5};
     spawnDimension_ = 1;
-    spawnSet_ = personalSpawn_ = true;  // (kept with the world, as the player's own)
+    spawnSet_ = personalSpawn_ = spawnAnchor_ = true;  // (kept with the world, as the player's own)
     spawnYaw_ = player_.yaw;
     playWorldSound("block.respawn_anchor.set_spawn", SoundSource::Blocks, 1.0f, 1.0f, &where);
     addChatMessage(services_.language.get("block.minecraft.set_spawn"));
     return true;
+}
+
+// ServerPlayer.findRespawnAndUseSpawnBlock: coming back to an anchor after a death takes one of its charges; one that is gone or empty
+// is no spawn point any more ("block.minecraft.spawn.not_valid"), and the player goes to the world's.
+void GameSession::tickRespawnAnchor() {
+    if (!anchorSpendPending_ || remote_ || !ready_ || dead_ || arrival_.pending || dimension_ != spawnDimension_) return;
+    const int x = static_cast<int>(std::floor(spawn_[0])), y = static_cast<int>(std::floor(spawn_[1])) - 1, z = static_cast<int>(std::floor(spawn_[2]));
+    if (!renderer_.level().isLoaded(x, z)) return;
+    anchorSpendPending_ = false;
+    const Block anchor = renderer_.level().block(x, y, z);
+    const int charges = registry_->type(anchor).name == "respawn_anchor" ? std::atoi(std::string(registry_->get(anchor, "charges")).c_str()) : 0;
+    if (charges > 0) {
+        setBlock(x, y, z, registry_->with(anchor, "charges", std::to_string(charges - 1)));
+        const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+        playWorldSound("block.respawn_anchor.deplete", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        return;
+    }
+    addChatMessage(services_.language.get("block.minecraft.spawn.not_valid"));
+    spawnSet_ = personalSpawn_ = spawnAnchor_ = false;
+    spawn_ = worldSpawn_;
+    spawnDimension_ = 0;
+    if (dimension_ != 0) {
+        travelTo(0, spawn_[0], spawn_[1], spawn_[2], false);
+    } else {
+        player_.setPosition(spawn_[0], spawn_[1], spawn_[2]);
+        holdForLoading();
+    }
 }
 
 // BedBlock.useWithoutItem where nobody can sleep (the Nether, the End): both halves go and the bed blows up, power 5, with fire.
