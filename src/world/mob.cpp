@@ -1304,6 +1304,13 @@ struct MobBrain final : MobActs {
             const ItemStack& held = m.equipment[kMobHand];
             const float weapon = held.isEmpty() ? 0.0f : held.type().attackDamageBonus;
             if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack + weapon, in.difficulty), m.x, m.z, 0.4f);
+            // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
+            // burning zombie passes on (Zombie.doHurtTarget).
+            const std::string_view who = sp().id;
+            if (who == "cave_spider" && in.difficulty >= 2) effectPlayer("poison", in.difficulty >= 3 ? 300 : 140, 0);
+            if (who == "husk" && held.isEmpty()) effectPlayer("hunger", 140 * in.difficulty, 0);
+            if (who == "wither_skeleton") effectPlayer("wither", 200, 0);
+            if (who == "zombie" && held.isEmpty() && m.burn > 0 && mobs.random() < static_cast<float>(in.difficulty) * 0.3f && mobs.host_.burnPlayer) mobs.host_.burnPlayer(40 * in.difficulty);
         }
         if (has(kMobLeaps) && m.onGround && dist > 2.0 && dist < 4.0 && std::abs(dy) < 1.5 && mobs.randomInt(10) == 0) {  // LeapAtTargetGoal
             m.vx += dx / dist * 0.4 + m.vx * 0.2;
@@ -2409,9 +2416,9 @@ void Mobs::tickShots(const MobTick& in) {
         // (nobody's shot -- owner 0, a dispenser's -- meets creatures as well, and the kill is not the player's)
         // EnderMan.hurtServer: a projectile never reaches it; it is somewhere else before the arrow gets there.
         if (in.level != nullptr) {
-            const Aabb near{p.x - 1.0, p.y - 1.0, p.z - 1.0, p.x + 1.0, p.y + 1.0, p.z + 1.0};
+            const Aabb dodge{p.x - 1.0, p.y - 1.0, p.z - 1.0, p.x + 1.0, p.y + 1.0, p.z + 1.0};
             for (Mob& m : mobs_) {
-                if (m.dead() || m.id == p.ownerId || (m.species->traits & kMobTeleports) == 0 || !near.intersects(m.box())) continue;
+                if (m.dead() || m.id == p.ownerId || (m.species->traits & kMobTeleports) == 0 || !dodge.intersects(m.box())) continue;
                 MobBrain brain(*this, m, in);
                 (void)brain.teleportRandom();
             }
