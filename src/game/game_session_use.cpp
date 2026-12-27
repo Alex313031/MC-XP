@@ -193,6 +193,12 @@ void GameSession::completeUsingItem() {
         playWorldSound("entity.player.burp", SoundSource::Players, 0.5f, 0.9f + randomFloat() * 0.1f);
     }
     consumeEffectsOf(type);
+    // The other two on_consume_effects a drink has: milk is clear_all_effects, honey is remove_effects of poison.
+    if (type.name == "milk_bucket") {
+        while (!effects_.empty()) removeEffect(std::string(effects_.front().id));  // (a copy: the entry goes away)
+    } else if (type.name == "honey_bottle") {
+        removeEffect("poison");
+    }
     if (type.name == "chorus_fruit") startCooldown(type.name, 20);  // (its use_cooldown component: one second)
     // A potion carries its effects in the bottle rather than in the item's data (the potion_contents component): PotionContents.forEachEffect,
     // which is what a sip of a brewed potion applies — whatever its kind (a mundane one does nothing, it has no effects).
