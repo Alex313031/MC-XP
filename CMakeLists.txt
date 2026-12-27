@@ -670,6 +670,7 @@ add_library(falcon_core
     src/game/creative_tabs.cpp
     src/game/creative_inventory.cpp
     src/game/item_names.cpp
+    src/game/item_tooltip.cpp
     src/game/game_session_player.cpp
     src/game/game_session_hoppers.cpp
     src/game/game_session_contact.cpp

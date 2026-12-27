@@ -1,0 +1,127 @@
+#include "falcon/game/item_tooltip.hpp"
+
+#include "falcon/game/item_names.hpp"
+#include "falcon/world/potions.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace falcon {
+namespace {
+
+constexpr std::uint32_t kTooltipRed = 0xFFFF5555u;
+
+// Replaces the first placeholder ("%s", "%1$s", "%2$s") of each kind in turn with the values.
+std::string format(std::string pattern, const std::string& a, const std::string& b = {}) {
+    const std::string* values[2] = {&a, &b};
+    std::size_t next = 0;
+    for (std::size_t at = pattern.find('%'); at != std::string::npos; at = pattern.find('%', at)) {
+        std::size_t length = 0;
+        std::size_t index = next;
+        if (pattern.compare(at, 2, "%s") == 0) {
+            length = 2;
+            ++next;
+        } else if (at + 3 < pattern.size() && pattern[at + 2] == '$' && pattern[at + 3] == 's' && (pattern[at + 1] == '1' || pattern[at + 1] == '2')) {
+            length = 4;
+            index = static_cast<std::size_t>(pattern[at + 1] - '1');
+        }
+        if (length == 0 || index > 1) {
+            ++at;
+            continue;
+        }
+        pattern.replace(at, length, *values[index]);
+        at += values[index]->size();
+    }
+    return pattern;
+}
+
+// MobEffectCategory.HARMFUL: red in a tooltip; the beneficial and the neutral ones are blue.
+bool isHarmful(const std::string& id) {
+    static const char* const kHarmful[] = {"slowness", "mining_fatigue", "instant_damage", "nausea", "blindness", "hunger", "weakness", "poison",
+                                           "wither", "levitation", "unluck", "darkness", "wind_charged", "weaving", "oozing", "infested"};
+    return std::any_of(std::begin(kHarmful), std::end(kHarmful), [&](const char* name) { return id == name; });
+}
+
+// MobEffects' attribute modifiers: the amount a level adds, and whether it is a part of the total (shown as a percentage).
+struct EffectAttribute {
+    const char* effect;
+    const char* attribute;
+    double amount;
+    bool percent;
+};
+constexpr EffectAttribute kEffectAttributes[] = {
+    {"speed", "movement_speed", 0.2, true},        {"slowness", "movement_speed", -0.15, true},  {"haste", "attack_speed", 0.1, true},
+    {"mining_fatigue", "attack_speed", -0.1, true}, {"strength", "attack_damage", 3.0, false},    {"weakness", "attack_damage", -4.0, false},
+    {"jump_boost", "safe_fall_distance", 1.0, false}, {"invisibility", "waypoint_transmit_range", -1.0, true},
+    {"health_boost", "max_health", 4.0, false},     {"absorption", "max_absorption", 4.0, false}, {"luck", "luck", 1.0, false},
+    {"unluck", "luck", -1.0, false},
+};
+
+std::string effectName(const MobEffectSpec& spec, const Language& language) {
+    std::string name = language.get("effect.minecraft." + spec.id);
+    if (spec.amplifier > 0) name = format(language.get("potion.withAmplifier"), name, language.get("potion.potency." + std::to_string(spec.amplifier)));
+    return name;
+}
+
+// PotionContents.addPotionTooltip: a line an effect with its time, "No Effects" for none, and under "When Applied:" what the effects
+// change. `durationScale` is the item's potion_duration_scale.
+void addPotionLines(std::vector<TooltipLine>& lines, const std::vector<MobEffectSpec>& effects, float durationScale, const Language& language) {
+    if (effects.empty()) {
+        lines.push_back({language.get("effect.none"), kTooltipGray});
+        return;
+    }
+    for (const MobEffectSpec& spec : effects) {
+        std::string line = effectName(spec, language);
+        const int ticks = static_cast<int>(std::floor(static_cast<float>(spec.duration) * durationScale));
+        if (spec.duration < 0) {
+            line = format(language.get("potion.withDuration"), line, language.get("effect.duration.infinite"));
+        } else if (spec.duration > 20) {
+            line = format(language.get("potion.withDuration"), line, formatTickDuration(ticks));
+        }
+        lines.push_back({std::move(line), isHarmful(spec.id) ? kTooltipRed : kTooltipBlue});
+    }
+    bool headed = false;
+    for (const MobEffectSpec& spec : effects) {
+        for (const EffectAttribute& a : kEffectAttributes) {
+            if (spec.id != a.effect) continue;
+            if (!headed) {
+                lines.push_back({"", kTooltipGray});
+                lines.push_back({language.get("potion.whenDrank"), kTooltipDarkPurple});
+                headed = true;
+            }
+            const double amount = a.amount * (spec.amplifier + 1);
+            const double shown = std::abs(a.percent ? amount * 100.0 : amount);
+            const std::string key = std::string("attribute.modifier.") + (amount > 0.0 ? "plus." : "take.") + (a.percent ? "2" : "0");
+            lines.push_back({format(language.get(key), formatTooltipNumber(shown), language.get(std::string("attribute.name.") + a.attribute)),
+                             amount > 0.0 ? kTooltipBlue : kTooltipRed});
+        }
+    }
+}
+
+}  // namespace
+
+std::string formatTickDuration(int ticks) {
+    const int seconds = std::max(ticks, 0) / 20;
+    char buffer[24];
+    if (seconds >= 3600) {
+        std::snprintf(buffer, sizeof(buffer), "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    } else {
+        std::snprintf(buffer, sizeof(buffer), "%02d:%02d", seconds / 60, seconds % 60);
+    }
+    return buffer;
+}
+
+void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& stack, const Language& language) {
+    const std::string& name = stack.type().name;
+    if (isPotionBottle(stack.item) || name == "tipped_arrow") {
+        // (the potion_duration_scale of the item: a lingering cloud's share and a tipped arrow's)
+        const float scale = name == "tipped_arrow" ? 0.125f : name == "lingering_potion" ? 0.25f : 1.0f;
+        PotionContents potion = potionOfStack(stack);
+        // (a tipped arrow is no bottle: its potion is on the stack, or written in its components)
+        if (potion.isEmpty() && name == "tipped_arrow") potion = stack.potion.isEmpty() ? makePotionContents(potionFromComponents(stack.components)) : stack.potion;
+        if (!potion.isEmpty()) addPotionLines(lines, potion.effects, scale, language);
+    }
+}
+
+}  // namespace falcon
