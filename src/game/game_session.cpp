@@ -468,6 +468,14 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     if (slots <= 0) return 0;
                     float fill = 0.0f;
                     int holding = 0;
+                    // CrafterBlockEntity.getRedstoneSignal: not a fill, but one for every slot that holds something or is switched off.
+                    if (storage->kind == StorageKind::Crafter) {
+                        int taken = 0;
+                        for (int i = 0; i < slots; ++i) {
+                            if (!items.item(i).isEmpty() || !crafterSlotEnabled(storage->crafter, i)) ++taken;
+                        }
+                        return taken;
+                    }
                     for (int i = 0; i < slots; ++i) {
                         const ItemStack& stack = items.item(i);
                         if (stack.isEmpty()) continue;
