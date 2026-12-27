@@ -24,7 +24,7 @@ std::vector<int> filledCells(const CraftingInput& input) {
 const ItemStack& cellOf(const CraftingInput& input, int cell) { return input.items[static_cast<std::size_t>(cell)]; }
 
 // DyeRecipe: one target and at least one dye; the target keeps all it carries and takes the mixed colour (DyedItemColor.applyDyes).
-bool dye(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
+bool dyeItem(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
     const ItemStack* target = nullptr;
     std::vector<std::uint32_t> colors;
     for (const int cell : filledCells(input)) {
@@ -248,7 +248,7 @@ bool pot(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
     kept = -1;
     switch (kind) {
-        case SpecialKind::Dye: return slots.size() == 2 && dye(*this, input, out);
+        case SpecialKind::Dye: return slots.size() == 2 && dyeItem(*this, input, out);
         case SpecialKind::Star: return slots.size() == 8 && star(*this, input, out);
         case SpecialKind::StarFade: return slots.size() == 2 && starFade(*this, input, out);
         case SpecialKind::Repair: return repair(input, out);
