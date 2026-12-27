@@ -668,6 +668,7 @@ add_library(falcon_core
     src/game/mining.cpp
     src/game/command_tree.cpp
     src/game/selector.cpp
+    src/game/snbt.cpp
     src/game/game_commands.cpp
     src/game/game_rules.cpp
     src/game/overlays.cpp

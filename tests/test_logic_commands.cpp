@@ -1,11 +1,22 @@
 #include "test_logic.hpp"
 
 #include "falcon/game/selector.hpp"
+#include "falcon/game/snbt.hpp"
 
 using namespace falcon;
 
+// SNBT: what commands take, and print back.
+static void testSnbt() {
+    const auto tag = parseSnbt("{Health:20.0f, Tags:['a', b], Pos:[1.5d,2.0d], Count:3b, nested:{}}");
+    LCHECK(tag.has_value());
+    if (tag) LCHECK(toSnbt(*tag) == "{Health: 20.0f, Tags: [\"a\", \"b\"], Pos: [1.5d, 2.0d], Count: 3b, nested: {}}");
+    LCHECK(!parseSnbt("{a:{}").has_value());
+    LCHECK(!parseSnbt("[1,2").has_value());
+}
+
 // Target selectors: the options EntitySelectorOptions reads.
 void testSelectors() {
+    testSnbt();
     const Selector sel = parseSelector("@e[type=!pig,tag=a,tag=!b,distance=..5,limit=2]");
     LCHECK(!sel.failed());
     LCHECK(sel.kind == 'e');
