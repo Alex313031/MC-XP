@@ -326,7 +326,13 @@ void Player::checkFallDamage(double movedY, Block landedOn) {
         double distance = fallDistance;
         float multiplier = 1.0f;
         bool hurts = true;
-        if ((t & kPowderSnow) != 0) {
+        // PointedDripstoneBlock.fallOn: a tip that points up counts two and a half blocks more, and twice over.
+        lastFallStalagmite = registry.type(landedOn).name == "pointed_dripstone" && registry.get(landedOn, "tip_direction") == "up" &&
+                             registry.get(landedOn, "thickness") == "tip";
+        if (lastFallStalagmite) {
+            distance = fallDistance + 2.5;
+            multiplier = 2.0f;
+        } else if ((t & kPowderSnow) != 0) {
             hurts = false;
         } else if ((t & (kHay | kHoney)) != 0) {
             multiplier = 0.2f;

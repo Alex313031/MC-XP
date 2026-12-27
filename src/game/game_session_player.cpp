@@ -652,7 +652,7 @@ void GameSession::fallDamage(int damage) {
         const BlockType& type = registry_->type(under);
         playBlockSound(under, "fall", fallMix(type.soundVolume, type.soundPitch), SoundSource::Players);
     }
-    hurt(static_cast<float>(damage), false, true, DamageKind::Fall);
+    hurt(static_cast<float>(damage), false, true, DamageKind::Fall, player_.lastFallStalagmite ? "stalagmite" : nullptr);
 }
 
 float GameSession::armorPoints() {
