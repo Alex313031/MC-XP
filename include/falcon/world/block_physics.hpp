@@ -119,6 +119,7 @@ public:
     using Reader = std::function<Block(int, int, int)>;
     [[nodiscard]] Block afterNeighborChange(Block block, int x, int y, int z, const Reader& at);
 
+    void lightningCleansCopper(int x, int y, int z);  // (block_ageing.cpp)
     // Fire. canPlaceFireAt is BaseFireBlock.canBePlacedAt: the cell is empty and a fire could stand there.
     [[nodiscard]] bool canPlaceFireAt(int x, int y, int z) const;
     [[nodiscard]] Block fireStateAt(int x, int y, int z) const;  // BaseFireBlock.getState

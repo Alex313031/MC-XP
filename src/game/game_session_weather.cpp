@@ -142,6 +142,7 @@ void GameSession::strikeLightning(int x, int y, int z) {
         redstone_->lightningStrike(x, y, z);
         redstone_->vibrate(x, y, z, vibration::lightningStrike);
     }
+    if (physics_) physics_->lightningCleansCopper(x, y, z);
     // The fire: the block the bolt hit and a third of the eight round it, where the ground can hold a flame.
     if (physics_) {
         for (int dx = -1; dx <= 1; ++dx) {

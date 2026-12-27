@@ -37,6 +37,16 @@ std::string nextCopper(const std::string& name) {
     return "exposed_" + name;
 }
 
+// WeatheringCopper.getPrevious: one stage cleaner than a block of the given stage.
+std::string previousCopper(const std::string& name) {
+    if (name == "exposed_copper") return "copper_block";
+    if (name == "weathered_copper") return "exposed_copper";
+    if (name == "oxidized_copper") return "weathered_copper";
+    if (name.starts_with("exposed_")) return name.substr(8);
+    if (name.starts_with("weathered_")) return "exposed_" + name.substr(10);
+    return "weathered_" + name.substr(9);
+}
+
 }  // namespace
 
 // ChangeOverTimeBlock.changeOverTime: now and then a stage greener, never ahead of a less weathered one within four blocks, and sooner among greener ones.
@@ -70,7 +80,49 @@ bool BlockPhysics::weatherCopper(int x, int y, int z, Block b) {
     return true;
 }
 
-// IceBlock.melt: ice turns back to water.
+/// LightningBolt.clearCopperOnLightningStrike: the copper a bolt hits (under the rod, if it hit one) is cleaned bright, and a few short walks
+// from there each take a stage off the copper they pass.
+void BlockPhysics::lightningCleansCopper(int x, int y, int z) {
+    if (!host_.setBlock) return;
+    const auto scrape = [this](int bx, int by, int bz) {
+        const Block b = block(bx, by, bz);
+        const std::string& name = registry_.type(b).name;
+        if (copperStage(name) <= 0) return false;  // (bright already, waxed or no copper)
+        const auto cleaner = registry_.find(previousCopper(name));
+        if (!cleaner) return false;
+        Block turned = *cleaner;
+        for (const BlockProperty& property : registry_.type(b).properties) turned = registry_.with(turned, property.name, registry_.get(b, property.name));
+        return host_.setBlock(bx, by, bz, turned);
+    };
+    const Block hit = block(x, y, z);
+    if (registry_.type(hit).name.ends_with("lightning_rod")) {
+        const std::string_view facing = registry_.get(hit, "facing");
+        x -= facing == "east" ? 1 : facing == "west" ? -1 : 0;
+        y -= facing == "up" ? 1 : facing == "down" ? -1 : 0;
+        z -= facing == "south" ? 1 : facing == "north" ? -1 : 0;
+    }
+    if (copperStage(registry_.type(block(x, y, z)).name) < 0) return;
+    while (scrape(x, y, z)) {
+    }
+    for (int walk = 3 + nextInt(3); walk > 0; --walk) {
+        int px = x, py = y, pz = z;
+        for (int step = 1 + nextInt(8); step > 0; --step) {
+            bool moved = false;
+            for (int tries = 0; tries < 10 && !moved; ++tries) {
+                const int bx = px + nextInt(3) - 1, by = py + nextInt(3) - 1, bz = pz + nextInt(3) - 1;
+                if (copperStage(registry_.type(block(bx, by, bz)).name) < 0) continue;
+                scrape(bx, by, bz);
+                px = bx;
+                py = by;
+                pz = bz;
+                moved = true;
+            }
+            if (!moved) break;
+        }
+    }
+}
+
+/ IceBlock.melt: ice turns back to water.
 void BlockPhysics::meltIce(int x, int y, int z) {
     if (const auto water = registry_.find("water"); water && host_.setBlock) host_.setBlock(x, y, z, *water);
 }
