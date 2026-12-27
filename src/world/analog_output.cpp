@@ -20,6 +20,7 @@ int stateAnalogSignal(const BlockRegistry& registry, Block block) {
     if (name == "water_cauldron" || name == "powder_snow_cauldron") return number(registry, block, "level");
     if (name == "lava_cauldron") return 3;
     if (name == "cauldron") return 0;
+    if (name == "beehive" || name == "bee_nest") return number(registry, block, "honey_level");  // BeehiveBlock
     return -1;
 }
 
