@@ -107,7 +107,8 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             ++sleepTicks_;
             if (!sleepSpawnSet_ && sleepTicks_ >= 20) {
                 spawn_ = sleepBed_;
-                setDayTime((dayTime() / 24000 + 1) * 24000);
+                // SleepStatus: more than 100 % of the players can never be in bed, so the night is not skipped.
+                if (std::atoi(gameRuleValue("players_sleeping_percentage").c_str()) <= 100) setDayTime((dayTime() / 24000 + 1) * 24000);
                 sleepSpawnSet_ = true;
             }
             if (sleepTicks_ >= 60) {
