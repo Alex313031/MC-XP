@@ -255,7 +255,12 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (redstone_ && !remote_ && !registry_->isAir(broken)) {
         redstone_->playerWillDestroy(x, y, z, inventory_.selectedItem().type().name == "shears");
     }
-    setBlock(x, y, z, Block::Air);
+    // Level.destroyBlock: a waterlogged block leaves its water behind, not air.
+    Block left = Block::Air;
+    if (registry_->get(broken, "waterlogged") == "true") {
+        if (const auto water = registry_->find("water")) left = *water;
+    }
+    setBlock(x, y, z, left);
     swingArm();
     if (registry_->isAir(broken)) return;
     // A sculk sensor within eight blocks hears the block come apart (VibrationSystem: BLOCK_DESTROY).
