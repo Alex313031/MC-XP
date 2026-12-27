@@ -53,6 +53,25 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // VillagerHostilesSensor: a villager runs from what it can see coming for it, each at the sensor's own distance.
+    if (id == "villager" || id == "wandering_trader") {
+        const Mob* threat = nullptr;
+        double closest = 0.0;
+        for (const Mob& other : a.mobs.mobs()) {
+            const std::string_view s = other.species->id;
+            const double reach = s == "pillager" ? 15.0 : s == "evoker" || s == "illusioner" || s == "ravager" ? 12.0 : s == "vindicator" || s == "zoglin" ? 10.0 :
+                                 s == "zombie" || s == "husk" || s == "drowned" || s == "zombie_villager" || s == "vex" ? 8.0 : 0.0;
+            if (other.dead() || reach == 0.0) continue;
+            const double x = other.x - m.x, y = other.y - m.y, z = other.z - m.z, d2 = x * x + y * y + z * z;
+            if (d2 > reach * reach || (threat != nullptr && d2 >= closest)) continue;
+            threat = &other;
+            closest = d2;
+        }
+        if (threat != nullptr) {
+            fleeFrom(a, threat->x, threat->z, 0.75f);
+            return true;
+        }
+    }
     return false;
 }
 
