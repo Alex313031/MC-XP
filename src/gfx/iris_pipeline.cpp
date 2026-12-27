@@ -455,7 +455,8 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
                              "gbufferPreviousModelView", "gbufferPreviousProjection", "shadowModelView", "shadowModelViewInverse",
                              "shadowProjection", "shadowProjectionInverse", "modelViewMatrix", "modelViewMatrixInverse",
                              "projectionMatrix", "projectionMatrixInverse", "textureMatrix", "cameraPosition",
-                             "previousCameraPosition", "sunPosition", "moonPosition", "upPosition", "shadowLightPosition",
+                             "previousCameraPosition", "cameraPositionInt", "cameraPositionFract",
+                             "previousCameraPositionInt", "previousCameraPositionFract", "eyePosition", "sunPosition", "moonPosition", "upPosition", "shadowLightPosition",
                              "chunkOffset", "fogColor", "skyColor", "entityColor", "eyeBrightness", "eyeBrightnessSmooth",
                              "frameTimeCounter", "frameTime", "sunAngle", "shadowAngle", "rainStrength", "wetness",
                              "thunderStrength", "aspectRatio", "viewWidth", "viewHeight", "near", "far", "alphaTestRef",
@@ -1243,6 +1244,16 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
 
     vec3("cameraPosition", frame.camera[0], frame.camera[1], frame.camera[2]);
     vec3("previousCameraPosition", previousCamera_[0], previousCamera_[1], previousCamera_[2]);
+    // The same in two parts, as newer packs read it (whole blocks and the rest): left unset, everything a pack pins to the world with these
+    // came along with the player.
+    const auto split = [&](const char* whole, const char* rest, const auto& at) {
+        const float x = std::floor(at[0]), y = std::floor(at[1]), z = std::floor(at[2]);
+        if (const gl::GLint location = uniform(pass, whole); location >= 0) gl::Uniform3i(location, static_cast<int>(x), static_cast<int>(y), static_cast<int>(z));
+        vec3(rest, at[0] - x, at[1] - y, at[2] - z);
+    };
+    split("cameraPositionInt", "cameraPositionFract", frame.camera);
+    split("previousCameraPositionInt", "previousCameraPositionFract", previousCamera_);
+    vec3("eyePosition", frame.camera[0], frame.camera[1], frame.camera[2]);
     vec3("chunkOffset", chunkOffset_[0], chunkOffset_[1], chunkOffset_[2]);
 
     // The sun and moon in view space: (cos a, sin a, 0) turned per the camera, as the game's sky does.
@@ -1806,6 +1817,13 @@ Matrix4f shadowViewMatrix(const IrisFrame& frame) {
     m.m[12] = -(s[0] * eye[0] + s[1] * eye[1] + s[2] * eye[2]);
     m.m[13] = -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]);
     m.m[14] = f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2];
+    // Held to a grid in the world (Iris's snapModelViewToGrid, shadowIntervalSize 2): the map's texels then stay put as the camera
+    // walks, where without this every shadow edge crawled along with the player.
+    constexpr float kInterval = 2.0f;
+    const float ox = std::fmod(frame.camera[0], kInterval) - kInterval * 0.5f;
+    const float oy = std::fmod(frame.camera[1], kInterval) - kInterval * 0.5f;
+    const float oz = std::fmod(frame.camera[2], kInterval) - kInterval * 0.5f;
+    for (int row = 0; row < 3; ++row) m.m[12 + row] += m.m[row] * ox + m.m[4 + row] * oy + m.m[8 + row] * oz;
     return m;
 }
 

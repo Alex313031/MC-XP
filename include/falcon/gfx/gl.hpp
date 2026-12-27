@@ -208,6 +208,7 @@ inline constexpr GLenum DRAW_BUFFERS = 0x8824;  // For glDrawBuffers
     X(GLint, GetUniformLocation, (GLuint, const GLchar*))                                     \
     X(void, Uniform1i, (GLint, GLint))                                                        \
     X(void, Uniform2i, (GLint, GLint, GLint))                                                 \
+    X(void, Uniform3i, (GLint, GLint, GLint, GLint))                                          \
     X(void, Uniform1f, (GLint, GLfloat))                                                      \
     X(void, Uniform2f, (GLint, GLfloat, GLfloat))                                             \
     X(void, Uniform3f, (GLint, GLfloat, GLfloat, GLfloat))                                    \
