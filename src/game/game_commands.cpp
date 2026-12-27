@@ -65,25 +65,6 @@ std::vector<std::string> gameRegistry(const std::filesystem::path& dataRoot, con
 
 // ---------------------------------------------------------------------------------------------------------------
 
-// data/minecraft/tags/entity_type/<tag>.json: the types it lists, and the tags it takes in.
-bool CommandRunner::inTypeTag(const std::string& tag, const std::string& type, int depth) const {
-    if (depth > 8) return false;
-    std::ifstream in(s.dataRoot_ / "data" / "minecraft" / "tags" / "entity_type" / (stripNamespace(tag) + ".json"), std::ios::binary);
-    if (!in) return false;
-    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
-    if (!doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return false;
-    for (const nlohmann::json& value : doc["values"]) {
-        if (!value.is_string()) continue;
-        const std::string id = value.get<std::string>();
-        if (!id.empty() && id[0] == '#') {
-            if (inTypeTag(id.substr(1), type, depth + 1)) return true;
-        } else if (stripNamespace(id) == type) {
-            return true;
-        }
-    }
-    return false;
-}
-
 void CommandRunner::run() {
     if (command == "give") return give();
     if (command == "clear") return clear();
@@ -179,19 +160,24 @@ void CommandRunner::give() {
 
 void CommandRunner::clear() {
     if (find("targets") != nullptr && !picksPlayer(arg("targets"))) return;
-    const std::string filter = arg("item");  // an item id (an item predicate may be a tag too: those are not known here)
+    // An item predicate: an id, #tag or * (ItemPredicateArgument; the component tests after it are not read).
+    const std::string filter = arg("item");
+    const std::string named = filter.substr(0, filter.find_first_of("[{"));
     std::optional<Item> item;
-    if (!filter.empty()) {
-        if (filter[0] == '#') return fail("Falcon does not know item tags in /clear yet");
-        item = itemRegistry().find(filter.substr(0, filter.find_first_of("[{")));
+    if (!named.empty() && named[0] != '#' && named != "*") {
+        item = itemRegistry().find(named);
         if (!item) return fail("Unknown item '" + filter + "'");
     }
+    const auto wanted = [&](const ItemStack& stack) {
+        if (stack.isEmpty()) return false;
+        if (item) return stack.item == *item;
+        return named.empty() || named[0] != '#' || tags().contains(TagKind::Item, named, stack.type().name) == TagAnswer::In;
+    };
     const int limit = find("maxCount") != nullptr ? std::atoi(arg("maxCount").c_str()) : -1;
     int total = 0;
     for (int slot = 0; slot < Inventory::kSize; ++slot) {
-        ItemStack& stack = s.inventory_.item(slot);
-        if (stack.isEmpty() || (item && stack.item != *item)) continue;
-        total += stack.count;
+        const ItemStack& stack = s.inventory_.item(slot);
+        if (wanted(stack)) total += stack.count;
     }
     // The game's own line for "nothing was taken": 26.3 has no failure message for /clear any more, so the test form's wording is what says it found none.
     if (total == 0) return say(tr("commands.clear.test.single", {"0", s.services_.playerName}));
@@ -199,7 +185,7 @@ void CommandRunner::clear() {
     int toRemove = limit < 0 ? total : std::min(limit, total), removed = 0;
     for (int slot = 0; slot < Inventory::kSize && toRemove > 0; ++slot) {
         ItemStack& stack = s.inventory_.item(slot);
-        if (stack.isEmpty() || (item && stack.item != *item)) continue;
+        if (!wanted(stack)) continue;
         const int take = std::min(stack.count, toRemove);
         stack.shrink(take);
         if (stack.isEmpty()) stack = ItemStack();

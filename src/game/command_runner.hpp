@@ -7,6 +7,7 @@
 #include "falcon/game/game_rules.hpp"
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/selector.hpp"
+#include "falcon/world/tag_index.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/mob.hpp"
 
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -141,7 +143,13 @@ struct CommandRunner {
         if (sel.failed()) fail(tr(sel.errorKey, {sel.errorArg}));
         return !sel.failed();
     }
-    [[nodiscard]] bool inTypeTag(const std::string& tag, const std::string& type, int depth = 0) const;  // type=#tag
+    // The game's item and entity type tags, read when first asked for.
+    mutable std::unique_ptr<TagIndex> tagIndex_;
+    [[nodiscard]] const TagIndex& tags() const {
+        if (!tagIndex_) tagIndex_ = std::make_unique<TagIndex>(s.dataRoot_, *s.registry_, itemRegistry());
+        return *tagIndex_;
+    }
+    [[nodiscard]] bool inTypeTag(const std::string& tag, const std::string& type) const { return tags().contains(TagKind::EntityType, tag, type) == TagAnswer::In; }
     [[nodiscard]] SelectorSubject subject(const std::string& type, double x, double y, double z) const {
         SelectorSubject out;
         out.type = type;
