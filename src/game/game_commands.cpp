@@ -1027,19 +1027,28 @@ void CommandRunner::summon() {
         if (!block || !s.physics_) return fail("Unknown block type '" + name + "'");
         s.physics_->spawnFalling(*block, at.x, at.y, at.z);
     } else if (entity == "item") {
-        std::string id = "stone";
+        // {Item:{id:"...",count:n,components:{...}},Motion:[x,y,z],PickupDelay:n} (ItemEntity.readAdditionalSaveData); stone when none is given.
+        const std::optional<NbtTag> given = nbt.empty() ? std::optional<NbtTag>(NbtTag::compound()) : parseSnbt(nbt);
+        if (!given || given->type != NbtTag::Type::Compound) return fail(tr("commands.summon.failed"));
+        std::string written = "stone";
         int count = 1;
-        if (const std::size_t n = nbt.find("id:"); n != std::string::npos) {
-            std::size_t q = nbt.find_first_of("\"'", n);
-            if (q != std::string::npos) {
-                const std::size_t e = nbt.find(nbt[q], q + 1);
-                if (e != std::string::npos) id = nbt.substr(q + 1, e - q - 1);
+        if (const NbtTag* item = given->get("Item")) {
+            written = item->getString("id");
+            count = std::max(1, static_cast<int>(item->getInt("count", 1)));
+            if (const NbtTag* components = item->get("components"); components != nullptr && !components->fields.empty()) {
+                std::string list;
+                for (const auto& [name, value] : components->fields) list += (list.empty() ? "" : ",") + name + "=" + toSnbt(value);
+                written += "[" + list + "]";
             }
         }
-        if (const std::size_t c = nbt.find("count:"); c != std::string::npos) count = std::max(1, std::atoi(nbt.c_str() + c + 6));
-        const auto item = itemRegistry().find(id);
-        if (!item || *item == Item::Air) return fail("Unknown item '" + id + "'");
-        s.itemEntities_.spawn(ItemStack(*item, count), at.x, at.y, at.z, 0.0, 0.0, 0.0, 10, s.randomFloat() * 6.2831855f);
+        const std::optional<ItemStack> made = itemArgument(written);
+        if (!made) return;
+        std::array<double, 3> motion{0.0, 0.0, 0.0};
+        if (const NbtTag* list = given->get("Motion"); list != nullptr && list->items.size() == 3) {
+            for (std::size_t n = 0; n < 3; ++n) motion[n] = std::atof(toSnbt(list->items[n]).c_str());
+        }
+        s.itemEntities_.spawn(made->copyWithCount(std::min(count, made->maxStackSize())), at.x, at.y, at.z, motion[0], motion[1], motion[2],
+                              static_cast<int>(given->getInt("PickupDelay", 0)), s.randomFloat() * 6.2831855f);
     } else if (s.mobSim_ && mobSpecies(entity) != nullptr) {
         if (s.difficulty_ == 0 && mobSpecies(entity)->kind == MobKind::Hostile) return fail(tr("commands.summon.failed.peaceful"));
         Mob* mob = s.mobSim_->spawn(entity, at.x, at.y, at.z, true);
