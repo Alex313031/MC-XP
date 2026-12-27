@@ -138,18 +138,30 @@ void GameSession::dispenseFrom(int x, int y, int z) {
         case DispenseKind::EmptyBucket: {
             // BucketItemDispenseBehavior: a source of that fluid in front, and the empty bucket left in the slot. Water in the
             // Nether is boiled away by fluidReact, exactly as a bucket emptied by hand there is.
-            const bool lava = plan.stack.type().name == "lava_bucket";
-            const Block fluid = registry_->with(lava ? commonBlocks().lava : commonBlocks().water, "level", "0");
-            setBlock(plan.cell[0], plan.cell[1], plan.cell[2], fluid);
-            playWorldSound(lava ? "item.bucket.empty_lava" : "item.bucket.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            const std::string& bucket = plan.stack.type().name;
+            const bool lava = bucket == "lava_bucket";
+            const std::string fish = fishSpeciesOfBucket(bucket);
+            if (bucket == "powder_snow_bucket") {
+                if (const auto snow = registry_->find("powder_snow")) setBlock(plan.cell[0], plan.cell[1], plan.cell[2], *snow);
+                playWorldSound("item.bucket.empty_powder_snow", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            } else {
+                const Block fluid = registry_->with(lava ? commonBlocks().lava : commonBlocks().water, "level", "0");
+                setBlock(plan.cell[0], plan.cell[1], plan.cell[2], fluid);
+                playWorldSound(lava ? "item.bucket.empty_lava" : fish.empty() ? "item.bucket.empty" : "item.bucket.empty_fish", SoundSource::Blocks, 1.0f, 1.0f, &at);
+                // MobBucketItem.checkExtraContent: the fish goes into the water with it.
+                if (!fish.empty() && mobSim_ != nullptr) mobSim_->spawn(fish, plan.cell[0] + 0.5, plan.cell[1] + 0.5, plan.cell[2] + 0.5, /*persistent=*/true);
+            }
             held = ItemStack(plan.replacement, 1);
             break;
         }
         case DispenseKind::FillBucket:
             // The source in front goes into the bucket, which is left in the slot.
             setBlock(plan.cell[0], plan.cell[1], plan.cell[2], Block::Air);
-            playWorldSound(itemRegistry().item(plan.replacement).name == "lava_bucket" ? "item.bucket.fill_lava" : "item.bucket.fill", SoundSource::Blocks,
-                           1.0f, 1.0f, &at);
+            {
+                const std::string& full = itemRegistry().item(plan.replacement).name;
+                playWorldSound(full == "lava_bucket" ? "item.bucket.fill_lava" : full == "powder_snow_bucket" ? "item.bucket.fill_powder_snow" : "item.bucket.fill",
+                               SoundSource::Blocks, 1.0f, 1.0f, &at);
+            }
             held = ItemStack(plan.replacement, 1);
             break;
         case DispenseKind::BoneMeal:

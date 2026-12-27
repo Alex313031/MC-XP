@@ -52,6 +52,11 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"fire_charge", DispenseKind::Fireball},
     {"water_bucket", DispenseKind::EmptyBucket},
     {"lava_bucket", DispenseKind::EmptyBucket},
+    {"powder_snow_bucket", DispenseKind::EmptyBucket},
+    {"cod_bucket", DispenseKind::EmptyBucket},
+    {"salmon_bucket", DispenseKind::EmptyBucket},
+    {"pufferfish_bucket", DispenseKind::EmptyBucket},
+    {"tropical_fish_bucket", DispenseKind::EmptyBucket},
     {"bucket", DispenseKind::FillBucket},
     {"bone_meal", DispenseKind::BoneMeal},
     {"flint_and_steel", DispenseKind::LightFire},
@@ -176,8 +181,10 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
         case DispenseKind::EmptyBucket: {
             // BucketItemDispenseBehavior: the source goes in front. A source of the same fluid already there is left alone,
             // and a solid block bars it (the bucket is thrown out instead, which is the behaviour's own fallback).
+            // (a fish may go into water that is already a source: the fish is what is new; powder snow is a solid and fills no fluid)
             const bool sameFluid = frontInfo.has(kStateLiquid) && frontInfo.fluidLevel == 0 &&
-                                   ((name == "water_bucket" && frontInfo.has(kStateWater)) || (name == "lava_bucket" && frontInfo.has(kStateLava)));
+                                   ((name == "water_bucket" && frontInfo.has(kStateWater)) || (name == "lava_bucket" && frontInfo.has(kStateLava)) ||
+                                    (name == "powder_snow_bucket"));
             if (sameFluid || (!frontInfo.has(kStateLiquid) && !replaceable(world, front))) {
                 plan.kind = DispenseKind::Drop;
                 return plan;
@@ -194,8 +201,10 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
         case DispenseKind::FillBucket: {
             // The empty bucket takes the source of fluid in front (a flowing block is not a source).
             const bool source = frontInfo.has(kStateLiquid) && frontInfo.fluidLevel == 0 && (frontInfo.has(kStateWater) || frontInfo.has(kStateLava));
+            const bool snow = world.registry.type(front).name == "powder_snow";  // (PowderSnowBlock is a BucketPickup too)
             std::optional<Item> filled;
             if (source) filled = itemRegistry().find(frontInfo.has(kStateLava) ? "lava_bucket" : "water_bucket");
+            if (snow) filled = itemRegistry().find("powder_snow_bucket");
             if (!filled) {
                 plan.kind = DispenseKind::Drop;
                 return plan;
