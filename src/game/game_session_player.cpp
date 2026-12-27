@@ -921,6 +921,15 @@ void GameSession::tickHealth() {
     }
     const bool regeneration = gameRuleOn("natural_health_regeneration");
     const bool isHurt = vitals_.health > 0.0f && vitals_.health < vitals_.maxHealth;
+    // Player.tickRegeneration, on peaceful: a heart point and a point of saturation a second, and a point of food twice a second.
+    if (difficulty_ == 0 && regeneration) {
+        const long long age = static_cast<long long>(playerAgeTicks_);
+        if (age % 20 == 0) {
+            if (isHurt) vitals_.health = std::min(vitals_.maxHealth, vitals_.health + 1.0f);
+            if (vitals_.saturation < 20.0f) vitals_.saturation = std::min(20.0f, vitals_.saturation + 1.0f);
+        }
+        if (age % 10 == 0 && vitals_.food < 20) ++vitals_.food;
+    }
     if (regeneration && vitals_.saturation > 0.0f && isHurt && vitals_.food >= 20) {
         if (++regenTimer_ >= 10) {
             const float spent = std::min(vitals_.saturation, 6.0f);
