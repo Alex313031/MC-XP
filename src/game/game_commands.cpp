@@ -801,9 +801,27 @@ void CommandRunner::setblock() {
     const Block old = s.renderer_.level().block(x, y, z);
     const std::string mode = has("destroy") ? "destroy" : has("keep") ? "keep" : "replace";
     if (mode == "keep" && !s.registry_->isAir(old)) return fail(tr("commands.setblock.failed"));
+    // chest{Items:[...]}: what the block entity is to hold (BlockInput.place's tag).
+    const std::string written = arg("block");
+    const std::size_t brace = written.find('{');
+    const std::optional<NbtTag> nbt = brace != std::string::npos ? parseSnbt(written.substr(brace)) : std::nullopt;
+    if (brace != std::string::npos && (!nbt || nbt->type != NbtTag::Type::Compound)) return fail(tr("arguments.nbtpath.node.invalid"));
     if (mode == "destroy" && !s.registry_->isAir(old)) s.breakBlockAt(x, y, z, false);
-    if (old == *block && mode != "destroy") return fail(tr("commands.setblock.failed"));
+    if (old == *block && mode != "destroy" && !nbt) return fail(tr("commands.setblock.failed"));
     s.setBlock(x, y, z, *block);
+    if (nbt) {
+        int slots = 0;
+        const StorageKind kind = s.behaviours_ ? storageKindOf(*s.registry_, *s.behaviours_, *block, &slots) : storageKindOf(s.registry_->type(*block).name);
+        if (kind != StorageKind::None) {
+            const std::array<int, 3> at{x, y, z};
+            if (kind == StorageKind::ModContainer) s.storages_.ensure(at, kind, slots);
+            else s.storages_.ensure(at, kind);
+            DataTarget target;
+            target.kind = "block";
+            target.pos = at;
+            setData(target, *nbt);
+        }
+    }
     if (const Block placed = *block; s.support_ && s.support_->isLowerHalf(placed)) s.renderer_.setBlock(x, y + 1, z, s.support_->upperHalf(placed));  // (a tall plant or a door is two blocks)
     say(tr("commands.setblock.success", {std::to_string(x), std::to_string(y), std::to_string(z)}));
 }
