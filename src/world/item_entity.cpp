@@ -88,6 +88,11 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
             e.stack = ItemStack();
             continue;
         }
+        if (cellName == "bubble_column") {  // Entity.onInsideBubbleColumn (and onAboveBubbleColumn at its top): a whirlpool drags, soul sand lifts
+            const bool top = registry.isAir(level.block(blockFloor(e.x), blockFloor(e.y + 0.1) + 1, blockFloor(e.z)));
+            if (registry.get(cell, "drag") == "true") e.vy = std::max(top ? -0.9 : -0.3, e.vy - 0.03);
+            else e.vy = std::min(top ? 1.8 : 0.7, e.vy + (top ? 0.1 : 0.06));
+        }
         if (here.has(kStateWater)) {  // setUnderwaterMovement: floats up slowly
             e.vx *= 0.99;
             e.vz *= 0.99;
