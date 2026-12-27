@@ -141,7 +141,7 @@ void CommandRunner::teamMessage() {
     const std::string holder = selfName.empty() ? s.services_.playerName : selfName;
     const auto found = s.teams_.find(s.teamOf(holder));
     if (found == s.teams_.end()) return fail(tr("commands.teammsg.failed.noteam"));
-    s.addChatMessage(tr("chat.type.team.sent", {"[" + found->second.display + "]", s.teamedName(holder), arg("message")}));
+    s.addChatMessage(tr("chat.type.team.sent", {"[" + found->second.display + "]", s.teamedName(holder), resolveMessage(arg("message"))}));
 }
 
 }  // namespace falcon

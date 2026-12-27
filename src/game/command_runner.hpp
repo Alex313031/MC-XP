@@ -506,6 +506,7 @@ struct CommandRunner {
     void help();
     void itemReplace();
     void messageCommands();
+    [[nodiscard]] std::string resolveMessage(const std::string& text);
     void effectCommand();
     void enchant();
     void damageCommand();

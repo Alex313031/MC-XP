@@ -1179,16 +1179,56 @@ void CommandRunner::itemReplace() {
     say(tr("commands.item.entity.set.success.single", {target->entity.name, "[" + itemDisplayName(stack, s.services_.language) + "]"}));
 }
 
+// MessageArgument.Message.resolveComponent: a selector written in a message stands for the names of who it picks ("say hello @p"). Only with
+// cheats on, as for anyone who may not use selectors the text stays as typed.
+std::string CommandRunner::resolveMessage(const std::string& text) {
+    if (!s.commandContext().cheats) return text;
+    std::string out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (text[i] != '@' || i + 1 >= text.size() || std::string("aeprsn").find(text[i + 1]) == std::string::npos) {
+            out += text[i++];
+            continue;
+        }
+        std::size_t end = i + 2;
+        if (end < text.size() && text[end] == '[') {
+            int depth = 0;
+            char quote = 0;
+            for (; end < text.size(); ++end) {
+                const char ch = text[end];
+                if (quote != 0) {
+                    if (ch == '\\') ++end;
+                    else if (ch == quote) quote = 0;
+                    continue;
+                }
+                if (ch == '"' || ch == '\'') quote = ch;
+                if (ch == '[' || ch == '{') ++depth;
+                if ((ch == ']' || ch == '}') && --depth == 0) break;
+            }
+            if (end >= text.size()) {  // never closed: not a selector
+                out += text.substr(i);
+                break;
+            }
+            ++end;
+        }
+        std::string names;
+        for (const Target& t : targets(text.substr(i, end - i), false)) names += (names.empty() ? "" : ", ") + t.name;
+        out += names;
+        i = end;
+    }
+    return out;
+}
+
 // (chat, not feedback: send_command_feedback does not silence these)
 void CommandRunner::messageCommands() {
     // What the line is signed with: the player, or the mob /execute as made it say it.
     const std::string name = s.teamedName(selfName.empty() ? s.services_.playerName : selfName);
-    if (command == "say") return s.addChatMessage(tr("chat.type.announcement", {name, arg("message")}));
-    if (command == "me") return s.addChatMessage(tr("chat.type.emote", {name, arg("action")}));
+    if (command == "say") return s.addChatMessage(tr("chat.type.announcement", {name, resolveMessage(arg("message"))}));
+    if (command == "me") return s.addChatMessage(tr("chat.type.emote", {name, resolveMessage(arg("action"))}));
     if (command == "msg") {
         if (!picksPlayer(arg("targets"))) return;
-        s.addChatMessage(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.outgoing", {name, arg("message")}));
-        s.addChatMessage(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.incoming", {name, arg("message")}));
+        s.addChatMessage(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.outgoing", {name, resolveMessage(arg("message"))}));
+        s.addChatMessage(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.incoming", {name, resolveMessage(arg("message"))}));
         return;
     }
     if (command == "tellraw") {
