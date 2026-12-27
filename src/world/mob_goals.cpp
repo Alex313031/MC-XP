@@ -102,6 +102,19 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // IronGolem.registerGoals: it goes for any monster but a creeper, and its blow (7.5 to 21.5) throws what it hits into the air.
+    if (id == "iron_golem" && m.target == 0) {
+        if (Mob* foe = nearest(a, 16.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile && std::string_view(o.species->id) != "creeper" && (o.species->traits & (kMobDragon | kMobCrystal)) == 0; })) {
+            const int cooldown = m.attackCooldown;
+            const int victim = foe->id;
+            strike(a, *foe, 7.5f + a.random() * 14.0f);
+            if (cooldown <= 1 && m.attackCooldown == 20) {
+                if (Mob* thrown = a.mobs.find(victim)) thrown->vy += 0.4;
+                a.sound("entity.iron_golem.attack", 1.0f, 1.0f);
+            }
+            return true;
+        }
+    }
     return false;
 }
 
