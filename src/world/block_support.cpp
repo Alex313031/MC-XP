@@ -235,6 +235,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (blockName == "bell") out->joins_[i] = Join::Bell;
         if (blockName == "scaffolding") out->joins_[i] = Join::Scaffolding;
+        if (blockName == "vine" || blockName == "glow_lichen" || blockName == "sculk_vein" || blockName == "resin_clump") out->joins_[i] = Join::Clinging;
         if (blockName == "water" || blockName == "bubble_column") out->joins_[i] = Join::Water;
         if (blockName == "campfire" || blockName == "soul_campfire") out->joins_[i] = Join::Campfire;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
@@ -419,6 +420,28 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // VineBlock and MultifaceBlock.updateShape: a face with nothing behind it goes (a vine's side may hang from the same side of the vine
+    // above), and with no face left so does the block.
+    if (joins_[index] == Join::Clinging) {
+        static constexpr struct {
+            const char* name;
+            int dx, dy, dz;
+        } kFaces[6] = {{"east", 1, 0, 0}, {"west", -1, 0, 0}, {"up", 0, 1, 0}, {"down", 0, -1, 0}, {"south", 0, 0, 1}, {"north", 0, 0, -1}};
+        const bool vine = registry_->type(static_cast<int>(index)).name == "vine";
+        Block out = block;
+        bool any = false;
+        for (const auto& face : kFaces) {
+            if (registry_->get(block, face.name) != "true") continue;
+            bool held = isSupport(at(x + face.dx, y + face.dy, z + face.dz));
+            if (!held && vine && face.dy == 0) {
+                const Block above = at(x, y + 1, z);
+                held = registry_->state(above).block == registry_->state(block).block && registry_->get(above, face.name) == "true";
+            }
+            if (held) any = true;
+            else out = registry_->with(out, face.name, "false");
+        }
+        return any ? out : commonBlocks().air;
+    }
     // BubbleColumnBlock.updateColumn: a source of water over soul sand or magma (or over a column) bubbles, and stops when that goes.
     if (joins_[index] == Join::Water) {
         const Block under = at(x, y - 1, z);
