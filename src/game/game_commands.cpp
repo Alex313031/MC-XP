@@ -397,6 +397,9 @@ struct CommandRunner {
     void clear();
     void kill();
     void gamemode();
+    bool moveTarget(const Target& t, double x, double y, double z);
+    void turnTarget(const Target& t, float yaw, float pitch);
+    bool askedRotation(const Target& t, double x, double y, double z, float& yaw, float& pitch);
     void teleport();
     void setblock();
     void fillBlocks();
@@ -606,35 +609,104 @@ void CommandRunner::gamemode() {
     say(tr("commands.gamemode.success.self", {tr("gameMode." + mode)}));
 }
 
+// Where a target is after being moved: the player, or a mob of the world (false if it has gone since it was picked).
+bool CommandRunner::moveTarget(const Target& t, double x, double y, double z) {
+    if (t.player) {
+        s.player_.setPosition(x, y, z);
+        s.player_.vx = s.player_.vy = s.player_.vz = 0.0;
+        s.player_.fallDistance = 0.0;
+        s.holdForLoading();
+        return true;
+    }
+    Mob* m = s.mobSim_ != nullptr ? s.mobSim_->find(t.mobId) : nullptr;
+    if (m == nullptr || m->dead()) return false;
+    m->x = m->xo = x;
+    m->y = m->yo = y;
+    m->z = m->zo = z;
+    m->vx = m->vy = m->vz = 0.0;
+    m->fallDistance = 0.0;
+    m->path.clear();
+    return true;
+}
+
+void CommandRunner::turnTarget(const Target& t, float yaw, float pitch) {
+    pitch = std::clamp(pitch, -90.0f, 90.0f);
+    if (t.player) {
+        s.player_.yaw = yaw;
+        s.player_.pitch = pitch;
+    } else if (Mob* m = s.mobSim_ != nullptr ? s.mobSim_->find(t.mobId) : nullptr) {
+        m->yaw = m->yawo = yaw;
+        m->headYaw = 0.0f;
+        m->headPitch = pitch;
+    }
+}
+
+// The rotation a command asks for, for a target that stands at (x, y, z): "<yaw> <pitch>" (~ is what it has), "facing <pos>" or
+// "facing entity <entity> [eyes|feet]" (Entity.lookAt, from the target's feet). False, with the yaw and pitch untouched, when none was asked for.
+bool CommandRunner::askedRotation(const Target& t, double x, double y, double z, float& yaw, float& pitch) {
+    if (const std::string* rotation = find("rotation")) {
+        const std::size_t space = rotation->find(' ');
+        const auto rel = [](const std::string& w, float base) {
+            return !w.empty() && w[0] == '~' ? base + static_cast<float>(w.size() > 1 ? std::atof(w.c_str() + 1) : 0.0) : static_cast<float>(std::atof(w.c_str()));
+        };
+        yaw = rel(rotation->substr(0, space), t.yaw);
+        pitch = rel(space == std::string::npos ? "~" : rotation->substr(space + 1), t.pitch);
+        return true;
+    }
+    Pos at;
+    if (const std::string* facing = find("facingLocation")) {
+        at = position(*facing, false);
+        if (!at.ok) return false;
+    } else if (const std::string* entity = find("facingEntity")) {
+        const std::vector<Target> seen = targets(*entity);
+        if (seen.empty()) return false;
+        const Target& other = seen.front();
+        double eyes = 0.0;
+        if (arg("facingAnchor") == "eyes") {
+            if (other.player) eyes = s.player_.eyeHeight();
+            else if (const Mob* m = s.mobSim_ != nullptr ? s.mobSim_->find(other.mobId) : nullptr) eyes = 0.85 * static_cast<double>(m->height);
+        }
+        at = {other.x, other.y + eyes, other.z, true};
+    } else {
+        return false;
+    }
+    constexpr double kDegrees = 180.0 / 3.14159265358979323846;
+    const double dx = at.x - x, dy = at.y - y, dz = at.z - z;
+    yaw = static_cast<float>(std::atan2(dz, dx) * kDegrees - 90.0);
+    pitch = static_cast<float>(-std::atan2(dy, std::sqrt(dx * dx + dz * dz)) * kDegrees);
+    return true;
+}
+
 void CommandRunner::teleport() {
-    // teleport <location> | <destination> | <targets> <location> | <targets> <destination>, then optionally a rotation
-    if (find("targets") != nullptr && !picksPlayer(arg("targets"))) return;
-    Pos target;
+    // teleport <location> | <destination> | <targets> <location> | <targets> <destination>, then optionally a rotation or "facing ..."
+    const std::vector<Target> moved = targets(find("targets") != nullptr ? arg("targets") : "@s");
+    if (moved.empty()) return;
+    Pos where;
+    std::string destination;
     if (find("location") != nullptr) {
-        target = position(arg("location"), false);
-        if (!target.ok) return;
+        where = position(arg("location"), false);
+        if (!where.ok) return;
     } else if (find("destination") != nullptr) {
-        const Selector dest = selector(arg("destination"));
-        if (!selectorOptionsKnown(dest)) return;
-        if (!picksPlayer(arg("destination"))) return;  // the only entity there is to go to is the player
-        target = {s.player_.x, s.player_.y, s.player_.z, true};
+        const std::vector<Target> to = targets(arg("destination"));
+        if (to.empty()) return;
+        where = {to.front().x, to.front().y, to.front().z, true};
+        destination = to.front().name;
     } else {
         return fail("Nothing to teleport to");
     }
     // The bounds of a position are the game's own (Level.isInSpawnableBounds: twenty million blocks up or down), not the height of the terrain: what is
     // above the world is a place to fall from, and asking to go there is allowed.
-    if (target.y < -kWorldEdge || target.y > kWorldEdge) return fail(tr("commands.teleport.invalidPosition"));
-    s.player_.setPosition(target.x, target.y, target.z);
-    s.player_.vx = s.player_.vy = s.player_.vz = 0.0;
-    s.player_.fallDistance = 0.0;
-    s.holdForLoading();
-    if (const std::string* rotation = find("rotation")) {
-        const std::size_t space = rotation->find(' ');
-        const auto rel = [&](const std::string& w, float base) { return !w.empty() && w[0] == '~' ? base + static_cast<float>(w.size() > 1 ? std::atof(w.c_str() + 1) : 0.0) : static_cast<float>(std::atof(w.c_str())); };
-        s.player_.yaw = rel(rotation->substr(0, space), s.player_.yaw);
-        s.player_.pitch = std::clamp(rel(space == std::string::npos ? "~" : rotation->substr(space + 1), s.player_.pitch), -90.0f, 90.0f);
+    if (where.y < -kWorldEdge || where.y > kWorldEdge) return fail(tr("commands.teleport.invalidPosition"));
+    for (const Target& t : moved) {
+        float yaw = t.yaw, pitch = t.pitch;
+        const bool turned = askedRotation(t, where.x, where.y, where.z, yaw, pitch);
+        if (moveTarget(t, where.x, where.y, where.z) && turned) turnTarget(t, yaw, pitch);
     }
-    say(tr("commands.teleport.success.location.single", {s.services_.playerName, decimals(target.x), decimals(target.y), decimals(target.z)}));
+    const bool one = moved.size() == 1;
+    const std::string who = one ? moved.front().name : std::to_string(moved.size());
+    if (!destination.empty()) return say(tr(one ? "commands.teleport.success.entity.single" : "commands.teleport.success.entity.multiple", {who, destination}));
+    say(tr(one ? "commands.teleport.success.location.single" : "commands.teleport.success.location.multiple",
+           {who, decimals(where.x), decimals(where.y), decimals(where.z)}));
 }
 
 void CommandRunner::setblock() {
