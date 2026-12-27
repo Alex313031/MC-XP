@@ -453,6 +453,15 @@ struct CommandRunner {
 
     [[nodiscard]] std::optional<ItemStack> itemArgument(const std::string& text);  // nullopt after saying why
 
+    // An item predicate: an id, #tag or * (ItemPredicateArgument; the component tests after it are not read).
+    [[nodiscard]] bool itemMatches(const ItemStack& stack, const std::string& predicate) const {
+        const std::string named = predicate.substr(0, predicate.find_first_of("[{"));
+        if (named.empty() || named == "*") return true;
+        if (named[0] == '#') return tags().contains(TagKind::Item, named, stack.type().name) == TagAnswer::In;
+        const auto item = itemRegistry().find(named);
+        return item && stack.item == *item;
+    }
+
     // ---- the commands ----
     void run();
     void give();

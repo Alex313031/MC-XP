@@ -2335,6 +2335,38 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
                 probe.selfMob = frames.front().mobId;
                 passed = probe.dataMatches(wordAt(i + 2), argumentAt(i + 3), argumentAt(i + 4));
                 used = 5;
+            } else if (what == "items") {  // if items block|entity <source> <slots> <item predicate> (ExecuteCommand.addIfItems)
+                probe.selfIsPlayer = frames.front().player;
+                probe.selfMob = frames.front().mobId;
+                const std::string kind = wordAt(i + 2);
+                CommandRunner::DataTarget source;
+                source.kind = kind;
+                if (kind == "block") {
+                    const CommandRunner::Pos p = probe.position(argumentAt(i + 3), true);
+                    if (!p.ok) return std::nullopt;
+                    source.pos = {static_cast<int>(p.x), static_cast<int>(p.y), static_cast<int>(p.z)};
+                } else {
+                    const std::vector<CommandRunner::Target> picked = probe.targets(argumentAt(i + 3));
+                    if (picked.empty()) return std::nullopt;
+                    source.entity = picked.front();
+                }
+                // A slot name, or a group of them ("container.*").
+                const std::string slots = argumentAt(i + 4), filter = argumentAt(i + 5);
+                std::vector<std::string> names{slots};
+                if (slots.size() > 2 && slots.ends_with(".*")) {
+                    const std::string prefix = slots.substr(0, slots.size() - 1);
+                    names.clear();
+                    if (prefix == "armor.") names = {"armor.head", "armor.chest", "armor.legs", "armor.feet"};
+                    else if (prefix == "weapon.") names = {"weapon.mainhand", "weapon.offhand"};
+                    else for (int n = 0; n < 54; ++n) names.push_back(prefix + std::to_string(n));
+                }
+                int count = 0;
+                for (const std::string& name : names) {
+                    const ItemStack* stack = probe.slotOf(source, name);
+                    if (stack != nullptr && !stack->isEmpty() && probe.itemMatches(*stack, filter)) count += stack->count;
+                }
+                passed = count > 0;
+                used = 6;
             } else if (what == "function") {  // if function <name|#tag>: one of them returns a value other than 0
                 std::string name = argumentAt(i + 2);
                 const bool tagged = !name.empty() && name[0] == '#';
