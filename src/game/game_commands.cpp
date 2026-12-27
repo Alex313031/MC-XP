@@ -2139,6 +2139,12 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
                     next.push_back(made);
                 }
             }
+            // ExecutionContext: a command that forks into more contexts than max_command_forks is given up.
+            const int forks = std::atoi(gameRuleValue("max_command_forks").c_str());
+            if (forks > 0 && next.size() > static_cast<std::size_t>(forks)) {
+                addChatMessage(std::string(kSection) + "c" + fill(services_.language.get("command.forkLimit"), {std::to_string(forks)}));
+                return std::nullopt;
+            }
             frames = std::move(next);
             i += 2;
             continue;
