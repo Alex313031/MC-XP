@@ -275,7 +275,7 @@ kelp and the twisting, weeping and cave vines lengthen, mushrooms spread. Bone m
 crops, tufts, ferns, tall flowers, petals, bushes, rooted dirt, netherrack and nylium; cocoa, berries, propagules and those two crops also grow by themselves.
 `world/block_ageing.cpp`: copper weathers, ice melts and freezes (frosted ice too), coral dies out of water, sponges soak, budding amethyst and pointed dripstone grow (the dripstone fills
 cauldrons), chorus grows, turtle eggs hatch, farmland is trampled. What loses its support falls and drops (plants, torches, ladders, signs, rails, carpets and the rest).
-Not done: frogspawn and sniffer eggs (there is no tadpole or sniffer), the large shapes are approximations (azalea and mangrove trees, the moss patch), stalactites break rather than
+Not done: frogspawn (there is no tadpole), the large shapes are approximations (azalea and mangrove trees, the moss patch), stalactites break rather than
 fall as entities, mobs do not trample, and a sponge does not dry in the Nether.
 
 ## Paintings and item frames
