@@ -35,6 +35,13 @@ std::optional<Block> stackedBlock(const BlockRegistry& registry, Block there, in
         if (layers >= 8 || (click.direct && click.face != kUp)) return std::nullopt;
         return registry.with(there, "layers", std::to_string(layers + 1));
     }
+    // VineBlock and MultifaceBlock.canBeReplaced: a cell takes another face of the same growth.
+    if (!click.direct && (name == "vine" || name == "glow_lichen" || name == "sculk_vein" || name == "resin_clump")) {
+        static constexpr const char* kFace[6] = {"east", "west", "up", "down", "south", "north"};
+        const char* against = kFace[click.face ^ 1];  // (the pairs of Face are opposites)
+        if (registry.get(there, against) != "false") return std::nullopt;
+        return registry.with(there, against, "true");
+    }
     if (click.sneaking) return std::nullopt;  // (the small ones: isSecondaryUseActive places beside instead)
     // CandleBlock, SeaPickleBlock, TurtleEggBlock, FlowerBedBlock (petals, wildflowers), LeafLitterBlock: four in a cell.
     for (const char* property : {"candles", "pickles", "eggs", "flower_amount", "segment_amount"}) {
