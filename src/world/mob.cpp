@@ -2433,6 +2433,21 @@ void Mobs::tickShots(const MobTick& in) {
             }
             continue;
         }
+        if (p.kind == Projectile::Kind::Potion) {
+            // ThrownSplashPotion: it breaks on a block or a body, and a player within four blocks of it gets what it holds.
+            const double dx = in.player[0] - p.x, dy = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - p.y, dz = in.player[2] - p.z;
+            const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (hitBlock || distance < 0.8 || p.age > 100) {
+                if (in.playerTargetable && distance < 4.0 && host_.arrowEffects) host_.arrowEffects(p.effects);
+                if (host_.sound) host_.sound("entity.splash_potion.break", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                if (host_.particle) host_.particle("splash", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+                p.age = 100000;
+            }
+            p.vx *= 0.99;
+            p.vy = p.vy * 0.99 - 0.05;
+            p.vz *= 0.99;
+            continue;
+        }
         if (p.kind == Projectile::Kind::Snowball) {
             // Snowball.onHitEntity: a push for any monster, three damage for a blaze, and it breaks on what it meets.
             bool met = false;

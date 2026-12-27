@@ -713,6 +713,41 @@ bool goat(MobActs& a) {
     return true;
 }
 
+// Witch.performRangedAttack and aiStep: a splash potion every three seconds, chosen by how far off the player is, and a drink of healing when
+// it is hurt. stateTicks: the ticks left of a drink.
+void witch(MobActs& a) {
+    Mob& m = a.m;
+    if (m.stateTicks > 0) {
+        if (--m.stateTicks == 0) m.health = std::min(m.healthValue(), m.health + 8.0f);
+    } else if (m.health < m.healthValue() && a.randomInt(20) == 0) {
+        m.stateTicks = 32;
+        a.sound("entity.witch.drink", 1.0f, 1.0f);
+    }
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.canSeePlayer();
+    m.target = hunting ? 1 : 0;
+    if (!hunting) {
+        a.wander();
+        return;
+    }
+    a.turnBody(yawTowards(a.dx, a.dz), 30.0f);
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    if (a.distSq > 100.0) a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
+    else a.stop();
+    if (m.shootCooldown > 0) --m.shootCooldown;
+    if (m.stateTicks > 0 || m.shootCooldown > 0 || a.distSq > 100.0) return;
+    m.shootCooldown = 60;
+    const double horizontal = std::sqrt(a.dx * a.dx + a.dz * a.dz);
+    const MobEffectSpec effect = horizontal >= 8.0 ? MobEffectSpec{"slowness", 1800, 0}
+                                 : horizontal <= 3.0 && a.randomInt(4) == 0 ? MobEffectSpec{"weakness", 1800, 0}
+                                 : a.randomInt(2) == 0 ? MobEffectSpec{"poison", 900, 0}
+                                                       : MobEffectSpec{"instant_damage", 1, 0};
+    const double y = a.in.playerEyeY - 1.1 - m.eyeY() + horizontal * 0.2;
+    const double length = std::max(1.0e-6, std::sqrt(a.dx * a.dx + y * y + a.dz * a.dz));
+    a.mobs.shoot(Projectile::Kind::Potion, m.x, m.eyeY() - 0.1, m.z, a.dx / length * 0.75, y / length * 0.75, a.dz / length * 0.75, 0.0f, m.id);
+    a.mobs.projectiles().back().effects.push_back(effect);
+    a.sound("entity.witch.throw", 1.0f, 0.8f + a.random() * 0.4f);
+}
+
 // Creaking: it only moves while the player is not looking at it (Creaking.checkCanMove), and strikes when it gets there.
 void creaking(MobActs& a) {
     Mob& m = a.m;
@@ -794,6 +829,10 @@ bool tickSpecialBrain(MobActs& a) {
     }
     if (std::string_view(a.m.species->id) == "bee") {
         bee(a);
+        return true;
+    }
+    if (std::string_view(a.m.species->id) == "witch") {
+        witch(a);
         return true;
     }
     if (std::string_view(a.m.species->id) == "breeze") {
