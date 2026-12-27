@@ -401,6 +401,8 @@ public:
     void queueSpawn(const std::string& type, double x, double y, double z, int size = 1) { pending_.push_back({type, x, y, z, size}); }
     // AbstractCubeMob.setSize: the health, speed and box that go with a size, and the health filled up.
     void setCubeSize(Mob& m, int size) const;
+    // Mob.convertTo: the same body as another species (a drowned zombie, a cured villager): it keeps its place, what it wears, its name and its age.
+    void convert(Mob& m, const char* into);
 
 private:
     friend struct MobBrain;

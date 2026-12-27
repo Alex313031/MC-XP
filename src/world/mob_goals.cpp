@@ -33,6 +33,18 @@ void fleeFrom(MobActs& a, double fromX, double fromZ, float speed) {
     a.lookAhead();
 }
 
+// MeleeAttackGoal against another creature: it walks up and strikes once a second.
+void strike(MobActs& a, Mob& victim, float damage) {
+    Mob& m = a.m;
+    a.walkTo(victim.x, victim.y, victim.z, 1.0f);
+    a.lookAt(victim.x, victim.eyeY(), victim.z);
+    if (m.attackCooldown > 0) --m.attackCooldown;
+    const double reach = static_cast<double>(m.width) * 2.0, x = victim.x - m.x, z = victim.z - m.z;
+    if (x * x + z * z > reach * reach + static_cast<double>(victim.width) || std::abs(victim.y - m.y) >= 1.6 || m.attackCooldown > 0) return;
+    m.attackCooldown = 20;
+    a.mobs.hurt(victim.id, damage, m.x, m.z, 0.4f, false);
+}
+
 }  // namespace
 
 bool tickGoals(MobActs& a) {
@@ -69,6 +81,24 @@ bool tickGoals(MobActs& a) {
         }
         if (threat != nullptr) {
             fleeFrom(a, threat->x, threat->z, 0.75f);
+            return true;
+        }
+    }
+    // Zombie.addBehaviourGoals: with no player to go for, the zombie kind goes for villagers and golems. A villager one kills rises again as a
+    // zombie villager on Hard, half the time on Normal (Zombie.killedEntity).
+    if ((id == "zombie" || id == "husk" || id == "drowned" || id == "zombie_villager") && m.target == 0 && a.in.difficulty > 0) {
+        if (Mob* prey = nearest(a, 16.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "villager" || s == "wandering_trader" || s == "iron_golem"; })) {
+            const float damage = a.in.difficulty >= 3 ? m.species->attack * 1.5f : m.species->attack;
+            if (std::string_view(prey->species->id) == "villager" && prey->health <= damage && a.in.difficulty >= 2 && (a.in.difficulty >= 3 || a.randomInt(2) == 0)) {
+                const double x = prey->x - m.x, z = prey->z - m.z;
+                if (x * x + z * z < 2.0) {
+                    a.mobs.convert(*prey, "zombie_villager");
+                    prey->persistent = true;
+                    a.sound("entity.zombie.infect", 1.0f, 1.0f);
+                    return true;
+                }
+            }
+            strike(a, *prey, damage);
             return true;
         }
     }

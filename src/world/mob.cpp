@@ -455,6 +455,27 @@ void Mobs::setCubeSize(Mob& m, int size) const {
     m.width = m.height = 0.52f * f;
 }
 
+void Mobs::convert(Mob& m, const char* into) {
+    const MobSpecies* species = mobSpecies(into);
+    if (species == nullptr) return;
+    m.species = species;
+    float w = 0.6f, h = 1.8f;
+    MobRenderer::sizeOf(into, w, h);
+    m.width = w;
+    m.height = h;
+    applyAgeSize(m);
+    m.baseHealth = m.baseSpeed = 0.0f;
+    m.health = species->health;
+    m.effects.clear();
+    m.path.clear();
+    m.target = m.angry = m.fuse = m.stateTicks = m.variant = m.love = 0;
+    if (std::string_view(into) == "villager") {
+        if (!m.trader) m.trader.emplace();
+    } else {
+        m.trader.reset();
+    }
+}
+
 Mob* Mobs::find(int id) {
     for (Mob& m : mobs_) {
         if (m.id == id) return &m;
