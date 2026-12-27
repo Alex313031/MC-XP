@@ -130,12 +130,68 @@ void BlockPhysics::growHugeMushroom(int x, int y, int z) {
     for (int dy = 0; dy < height; ++dy) host_.setBlock(x, y + dy, z, trunk);
 }
 
+int BlockPhysics::brightness(int x, int y, int z) const {
+    int sky = 15, lamp = 0;
+    if (host_.light) host_.light(x, y, z, sky, lamp);
+    return std::max(sky, lamp);
+}
+
+// AzaleaBlock.performBonemeal (the azalea_tree feature): an oak trunk on rooted dirt, crowned with azalea leaves, some of them in flower.
+void BlockPhysics::growAzaleaTree(int x, int y, int z) {
+    const auto log = registry_.find("oak_log"), leaves = registry_.find("azalea_leaves"), flowers = registry_.find("flowering_azalea_leaves"), dirt = registry_.find("rooted_dirt");
+    if (!log || !leaves || !flowers || !dirt || !host_.setBlock) return;
+    const int height = 4 + nextInt(3);
+    for (int k = 1; k <= height + 1; ++k) {
+        if (!registry_.isAir(block(x, y + k, z))) return;
+    }
+    for (int dy = height - 2; dy <= height + 1; ++dy) {
+        const int r = dy > height - 1 ? 1 : 2;
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dz = -r; dz <= r; ++dz) {
+                if (std::abs(dx) == r && std::abs(dz) == r && (dy > height - 1 || nextInt(2) == 0)) continue;
+                if (!registry_.isAir(block(x + dx, y + dy, z + dz))) continue;
+                host_.setBlock(x + dx, y + dy, z + dz, registry_.with(nextInt(4) == 0 ? *flowers : *leaves, "persistent", "false"));
+            }
+        }
+    }
+    host_.setBlock(x, y - 1, z, *dirt);
+    for (int k = 0; k < height; ++k) host_.setBlock(x, y + k, z, *log);
+}
+
+// A planted propagule is a sapling: its first stage, then the mangrove.
+void BlockPhysics::advancePropagule(int x, int y, int z) {
+    const Block b = block(x, y, z);
+    if (registry_.get(b, "stage") == "0") {
+        if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "stage", "1"));
+    } else {
+        growTree(x, y, z, "mangrove");
+    }
+}
+
+bool BlockPhysics::otherRandomTick(int x, int y, int z, Block b) {
+    const std::string& name = registry_.type(b).name;
+    if (name == "mangrove_propagule") {  // MangrovePropaguleBlock.randomTick: one hanging ripens, one in the ground grows as a sapling does
+        if (registry_.get(b, "hanging") == "true") {
+            const std::string_view age = registry_.get(b, "age");
+            const int ripe = std::atoi(std::string(age).c_str());
+            if (ripe < 4 && host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(ripe + 1)));
+        } else if (brightness(x, y + 1, z) >= 9 && nextInt(7) == 0) {
+            advancePropagule(x, y, z);
+        }
+        return true;
+    }
+    return false;
+}
+
 bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     const Block b = block(x, y, z);
     const std::string& name = registry_.type(b).name;
     const bool clear = registry_.isAir(block(x, y + 1, z));
     if (name == "grass_block" || name == "moss_block" || name == "pale_moss_block") return clear;
     if (name == "brown_mushroom" || name == "red_mushroom") return true;
+    if (name == "azalea" || name == "flowering_azalea") return !registry_.state(block(x, y + 1, z)).has(kStateWater);
+    if (name == "mangrove_propagule") return registry_.get(b, "hanging") != "true" || registry_.get(b, "age") != "4";
+    if (name == "mangrove_leaves") return registry_.isAir(block(x, y - 1, z));
     return false;
 }
 
@@ -152,6 +208,21 @@ bool BlockPhysics::boneMealOther(int x, int y, int z) {
     }
     if (name == "brown_mushroom" || name == "red_mushroom") {  // isBonemealSuccess: two times in five
         if (nextInt(5) < 2) growHugeMushroom(x, y, z);
+        return true;
+    }
+    if (name == "azalea" || name == "flowering_azalea") {  // isBonemealSuccess: nine times in twenty
+        if (nextInt(20) < 9) growAzaleaTree(x, y, z);
+        return true;
+    }
+    if (name == "mangrove_propagule") {
+        if (registry_.get(b, "hanging") == "true") return otherRandomTick(x, y, z, b);
+        advancePropagule(x, y, z);
+        return true;
+    }
+    if (name == "mangrove_leaves") {  // MangroveLeavesBlock.performBonemeal: a young propagule hangs below
+        const auto young = registry_.find("mangrove_propagule");
+        if (!young || !host_.setBlock) return false;
+        host_.setBlock(x, y - 1, z, registry_.with(registry_.with(*young, "hanging", "true"), "age", "0"));
         return true;
     }
     return false;

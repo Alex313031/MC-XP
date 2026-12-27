@@ -156,7 +156,7 @@ bool BlockPhysics::plantRandomTick(int x, int y, int z, Block b) {
         if (empty(tx, ty, tz) && survives(tx, ty, tz)) put(tx, ty, tz, registry_.defaultState(index));
         return true;
     }
-    return false;
+    return otherRandomTick(x, y, z, b);
 }
 
 // VineBlock.randomTick: one tick in four it picks a direction, and grows onto a wall, round a corner, up, or hangs down.
