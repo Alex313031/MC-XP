@@ -1371,7 +1371,19 @@ void CommandRunner::playSoundCommand() {
         if (!p.ok) return;
         at = {p.x, p.y, p.z};
     }
-    s.playWorldSound(event, source, volume, pitch, &at);
+    // PlaySoundCommand.playSound: a sound carries 16 blocks, more when louder than 1. Beyond that a minVolume has it played two blocks
+    // from the listener towards where it was, at that volume; without one the command fails.
+    const float minVolume = find("minVolume") != nullptr ? static_cast<float>(std::atof(arg("minVolume").c_str())) : 0.0f;
+    const double reach = volume > 1.0f ? static_cast<double>(volume) * 16.0 : 16.0;
+    const double dx = at[0] - s.player_.x, dy = at[1] - s.player_.y, dz = at[2] - s.player_.z;
+    const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    float heard = volume;
+    if (distance > reach) {
+        if (minVolume <= 0.0f) return fail(tr("commands.playsound.failed"));
+        at = {s.player_.x + dx / distance * 2.0, s.player_.y + dy / distance * 2.0, s.player_.z + dz / distance * 2.0};
+        heard = minVolume;
+    }
+    s.playWorldSound(event, source, heard, pitch, &at);
     say(tr("commands.playsound.success.single", {event, s.services_.playerName}));
 }
 
@@ -1387,8 +1399,9 @@ void CommandRunner::stopSoundCommand() {
     }
     const std::string event = find("sound") != nullptr ? stripNamespace(arg("sound")) : std::string();
     const int stopped = s.services_.sounds.stopWhere(event, source);
-    if (stopped == 0) return fail("No sound of that kind is playing");
-    if (!event.empty()) return say(tr("commands.stopsound.success.source.sound", {event, source.empty() ? "*" : source}));
+    result = stopped;  // (the game reports success whether or not anything was playing)
+    if (!event.empty() && source.empty()) return say(tr("commands.stopsound.success.sourceless.sound", {event}));
+    if (!event.empty()) return say(tr("commands.stopsound.success.source.sound", {event, source}));
     if (!source.empty()) return say(tr("commands.stopsound.success.source.any", {source}));
     say(tr("commands.stopsound.success.sourceless.any"));
 }
