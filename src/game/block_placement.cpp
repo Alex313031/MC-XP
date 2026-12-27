@@ -209,6 +209,17 @@ Block blockStateForPlacement(const PlacementContext& context) {
         set("facing", kFaceName[lookingFace(context.yaw, context.pitch)]);
         return state;
     }
+    // BellBlock.getStateForPlacement: standing, hanging, or on a wall, between two walls when there is one behind it as well.
+    if (name == "bell") {
+        if (sideClicked) {
+            set("attachment", "single_wall");
+            set("facing", kFaceName[opposite(clicked)]);
+        } else {
+            set("attachment", clicked == kUp ? "floor" : "ceiling");
+            set("facing", kFaceName[player]);
+        }
+        return state;
+    }
     if (name == "end_rod" || name == "lightning_rod") {
         set("facing", kFaceName[clicked]);
         return state;

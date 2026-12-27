@@ -140,6 +140,11 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    // BellBlock.useWithoutItem: a hand on the side of the bell rings it (the top of a standing one and the posts do not).
+    if (block == "bell" && handFree && hit.face != kDown && hit.face != kUp) {
+        playWorldSound("block.bell.use", SoundSource::Blocks, 2.0f, 1.0f, &where);
+        return true;
+    }
     // CakeBlock.useItemOn: a candle stuck into a cake nobody has cut yet.
     if (block == "cake" && handFree && (item == "candle" || item.ends_with("_candle")) && registry_->get(clicked, "bites") == "0") {
         if (const auto topped = registry_->find(item + "_cake")) {
