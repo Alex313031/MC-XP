@@ -623,6 +623,48 @@ void phantom(MobActs& a) {
     a.lookAhead();
 }
 
+// Bee: it drifts about in the air, and once angered flies at the player and stings once, poisoning them (Bee.doHurtTarget); having lost its sting it
+// dies within the minute.
+void bee(MobActs& a) {
+    Mob& m = a.m;
+    if (m.stateTicks > 0) {  // stung
+        if (--m.stateTicks == 0) a.mobs.hurt(m.id, 1000.0f, m.x, m.z, 0.0f, false, true);
+        m.angry = 0;
+    }
+    if (m.angry > 0) --m.angry;
+    double tx = m.flyTargetX, ty = m.flyTargetY, tz = m.flyTargetZ;
+    const bool hunting = m.angry > 0 && a.in.playerTargetable && a.in.difficulty > 0;
+    m.target = hunting ? 1 : 0;
+    if (hunting) {
+        tx = a.in.player[0];
+        ty = a.in.player[1] + 1.0;
+        tz = a.in.player[2];
+        if (a.distSq < 2.0) {
+            a.hurtPlayer(m.species->attack, 0.2f);
+            if (a.in.difficulty >= 2) a.effectPlayer("poison", a.in.difficulty >= 3 ? 360 : 200, 0);
+            a.sound("entity.bee.sting", 1.0f, 1.0f);
+            m.stateTicks = 1000 + a.randomInt(200);
+            m.angry = 0;
+        }
+    } else if (--m.flyTimer <= 0) {
+        m.flyTimer = 40 + a.randomInt(60);
+        m.flyTargetX = m.x + a.randomInt(11) - 5;
+        m.flyTargetY = m.y + a.randomInt(5) - 2;
+        m.flyTargetZ = m.z + a.randomInt(11) - 5;
+        tx = m.flyTargetX, ty = m.flyTargetY, tz = m.flyTargetZ;
+    }
+    const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
+    const double length = std::sqrt(x * x + y * y + z * z);
+    if (length > 0.3) {
+        const double accel = hunting ? 0.04 : 0.015;
+        m.vx += x / length * accel;
+        m.vy += y / length * accel;
+        m.vz += z / length * accel;
+        a.turnBody(yawTowards(x, z), 20.0f);
+    }
+    a.lookAhead();
+}
+
 // Creaking: it only moves while the player is not looking at it (Creaking.checkCanMove), and strikes when it gets there.
 void creaking(MobActs& a) {
     Mob& m = a.m;
@@ -687,6 +729,10 @@ bool tickSpecialBrain(MobActs& a) {
     }
     if (std::string_view(a.m.species->id) == "phantom") {
         phantom(a);
+        return true;
+    }
+    if (std::string_view(a.m.species->id) == "bee") {
+        bee(a);
         return true;
     }
     if (std::string_view(a.m.species->id) == "breeze") {
