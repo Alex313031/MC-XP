@@ -642,8 +642,9 @@ void bee(MobActs& a) {
         ty = a.in.player[1] + 1.0;
         tz = a.in.player[2];
         if (a.distSq < 2.0) {
+            const bool blocked = a.shielded();
             a.hurtPlayer(m.species->attack, 0.2f);
-            if (a.in.difficulty >= 2) a.effectPlayer("poison", a.in.difficulty >= 3 ? 360 : 200, 0);
+            if (!blocked && a.in.difficulty >= 2) a.effectPlayer("poison", a.in.difficulty >= 3 ? 360 : 200, 0);
             a.sound("entity.bee.sting", 1.0f, 1.0f);
             m.stateTicks = 1000 + a.randomInt(200);
             m.angry = 0;
@@ -843,8 +844,9 @@ void swimmer(MobActs& a) {
         m.variant = near ? 2 : 0;
         if (near && a.distSq < 1.2 && m.attackCooldown <= 0) {
             m.attackCooldown = 20;
+            const bool blocked = a.shielded();
             a.hurtPlayer(3.0f, 0.2f);
-            a.effectPlayer("poison", 120, 0);
+            if (!blocked) a.effectPlayer("poison", 120, 0);
             a.sound("entity.puffer_fish.sting", 1.0f, 1.0f);
         }
     }

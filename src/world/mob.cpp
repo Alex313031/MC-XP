@@ -987,6 +987,7 @@ struct MobBrain final : MobActs {
     void effectPlayer(const char* effect, int ticks, int amplifier) override {
         if (mobs.host_.effectPlayer) mobs.host_.effectPlayer(effect, ticks, amplifier);
     }
+    bool shielded() const override { return mobs.host_.shieldBlocks && mobs.host_.shieldBlocks(m.x, m.z); }
     void particle(const char* name, double x, double y, double z) override {
         if (mobs.host_.particle) mobs.host_.particle(name, x, y, z, 0.0, 0.0, 0.0);
     }
@@ -1337,14 +1338,17 @@ struct MobBrain final : MobActs {
             const float weapon = held.isEmpty() ? 0.0f : held.type().attackDamageBonus;
             // (HoglinBase.throwTarget: a hoglin's blow throws far harder than a fist.)
             const float shove = std::string_view(sp().id) == "hoglin" ? 1.2f : 0.4f;
+            const bool blocked = shielded();  // (asked first: the blow may break the shield)
             if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack + weapon, in.difficulty), m.x, m.z, shove);
             // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
             // burning zombie passes on (Zombie.doHurtTarget).
             const std::string_view who = sp().id;
-            if (who == "cave_spider" && in.difficulty >= 2) effectPlayer("poison", in.difficulty >= 3 ? 300 : 140, 0);
-            if (who == "husk" && held.isEmpty()) effectPlayer("hunger", 140 * in.difficulty, 0);
-            if (who == "wither_skeleton") effectPlayer("wither", 200, 0);
-            if (who == "zombie" && held.isEmpty() && m.burn > 0 && mobs.random() < static_cast<float>(in.difficulty) * 0.3f && mobs.host_.burnPlayer) mobs.host_.burnPlayer(40 * in.difficulty);
+            if (!blocked) {
+                if (who == "cave_spider" && in.difficulty >= 2) effectPlayer("poison", in.difficulty >= 3 ? 300 : 140, 0);
+                if (who == "husk" && held.isEmpty()) effectPlayer("hunger", 140 * in.difficulty, 0);
+                if (who == "wither_skeleton") effectPlayer("wither", 200, 0);
+                if (who == "zombie" && held.isEmpty() && m.burn > 0 && mobs.random() < static_cast<float>(in.difficulty) * 0.3f && mobs.host_.burnPlayer) mobs.host_.burnPlayer(40 * in.difficulty);
+            }
         }
         if (has(kMobLeaps) && m.onGround && dist > 2.0 && dist < 4.0 && std::abs(dy) < 1.5 && mobs.randomInt(10) == 0) {  // LeapAtTargetGoal
             m.vx += dx / dist * 0.4 + m.vx * 0.2;
@@ -2391,8 +2395,9 @@ void Mobs::tickShots(const MobTick& in) {
             p.y += p.vy;
             p.z += p.vz;
             if (in.playerTargetable && length < 0.8) {
+                const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
                 if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
-                if (host_.effectPlayer) host_.effectPlayer("levitation", 200, 0);
+                if (host_.effectPlayer && !blocked) host_.effectPlayer("levitation", 200, 0);
                 if (host_.sound) host_.sound("entity.shulker_bullet.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
                 p.age = 100000;
             } else if (mobBlocks(level.block(fl(p.x), fl(p.y), fl(p.z)))) {
@@ -2488,8 +2493,9 @@ void Mobs::tickShots(const MobTick& in) {
             const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.3 &&
                              p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
             if (met) {
+                const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
                 if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.3f);
-                if (host_.effectPlayer && in.difficulty >= 2) host_.effectPlayer("wither", in.difficulty >= 3 ? 800 : 200, 1);
+                if (host_.effectPlayer && !blocked && in.difficulty >= 2) host_.effectPlayer("wither", in.difficulty >= 3 ? 800 : 200, 1);
             }
             if (met || hitBlock) {
                 if (host_.explode && in.mobGriefing) host_.explode(p.x, p.y, p.z, 1.0f);
@@ -2555,16 +2561,17 @@ void Mobs::tickShots(const MobTick& in) {
         if (in.playerTargetable && p.ownerId >= 0) {
             const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.2;
             if (std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.2 && p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.2) {
+                const bool blocked = host_.shieldBlocks && host_.shieldBlocks(p.x - p.vx, p.z - p.vz);
                 if (p.kind == Projectile::Kind::Arrow) {
                     const double speed = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
                     const float amount = static_cast<float>(std::ceil(speed * static_cast<double>(p.damage)));
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
                     p.age = 100000;  // (gone)
-                    if (host_.arrowEffects && !p.effects.empty()) host_.arrowEffects(p.effects);
+                    if (host_.arrowEffects && !blocked && !p.effects.empty()) host_.arrowEffects(p.effects);
                     if (host_.sound) host_.sound("entity.arrow.hit_player", in.player[0], in.player[1], in.player[2], 1.0f, 1.0f, true);
                 } else if (p.kind == Projectile::Kind::SmallFireball) {
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.2f);
-                    if (host_.burnPlayer) host_.burnPlayer(100);
+                    if (host_.burnPlayer && !blocked) host_.burnPlayer(100);
                     p.age = 100000;
                 } else {
                     hitBlock = true;  // a ghast's fireball goes off on the player

@@ -292,6 +292,9 @@ struct MobsHost {
     std::function<void(const std::string& event, double x, double y, double z, float volume, float pitch, bool hostile)> sound;
     std::function<void(float amount, double fromX, double fromZ, float knockback)> hurtPlayer;
     std::function<void(double x, double y, double z, float power)> explode;
+    // The player's shield is up towards a blow from (fromX, fromZ): asked before hurtPlayer, so what the blow would have left on them (poison,
+    // wither, hunger, fire) is left off too, as the game applies those only to a hit that got through.
+    std::function<bool(double fromX, double fromZ)> shieldBlocks;
     std::function<void(ItemStack stack, double x, double y, double z)> dropItem;
     // The experience a death or a birth pays, dropped at (x, y, z) as orbs the player has to walk into (ExperienceOrb.award), not paid
     // straight into the bar.

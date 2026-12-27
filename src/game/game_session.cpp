@@ -12,6 +12,7 @@
 #include "falcon/platform/sampling_profiler.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/light.hpp"
+#include "falcon/world/projectile_rules.hpp"
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/analog_output.hpp"
@@ -595,8 +596,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.explode = [this](double x, double y, double z, float power) {
                 if (physics_) physics_->explode(x, y, z, power);
             };
-            mobHost.arrowEffects = [this](const std::vector<MobEffectSpec>& effects) {
-                if (blockingWithShield()) return;  // (an arrow the shield turned gives nothing)
+            mobHost.shieldBlocks = [this](double fromX, double fromZ) { return blockingWithShield() && projectiles::shieldCovers(fromX, fromZ, player_.x, player_.z, player_.yaw); };
+            mobHost.arrowEffects = [this](const std::vector<MobEffectSpec>& effects) {  // (also a splash potion's, which no shield turns)
                 for (const MobEffectSpec& spec : effects) addEffect(spec.id, spec.duration, spec.amplifier, spec.showIcon);
             };
             // TargetBlock.onProjectileHit: an arrow (or a fireball) of the world's own came to a block, and a target block among them answers
