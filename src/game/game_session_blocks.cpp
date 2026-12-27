@@ -259,6 +259,9 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (redstone_ && !remote_ && !registry_->isAir(broken)) {
         redstone_->playerWillDestroy(x, y, z, inventory_.selectedItem().type().name == "shears");
     }
+    // (what a pot's sides are, read before the block and what it holds are gone: a shattered one drops them)
+    std::string sherds;
+    if (const BlockStorage* pot = storages_.find({x, y, z}); pot != nullptr && pot->kind == StorageKind::DecoratedPot) sherds = pot->sherds;
     // Level.destroyBlock: a waterlogged block leaves its water behind, not air.
     Block left = Block::Air;
     if (registry_->get(broken, "waterlogged") == "true") {
@@ -295,7 +298,14 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     const std::string& held = tool.isEmpty() ? std::string() : tool.type().name;
     if (registry_->type(broken).name == "decorated_pot" && enchantmentLevel(tool, "minecraft:silk_touch") == 0 &&
         (held.ends_with("_sword") || held.ends_with("_pickaxe") || held.ends_with("_axe") || held.ends_with("_shovel") || held.ends_with("_hoe") || held == "trident" || held == "mace")) {
-        popItem("brick", 4, x, y, z);
+        // (DecoratedPotBlock.getDrops of a cracked pot: the item of each side, a brick for one with no sherd)
+        int sides = 0;
+        for (std::size_t at = sherds.find("minecraft:"); at != std::string::npos && sides < 4; at = sherds.find("minecraft:", at + 10), ++sides) {
+            std::size_t end = at + 10;
+            while (end < sherds.size() && (std::isalnum(static_cast<unsigned char>(sherds[end])) != 0 || sherds[end] == '_')) ++end;
+            popItem(sherds.substr(at + 10, end - at - 10).c_str(), 1, x, y, z);
+        }
+        if (sides < 4) popItem("brick", 4 - sides, x, y, z);
         const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
         playWorldSound("block.decorated_pot.shatter", SoundSource::Blocks, 1.0f, 1.0f, &where);
     } else {
