@@ -297,6 +297,51 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     if (mobs_) mobs_->setPack(renderer_.iris());
     if (perspective_ != 0 || remote_) ensurePlayerBody();  // (F5 and the players of a server: made when first looked at)
     if (body_) body_->setPack(renderer_.iris());
+    // With a pack that draws the world, the hand goes in with the opaque things, before the deferred passes, as Iris draws it: drawn after
+    // them it was missing from depthtex1, and the pack's later passes took it for glass or water and drew the world through it.
+    const bool handWithWorld = renderer_.iris() != nullptr && renderer_.iris()->geometryActive();
+    const auto drawHand = [&] {
+        if (ready_ && perspective_ == 0 && !hudHidden_ && info_.gameType != 3 && !usingSpyglass_) {  // the hand (F1 hides it, and spectators have none; spyglass view hides hand)
+            HandFrame frame;
+            frame.width = framebufferWidth;
+            frame.height = framebufferHeight;
+            frame.partialTick = partialTick_;
+            frame.yaw = viewYaw();
+            frame.pitch = player_.pitch;
+            frame.player = {player_.x, player_.y, player_.z};
+            frame.spawn = spawn_;
+            frame.lastDeath = lastDeath_;
+            frame.dimension = dimension_;
+            frame.rightHanded = services_.options.mainHandRight;
+            frame.underwater = eyesInWater;
+            frame.sleeve = services_.options.modelParts[frame.rightHanded ? 3 : 2];  // right_sleeve, left_sleeve
+            frame.brightness = effectiveGamma();
+            frame.preserveDepth = services_.shaderActive && services_.shaderActive();
+            renderer_.lightAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)), frame.sky, frame.block);
+            frame.block = std::max(frame.block, carried);  // the hand holding the torch is lit by it
+            if (cam.bobX != 0.0f || cam.bobY != 0.0f || cam.bobRollDegrees != 0.0f || cam.bobPitchDegrees != 0.0f) {
+                frame.bob = bobTransform(cam.bobX, cam.bobY, cam.bobRollDegrees, cam.bobPitchDegrees);
+            }
+            // A filled map is drawn as the map itself in the hand, not as the flat parchment its item model is (ItemInHandRenderer
+            // takes a stack carrying a map_id out of the item's own model): the picture the world has filled in, which
+            // GameSession::mapTexture already keeps for the frame and the cartography window.
+            const ItemStack& mapHeld = inventory_.selectedItem();
+            const ItemStack& mapOff = inventory_.offhand();
+            if (!mapHeld.isEmpty() && mapHeld.type().name == "filled_map" && mapHeld.mapId >= 0) frame.mapMain = mapTexture(mapHeld.mapId);
+            if (!mapOff.isEmpty() && mapOff.type().name == "filled_map" && mapOff.mapId >= 0) frame.mapOff = mapTexture(mapOff.mapId);
+            if (usingItem_ && useDuration_ > 0) {
+                frame.useDuration = useDuration_;
+                frame.useRemaining = static_cast<float>(useTicksLeft_) - static_cast<float>(partialTick_) + 1.0f;
+                frame.useOffhand = usedOffhand_;
+            }
+            // The hand is at the camera, so fog never reaches it: it fades into the same colour and span as the world anyway, as the
+            // game's own shader fog does, rather than into black.
+            frame.fogRange = cameraFogRange;
+            frame.fogColor = cameraFogColor;
+            frame.envFog = renderer_.envFog();
+            hand_.render(renderer_, frame);
+        }
+    };
     // The game draws the entities after the solid and cutout terrain and before the translucent terrain: water then blends over a mob
     // that is in it instead of the mob being painted on top of the water (and through it, from outside).
     const auto drawEntities = [&] {
@@ -433,6 +478,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                                        heldItemProperties(true));
             }
         }
+        if (handWithWorld) drawHand();
     };
     renderer_.render(cam, framebufferWidth, framebufferHeight, renderDistance(), drawEntities);
     // The particles over the finished world and under the hand, where the game draws its ParticleEngine: the frame is drawn between the tick it is on and the
@@ -467,46 +513,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             modWorldDraw_.render(modFrame);
         }
     }
-    if (ready_ && perspective_ == 0 && !hudHidden_ && info_.gameType != 3 && !usingSpyglass_) {  // the hand (F1 hides it, and spectators have none; spyglass view hides hand)
-        HandFrame frame;
-        frame.width = framebufferWidth;
-        frame.height = framebufferHeight;
-        frame.partialTick = partialTick_;
-        frame.yaw = viewYaw();
-        frame.pitch = player_.pitch;
-        frame.player = {player_.x, player_.y, player_.z};
-        frame.spawn = spawn_;
-        frame.lastDeath = lastDeath_;
-        frame.dimension = dimension_;
-        frame.rightHanded = services_.options.mainHandRight;
-        frame.underwater = eyesInWater;
-        frame.sleeve = services_.options.modelParts[frame.rightHanded ? 3 : 2];  // right_sleeve, left_sleeve
-        frame.brightness = effectiveGamma();
-        frame.preserveDepth = services_.shaderActive && services_.shaderActive();
-        renderer_.lightAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)), frame.sky, frame.block);
-        frame.block = std::max(frame.block, carried);  // the hand holding the torch is lit by it
-        if (cam.bobX != 0.0f || cam.bobY != 0.0f || cam.bobRollDegrees != 0.0f || cam.bobPitchDegrees != 0.0f) {
-            frame.bob = bobTransform(cam.bobX, cam.bobY, cam.bobRollDegrees, cam.bobPitchDegrees);
-        }
-        // A filled map is drawn as the map itself in the hand, not as the flat parchment its item model is (ItemInHandRenderer
-        // takes a stack carrying a map_id out of the item's own model): the picture the world has filled in, which
-        // GameSession::mapTexture already keeps for the frame and the cartography window.
-        const ItemStack& mapHeld = inventory_.selectedItem();
-        const ItemStack& mapOff = inventory_.offhand();
-        if (!mapHeld.isEmpty() && mapHeld.type().name == "filled_map" && mapHeld.mapId >= 0) frame.mapMain = mapTexture(mapHeld.mapId);
-        if (!mapOff.isEmpty() && mapOff.type().name == "filled_map" && mapOff.mapId >= 0) frame.mapOff = mapTexture(mapOff.mapId);
-        if (usingItem_ && useDuration_ > 0) {
-            frame.useDuration = useDuration_;
-            frame.useRemaining = static_cast<float>(useTicksLeft_) - static_cast<float>(partialTick_) + 1.0f;
-            frame.useOffhand = usedOffhand_;
-        }
-        // The hand is at the camera, so fog never reaches it: it fades into the same colour and span as the world anyway, as the
-        // game's own shader fog does, rather than into black.
-        frame.fogRange = cameraFogRange;
-        frame.fogColor = cameraFogColor;
-        frame.envFog = renderer_.envFog();
-        hand_.render(renderer_, frame);
-    }
+    if (!handWithWorld) drawHand();
     renderer_.endFrame();
 }
 

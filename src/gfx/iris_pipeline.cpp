@@ -1605,6 +1605,7 @@ void IrisPipeline::printSceneStats(const char* when) {
 void IrisPipeline::runDeferred() {
     checkGl("runDeferred");
     endTiming(opaqueTiming_);
+    objectViewSet_ = false;  // (the hand was drawn with its own lens: what follows is the world's)
     if (!geometryActive() || width_ <= 0 || height_ <= 0) return;
     if (std::getenv("FALCON_IRIS_NOCHAIN") != nullptr) return;
     // Snapshot opaque-only depth into depthtex1 before translucent water writes to depthtex0.
@@ -1969,13 +1970,8 @@ void IrisPipeline::drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture
     ensureCloudVao();
     (void)moonSlot;
 
-    // Into view space: the sun's direction, the world's east-west line (the square's x axis) and the
-    // square's other axis, as the game's sky draws them.
-    const float* m = frame_.view.m.data();
-    const auto toView = [&m](float x, float y, float z) {
-        return std::array<float, 3>{m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z,
-                                    m[2] * x + m[6] * y + m[10] * z};
-    };
+    // In world directions about the camera, like the clouds: the program turns them by gbufferModelView itself. (Turned here as well, they
+    // were turned twice, and the sun swung about as the camera did.) The square's x axis is the world's +Z, across the sun's east-west path.
     const auto normalize = [](std::array<float, 3> v) {
         const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         if (l > 1e-5f) {
@@ -1985,8 +1981,8 @@ void IrisPipeline::drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture
         }
         return v;
     };
-    const std::array<float, 3> sun = normalize(toView(sunDir[0] / length, sunDir[1] / length, sunDir[2] / length));
-    const std::array<float, 3> across = normalize(std::array<float, 3>{m[8], m[9], m[10]});
+    const std::array<float, 3> sun = {sunDir[0] / length, sunDir[1] / length, sunDir[2] / length};
+    const std::array<float, 3> across = {0.0f, 0.0f, 1.0f};
     const std::array<float, 3> up = normalize(std::array<float, 3>{
         across[1] * sun[2] - across[2] * sun[1], across[2] * sun[0] - across[0] * sun[2],
         across[0] * sun[1] - across[1] * sun[0]});
