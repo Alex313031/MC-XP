@@ -392,6 +392,7 @@ void GameSession::digSurvival(double dt, bool fresh) {
         if (registry_->isAir(block) || pos[1] <= kMinY) return;
         if (digDelay_ > 0 && !fresh) return;
         digFace_ = target_->face;
+        if (teleportDragonEgg(pos[0], pos[1], pos[2])) return;  // (DragonEggBlock.attack: it is gone before the blow lands)
         if (remote_) remote_->sendDig(net::kActionStartDestroy, pos[0], pos[1], pos[2], digFace_);  // (also for a block that goes at once)
         if (perTick(block) >= 1.0f) {
             breakBlockAt(pos[0], pos[1], pos[2], true);

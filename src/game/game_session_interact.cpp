@@ -172,6 +172,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    if (handFree && teleportDragonEgg(x, y, z)) return true;
     if (useRespawnAnchor(stack, hit)) return true;
     if (washInCauldron(stack, hit)) return true;
     if (handFree && useShelf(stack, hit)) return true;

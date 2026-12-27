@@ -287,4 +287,23 @@ void GameSession::tickCampfire(BlockStorage& storage, const std::array<int, 3>& 
     }
 }
 
+// DragonEggBlock.teleport: up to a thousand tries for an empty cell within 16 across and 8 up or down.
+bool GameSession::teleportDragonEgg(int x, int y, int z) {
+    const Block egg = renderer_.level().block(x, y, z);
+    if (registry_->type(egg).name != "dragon_egg" || remote_) return false;
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        const int nx = x + randomInt(16) - randomInt(16), ny = y + randomInt(8) - randomInt(8), nz = z + randomInt(16) - randomInt(16);
+        if (ny < kMinY || ny >= kMaxY || !renderer_.level().isLoaded(nx, nz) || !registry_->isAir(renderer_.level().block(nx, ny, nz))) continue;
+        for (int i = 0; i < 128; ++i) {  // a trail of portal sparks between the two places
+            const double t = i / 127.0;
+            particles_.spawnNamed("portal", nx + (x - nx) * t + randomFloat(), ny + (y - ny) * t + randomFloat() - 0.5, nz + (z - nz) * t + randomFloat(),
+                                  (randomFloat() - 0.5f) * 0.2, (randomFloat() - 0.5f) * 0.2, (randomFloat() - 0.5f) * 0.2);
+        }
+        setBlock(x, y, z, Block::Air);
+        setBlock(nx, ny, nz, egg);
+        return true;
+    }
+    return false;
+}
+
 }  // namespace falcon
