@@ -989,6 +989,7 @@ void CommandRunner::summon() {
     const std::string entity = stripNamespace(arg("entity"));
     Pos at = find("pos") != nullptr ? position(arg("pos"), false) : Pos{s.player_.x, s.player_.y, s.player_.z, true};
     if (!at.ok) return;
+    if (std::abs(at.x) >= kWorldEdge * 1.5 || std::abs(at.z) >= kWorldEdge * 1.5 || std::abs(at.y) >= kWorldEdge) return fail(tr("commands.summon.invalidPosition"));
     const std::string nbt = arg("nbt");
     if (entity == "tnt") {
         if (!s.physics_ || !s.physics_->tntExplodes()) return fail("TNT cannot be summoned: the game rule tnt_explodes is off");
@@ -1022,6 +1023,7 @@ void CommandRunner::summon() {
         if (!item || *item == Item::Air) return fail("Unknown item '" + id + "'");
         s.itemEntities_.spawn(ItemStack(*item, count), at.x, at.y, at.z, 0.0, 0.0, 0.0, 10, s.randomFloat() * 6.2831855f);
     } else if (s.mobSim_ && mobSpecies(entity) != nullptr) {
+        if (s.difficulty_ == 0 && mobSpecies(entity)->kind == MobKind::Hostile) return fail(tr("commands.summon.failed.peaceful"));
         Mob* mob = s.mobSim_->spawn(entity, at.x, at.y, at.z, true);
         if (mob == nullptr) return fail(tr("commands.summon.failed"));
         mob->yaw = mob->yawo = s.randomFloat() * 360.0f - 180.0f;
