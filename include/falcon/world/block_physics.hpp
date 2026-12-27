@@ -182,6 +182,12 @@ private:
     void growBambooShoot(int x, int y, int z);
     void growBamboo(int x, int y, int z, Block b, int height);
     bool growClimber(int x, int y, int z, Block b);
+    // Bone meal on the blocks that are neither crops nor saplings (block_growth.cpp).
+    [[nodiscard]] bool canBoneMealOther(int x, int y, int z) const;
+    bool boneMealOther(int x, int y, int z);
+    bool placeDouble(int x, int y, int z, const char* name);
+    void boneMealGrass(int x, int y, int z);
+    void boneMealMoss(int x, int y, int z);
     [[nodiscard]] float cropGrowthSpeed(int x, int y, int z, int blockIndex) const;
     bool spreadVines_ = true;
     // SaplingBlock.growTree: the tree of that species, four to six logs and their leaves, if there is room (random_ticks.cpp).

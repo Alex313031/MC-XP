@@ -195,7 +195,7 @@ void BlockPhysics::decayLeaves(int x, int y, int z, Block b) {
 
 // BoneMealItem: the blocks a piece of bone meal works on. A crop (CropBlock) and nether wart grow a stage or more; a sapling
 // becomes its tree, if the light is right (SaplingBlock.isBonemealSuccess wants a bright cell above it). A stem ripens, and bamboo, kelp and the
-// hanging vines grow longer. Everything else -- grass, moss, mushrooms -- is not grown here, and a dispenser throws the bone meal out instead.
+// hanging vines grow longer. The rest (grass, moss and so on) is block_growth.cpp's; for anything else a dispenser throws the bone meal out instead.
 bool BlockPhysics::canBoneMeal(int x, int y, int z) const {
     const Block b = block(x, y, z);
     const BlockType& type = registry_.type(static_cast<int>(registry_.state(b).block));
@@ -221,7 +221,7 @@ bool BlockPhysics::canBoneMeal(int x, int y, int z) const {
         if (host_.light) host_.light(x, y + 1, z, skyLight, blockLight);
         return std::max(skyLight, blockLight) >= 9;
     }
-    return false;
+    return canBoneMealOther(x, y, z);
 }
 
 // BoneMealItem.applyBonemeal: one piece of bone meal goes on the block at (x, y, z). A crop takes two to five more of its
@@ -263,6 +263,7 @@ bool BlockPhysics::boneMeal(int x, int y, int z) {
         growSaplingTree(x, y, z, b);
         return true;
     }
+    if (boneMealOther(x, y, z)) return true;
     const int maxAge = maxOfProperty(type, "age");
     const int age = number("age");
     const int grown = name == "nether_wart" ? age + 1 : std::min(maxAge, age + 2 + nextInt(4));
