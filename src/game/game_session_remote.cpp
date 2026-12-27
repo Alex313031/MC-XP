@@ -1635,8 +1635,16 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
         title.push_back(TextSpan{"Balance", 0xFFFFFF, true});
         static const char* const kOwners[] = {"Steve_the_Builder", "Alex", "xX_Miner_Xx", "Notch", "jeb_"};
         for (int i = 0; i < 5; ++i) lines.push_back({StyledText{TextSpan{kOwners[i]}}, 1200 - i * 173});
+    } else if (remote_ == nullptr) {  // this world's own /scoreboard
+        const auto found = objectives_.find(sidebarObjective_);
+        if (sidebarObjective_.empty() || found == objectives_.end()) return;
+        title.push_back(TextSpan{found->second.display});
+        std::vector<std::pair<std::string, int>> scores(found->second.scores.begin(), found->second.scores.end());
+        std::stable_sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        if (scores.size() > 15) scores.resize(15);
+        for (const auto& [owner, value] : scores) lines.push_back({StyledText{TextSpan{owner}}, value});
     } else {
-        if (remote_ == nullptr || remote_->sidebarObjective().empty()) return;
+        if (remote_->sidebarObjective().empty()) return;
         const auto found = remote_->objectives().find(remote_->sidebarObjective());
         if (found == remote_->objectives().end() || found->second.display.empty()) return;
         title = found->second.display;

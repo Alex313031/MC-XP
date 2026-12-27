@@ -1537,7 +1537,6 @@ private:
     };
     std::map<std::string, Objective> objectives_;
     std::string sidebarObjective_;  // /scoreboard objectives setdisplay sidebar
-    void drawSidebar(GuiGraphics& g, int guiWidth, int guiHeight);
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)
