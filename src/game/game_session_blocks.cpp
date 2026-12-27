@@ -1200,6 +1200,8 @@ void GameSession::interact(double dt, bool active) {
                 placed = registry_->with(placed, "waterlogged", intoSource ? "true" : "false");
                 if (intoSource && !registry_->get(placed, "lit").empty()) placed = registry_->with(placed, "lit", "false");  // (CampfireBlock: the water has it out)
             }
+            // KelpBlock and SeagrassBlock.getStateForPlacement: only into a source of water.
+            if ((registry_->type(placed).name == "kelp" || registry_->type(placed).name == "seagrass") && !intoSource) return false;
             // BlockItem.canPlace: a plant needs its soil, and a tall one (DoubleHighBlockItem) the cell above free as well.
             const BlockSupport::Reader at = [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); };
             const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
