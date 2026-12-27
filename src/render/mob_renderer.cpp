@@ -352,6 +352,10 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
         const std::string tamePath = std::string("textures/entity/wolf/wolf_tame") + (baby ? "_baby" : "") + ".png";
         if (auto tameImage = readPicture(tamePath); tameImage && !tameImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*tameImage, FilterMode::Nearest);
     }
+    if (type == "wolf" || type == "cat") {  // WolfCollarLayer, CatCollarLayer
+        const std::string collarPath = "textures/entity/" + type + "/" + type + "_collar" + (baby ? "_baby" : "") + ".png";
+        if (auto image2 = readPicture(collarPath); image2 && !image2->empty()) entry.collarTexture = std::make_unique<Texture2D>(*image2, FilterMode::Nearest);
+    }
     if (type == "sheep") {  // the fleece: a second model with its own (grey) picture, which is coloured by the sheep's dye
         std::string woolError;
         const std::string woolPicture = baby ? "textures/entity/sheep/sheep_wool_baby.png" : "textures/entity/sheep/sheep_wool.png";
@@ -558,6 +562,10 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
     const Texture2D& skin = pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
     draw(vertices, skin, 1.0f, 1.0f, 1.0f);
+    if (pose.tamed && loaded.collarTexture) {  // the same model again with the collar's picture, in its dye
+        draw(vertices, *loaded.collarTexture, static_cast<float>((pose.collarColor >> 16) & 0xFFu) / 255.0f, static_cast<float>((pose.collarColor >> 8) & 0xFFu) / 255.0f,
+             static_cast<float>(pose.collarColor & 0xFFu) / 255.0f);
+    }
     // What it wears (HumanoidArmorLayer): each piece is the model's own armour layer in the body's pose, drawn with the picture of its material —
     // leather in the game's undyed brown with a plain overlay on top, as the player's is. A type whose model has no such layer simply wears nothing.
     for (std::size_t piece = 0; piece < 4; ++piece) {

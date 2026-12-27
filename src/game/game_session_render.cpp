@@ -140,6 +140,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.tamed = m.tamed;
         pose.sheared = m.sheared;
         pose.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
+        pose.collarColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.collarColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
         // What it wears: the item's name per armour slot, head first (the renderer draws them as the mob model's own armour layers).
         for (std::size_t piece = 0; piece < 4; ++piece) {
             const ItemStack& armor = m.equipment[static_cast<std::size_t>(kMobHead) + piece];
@@ -155,7 +156,11 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.light = entityLightColor(sky, block, effectiveGamma());
         pose.skyLight = sky;
         pose.blockLight = block;
-        mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog);
+        const ItemStack& held = m.equipment[kMobHand];
+        pose.mainHand = held.isEmpty() ? std::string() : held.type().name;
+        MobHands mobHands;
+        mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog, held.isEmpty() ? nullptr : &mobHands);
+        if (mobHands.valid) hand_.renderItemInHand(renderer_, viewProj, held, mobHands.right, false, sky, block);  // (ItemInHandLayer)
         // A mob that is on fire wears the game's flames (EntityRenderDispatcher draws them for every entity that is burning, whatever set it alight: the sun, lava or a blow).
         if (m.burn > 0 && !m.dead()) {
             mobs_->renderFlame(viewProj, camPos, pose.position, m.width, m.height, static_cast<long long>(playerAgeTicks_ + partialTick_), mobFogColor, mobFogRange, envFog);

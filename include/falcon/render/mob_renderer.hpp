@@ -46,13 +46,14 @@ struct MobPose {
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
     bool sheared = false;               // a shorn sheep has no fleece to draw
     std::uint32_t woolColor = 0xF9FFFE;  // the dye a sheep's fleece is tinted with (DyeColor's white until it is dyed)
+    std::uint32_t collarColor = 0xB02E26;  // a tamed wolf's or cat's collar (red until it is dyed)
     // A boat: how far each paddle has rowed (radians, AbstractBoat.getRowingTime), left then right; 0 for a paddle at rest.
     std::array<float, 2> paddleRowing{};
     // A boat that has just been hit rocks about its length by this many degrees (AbstractBoatRenderer's hurtTime shake).
     float boatShake = 0.0f;
     // What it wears, head, chest, legs, feet: the item's name ("iron_helmet"), "" for an empty slot. Drawn as the mob's own armour layers (the
     // game's "minecraft:<model>#helmet" ... in entity-models.json) in the body's pose, with the game's armour pictures
-    // (textures/entity/equipment/humanoid/iron). What it holds in its hand is **not** drawn: the mob renderer has no item-model path (docs/GAMEPLAY.md).
+    // (textures/entity/equipment/humanoid/iron). What it holds is mainHand, below.
     std::array<std::string, 4> armor;
     // What it holds in its main hand (the item's name, "" for nothing): a skeleton's bow, a zombie's sword, an armored stand's item. The renderer
     // reports where the main arm is (MobHands) and the caller draws the item there with HandRenderer::renderItemInHand.
@@ -132,7 +133,7 @@ private:
         std::optional<EntityPart> small;  // an armor stand's small model
         std::array<std::optional<EntityPart>, 4> armorLayers;  // head, chest, legs, feet: the model's own armour layers, read when first worn
         std::array<bool, 4> armorTried{};
-        std::unique_ptr<Texture2D> texture, woolTexture;
+        std::unique_ptr<Texture2D> texture, woolTexture, collarTexture;
         std::unique_ptr<Texture2D> tameTexture;  // a tamed wolf's own picture (its variant's tame asset)
         char kind = 's';
         float scale = 1.0f;

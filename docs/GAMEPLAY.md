@@ -41,8 +41,8 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 - **Evoker fangs** (`kMobFangs`, `Projectile::Kind::Fangs`): an evoker with its target between three and sixteen blocks in sight raises sixteen fangs out of the ground in a line towards
   them, 1.25 blocks apart and a tick later each; each one bites for six damage eight ticks after it comes up, and the evoker casts again three seconds later. It still swings at anything that
   comes close.
-- What is **not** done: a mob's weapon is not drawn (the armour is: the model's own `#helmet`/`#chestplate`/`#leggings`/`#boots` layers in the body's pose with the game's armour
-  pictures, but `MobRenderer` has no item-model path for the sword); a server's mobs wear nothing (their equipment is not read from its packets yet).
+- A mob's weapon is drawn in its hand and its armour as the model's own `#helmet`/`#chestplate`/`#leggings`/`#boots` layers in the body's pose with the game's armour
+  pictures; what they spawn with is rolled as `populateDefaultEquipmentSlots` does it (without enchantments). A server's mobs wear nothing.
 - Coming and going: animals appear with a chunk (one in ten chunks has a herd of four on its grass, once, remembered in the save), monsters appear in the dark (24 to 100 blocks from the player,
   light by the game's rule, the sky light less what the night takes away, a cap of 70, packs of the game's size), and fade away beyond 128 blocks or, slowly, beyond 32. `/summon` makes any of them;
   `/kill` removes them. They are saved with the world.
@@ -71,7 +71,7 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   the animal gives in. A tamed one keeps near the player (comes past ten blocks, is put beside them past twelve), sits down where it is when right-clicked with an empty hand, and a wolf wears the
   game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by an empty hand, one attempt in three: the game's bucking ride is **not** modelled, since the
   player cannot sit on an animal here, so the hand is the whole attempt. **Not done**: riding a tamed horse or llama, a llama's chest and its caravan, the wolf attacking what its owner hits,
-  and the collar: a cat's or a wolf's collar is dyed and saved but **not drawn** (its layer needs a cutout the mob shader does not have).
+  and nothing else. A tamed cat's or wolf's collar is drawn in its dye.
 - **Wool**: shears on a sheep give one to three wool of its colour and leave it shorn (a lamb has none); a dye colours it (`Color`), or the collar of a tamed wolf or cat. A shorn sheep grows its
   wool back after a while (Falcon's own 10 to 30 second timer) if it stands on grass, which it eats and turns to dirt (EatBlockGoal). The fleece is drawn with the dye's own colour.
 - An empty bucket still milks a cow (and a mooshroom) through the bucket's own code. Villagers breed by their beds in the game, which is not done here: only the food-based animals above.
