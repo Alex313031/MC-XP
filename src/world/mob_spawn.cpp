@@ -153,7 +153,7 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 if (id == "slime") {
                     // Slime.checkSlimeSpawnRules: the swamps' surface at night, or deep down in one chunk in ten.
                     const bool swamp = biome.ends_with("swamp") && gy > 50 && gy < 70 && block <= randomInt(8);
-                    const bool deep = gy < 40 && ((chunkOf(gx) * 341873128 ^ chunkOf(gz) * 132897987) % 10 == 0);
+                    const bool deep = gy < 40 && ((chunkOf(gx) * 341873128LL ^ chunkOf(gz) * 132897987LL) % 10 == 0);
                     if (!swamp && !deep) continue;
                 } else if (block > 0 || effective > randomInt(8)) {
                     continue;
@@ -303,7 +303,7 @@ void Mobs::naturalSpawning(const MobTick& in) {
         }
     }
     // Bats and the water's creatures, one category every few ticks.
-    if (tickCount_ % 8 == 1) {
+    if (tickCount_ % 8 == 1 && in.spawns != nullptr) {  // (only the biomes' data says where these live)
         constexpr SpawnCategory kOthers[5] = {SpawnCategory::Ambient, SpawnCategory::Axolotls, SpawnCategory::UndergroundWater, SpawnCategory::Water, SpawnCategory::WaterAmbient};
         (void)attempt(kOthers[(tickCount_ / 8) % 5]);
     }
