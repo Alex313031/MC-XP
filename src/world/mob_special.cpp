@@ -333,6 +333,49 @@ void vex(MobActs& a) {
     a.turnBody(yawTowards(x, z), 30.0f);
 }
 
+// WitherBoss: forms for eleven seconds and goes off, then hangs over the player and throws skulls from its three heads; hurt below half, it comes down.
+void wither(MobActs& a) {
+    Mob& m = a.m;
+    if (m.stateTicks > 0) {
+        m.variant = 1;
+        m.vx = m.vy = m.vz = 0.0;
+        if (m.age % 10 == 0) m.health = std::min(m.healthValue(), m.health + 10.0f);
+        if (m.stateTicks == 1) {  // (still untouchable while its own blast goes)
+            a.explode(7.0f);
+            a.sound("entity.wither.spawn", 4.0f, 1.0f);
+        }
+        if (--m.stateTicks == 0) m.variant = 0;
+        return;
+    }
+    m.variant = 0;
+    if (m.age % 20 == 0) m.health = std::min(m.healthValue(), m.health + 1.0f);
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 40.0 * 40.0;
+    m.target = hunting ? 1 : 0;
+    const bool low = m.health <= m.healthValue() * 0.5f;
+    if (!hunting) {
+        m.vy += 0.002;
+        return;
+    }
+    a.turnBody(yawTowards(a.dx, a.dz), 20.0f);
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    const double horizontal = std::sqrt(a.dx * a.dx + a.dz * a.dz);
+    if (horizontal > 9.0) {
+        m.vx += a.dx / horizontal * 0.03;
+        m.vz += a.dz / horizontal * 0.03;
+    }
+    const double want = a.in.player[1] + (low ? 0.5 : 5.0);
+    m.vy += std::clamp(want - m.y, -1.0, 1.0) * 0.02;
+    if (--m.shootCooldown <= 0) {
+        m.shootCooldown = 20 + a.randomInt(20);
+        const double side = static_cast<double>(a.randomInt(3) - 1) * 1.3, yaw = static_cast<double>(m.yaw / kDegrees);
+        const double x = m.x + std::cos(yaw) * side, y = m.y + 3.0, z = m.z + std::sin(yaw) * side;
+        const double tx = a.in.player[0] - x, ty = a.in.playerEyeY - y, tz = a.in.player[2] - z;
+        const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
+        a.mobs.shoot(Projectile::Kind::WitherSkull, x, y, z, tx / length * 0.8, ty / length * 0.8, tz / length * 0.8, 8.0f, m.id);
+        a.sound("entity.wither.shoot", 3.0f, 1.0f);
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -358,6 +401,10 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "wither") {
+        wither(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "vex") {
         vex(a);
         return true;

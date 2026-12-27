@@ -13,6 +13,7 @@
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/water_fog.hpp"
+#include "falcon/world/wither_summon.hpp"
 #include "falcon/worldgen/underground.hpp"
 
 #include <algorithm>
@@ -1179,6 +1180,17 @@ void GameSession::interact(double dt, bool active) {
             }
             if (bed) renderer_.setBlock(bedHead[0], bedHead[1], bedHead[2], registry_->with(placed, "part", "head"));  // (before the foot, so it finds it)
             setBlock(place[0], place[1], place[2], placed);
+            if (!remote_ && mobSim_ && difficulty_ > 0 && registry_->type(placed).name.starts_with("wither_skeleton")) {  // (a skull may complete a wither)
+                WitherPattern pattern;
+                if (findWitherPattern(renderer_.level(), place[0], place[1], place[2], pattern)) {
+                    for (const std::array<int, 3>& cell : pattern.cells) setBlock(cell[0], cell[1], cell[2], Block::Air);
+                    if (Mob* wither = mobSim_->spawn("wither", pattern.x, pattern.y, pattern.z, true); wither != nullptr) {
+                        wither->yaw = wither->yawo = pattern.yaw;
+                        wither->stateTicks = 220;  // (WitherBoss.makeInvulnerable)
+                        wither->health = wither->healthValue() / 3.0f;
+                    }
+                }
+            }
             if (!remote_ && isRail(*registry_, placed)) {
                 connectRail(*registry_, place[0], place[1], place[2], at, [this](int bx, int by, int bz, Block b) { setBlock(bx, by, bz, b); },
                             redstone_ && redstone_->hasNeighborSignal(place[0], place[1], place[2]), true);

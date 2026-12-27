@@ -525,6 +525,7 @@ add_library(falcon_core
     src/world/villager_breeding.cpp
     src/world/mob_spawn.cpp
     src/world/mob_special.cpp
+    src/world/wither_summon.cpp
     src/world/random_ticks.cpp
     src/world/plant_ticks.cpp
     src/world/block_growth.cpp

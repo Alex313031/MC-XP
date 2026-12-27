@@ -45,6 +45,11 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         const float flap = std::cos(age * 1.2f) * 0.35f;
         turn("right_wing", 1, flap);
         turn("left_wing", 1, -flap);
+    } else if (type == "wither") {  // WitherBossModel: the middle head looks, the other two nod
+        turn("center_head", 1, pose.headYaw * 0.017453293f);
+        turn("center_head", 0, pose.headPitch * 0.017453293f);
+        turn("left_head", 0, std::sin(age * 0.05f) * 0.2f);
+        turn("right_head", 0, std::cos(age * 0.05f) * 0.2f);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }

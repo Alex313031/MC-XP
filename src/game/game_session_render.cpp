@@ -194,12 +194,13 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
             if (p.stuck == 0) mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
-        } else if (p.kind == Projectile::Kind::ShulkerBullet) {
+        } else if (p.kind == Projectile::Kind::ShulkerBullet || p.kind == Projectile::Kind::WitherSkull) {
             MobPose pose;
+            pose.bodyYaw = static_cast<float>(std::atan2(-p.vx, p.vz) * 180.0 / 3.14159265358979);
             pose.position = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
             pose.ageTicks = static_cast<double>(p.age) + partialTick_;
             pose.light = entityLightColor(15, 15, effectiveGamma());
-            mobs_->render(viewProj, camPos, "shulker_bullet", pose, mobFogColor, mobFogRange, envFog);
+            mobs_->render(viewProj, camPos, p.kind == Projectile::Kind::WitherSkull ? "wither_skull" : "shulker_bullet", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind == Projectile::Kind::Fangs) {  // an evoker's fang, standing where it was raised (it does not move)
             MobPose pose;
             pose.position = {p.x, p.y, p.z};

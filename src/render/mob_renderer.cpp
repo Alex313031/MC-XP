@@ -97,6 +97,8 @@ constexpr MobSpec kMobs[] = {
     {"tadpole", "tadpole", "tadpole/tadpole", 's', 1.0f, 0.4f, 0.3f},
     {"axolotl", "axolotl", "axolotl/axolotl_lucy", 's', 1.0f, 0.75f, 0.42f},
     {"frog", "frog", "frog/frog_temperate", 's', 1.0f, 0.5f, 0.5f},
+    {"wither", "wither", "wither/wither", 's', 1.0f, 0.9f, 3.5f},
+    {"wither_skull", "wither_skull", "wither/wither", 'A', 1.0f, 0.3125f, 0.3125f},
     {"vex", "vex", "illager/vex", 's', 1.0f, 0.4f, 0.8f},
     {"shulker", "shulker", "shulker/shulker", 's', 1.0f, 1.0f, 1.0f},
     {"shulker_bullet", "shulker_bullet", "shulker/spark", 'A', 1.0f, 0.3125f, 0.3125f},
@@ -157,6 +159,7 @@ std::string variantPicture(const std::string& type, int variant, const char* usu
         static const char* const kColours[5] = {"lucy", "wild", "gold", "cyan", "blue"};
         return std::string("axolotl/axolotl_") + kColours[std::clamp(variant, 0, 4)];
     }
+    if (type == "wither" && variant == 1) return "wither/wither_invulnerable";
     if (type == "vex" && variant == 1) return "illager/vex_charging";
     if (type == "frog") return variant == 1 ? "frog/frog_warm" : variant == 2 ? "frog/frog_cold" : usual;
     return usual;

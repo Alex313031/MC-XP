@@ -80,6 +80,7 @@ const std::vector<MobSpecies>& makeSpecies() {
          {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.5f}, {"prismarine_crystals", 1, 1, 0.33f}, {"wet_sponge", 1, 1, 1.0f}}}},
         {"shulker", MobKind::Hostile, 30.0f, 0.0f, 4.0f, 16.0f, kMobRooted, 5, {{{"shulker_shell", 1, 1, 0.5f}}}},
         {"vex", MobKind::Hostile, 14.0f, 0.3f, 4.0f, 16.0f, kMobFlies | kMobNoClip | kMobNoFallDamage, 3, {{}}},
+        {"wither", MobKind::Hostile, 300.0f, 0.6f, 8.0f, 40.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage, 50, {{{"nether_star", 1, 1, 1.0f}}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -423,7 +424,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.yaw = m.yawo = random() * 360.0f - 180.0f;
     m.health = species->health;
     rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
-    m.persistent = persistent || type == "elder_guardian";  // (Guardian family: an elder never goes away)
+    m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither";  // (the ones that never go away)
     m.ambientTimer = -randomInt(80);
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
@@ -528,6 +529,10 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         worn.toughness += m->mount.bodyArmor.type().armorToughness;
     }
     if ((m->species->traits & kMobRooted) != 0 && m->action <= 0.0f) worn.points += 20.0f;  // (a closed shulker: Shulker's covered armour modifier)
+    if (std::string_view(m->species->id) == "wither") {
+        if (m->stateTicks > 0) return false;  // (WitherBoss: nothing hurts it while it forms)
+        worn.points += 4.0f;
+    }
     float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn);
     if (applied <= 0.0f) return false;
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
@@ -873,6 +878,9 @@ struct MobBrain final : MobActs {
     }
     void particle(const char* name, double x, double y, double z) override {
         if (mobs.host_.particle) mobs.host_.particle(name, x, y, z, 0.0, 0.0, 0.0);
+    }
+    void explode(float power) override {
+        if (mobs.host_.explode && in.mobGriefing) mobs.host_.explode(m.x, m.y + static_cast<double>(m.height) * 0.5, m.z, power);
     }
     void drop(const char* item, int count) override {
         const auto found = itemRegistry().find(item);
@@ -2213,6 +2221,21 @@ void Mobs::tickShots(const MobTick& in) {
             const double ax = std::fabs(p.vx), ay = std::fabs(p.vy), az = std::fabs(p.vz);
             const int face = ax >= ay && ax >= az ? (p.vx > 0.0 ? 1 : 0) : ay >= az ? (p.vy > 0.0 ? 3 : 2) : (p.vz > 0.0 ? 5 : 4);
             host_.projectileHitBlock(hitX, hitY, hitZ, face, p.x, p.y, p.z, p.kind == Projectile::Kind::Arrow);
+        }
+        if (p.kind == Projectile::Kind::WitherSkull) {
+            // WitherSkull.onHit: eight damage and Wither II, and a small blast where it lands.
+            const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
+            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.3 &&
+                             p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
+            if (met) {
+                if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.3f);
+                if (host_.effectPlayer && in.difficulty >= 2) host_.effectPlayer("wither", in.difficulty >= 3 ? 800 : 200, 1);
+            }
+            if (met || hitBlock) {
+                if (host_.explode && in.mobGriefing) host_.explode(p.x, p.y, p.z, 1.0f);
+                p.age = 100000;
+            }
+            continue;
         }
         // The player's own arrow (projectiles::kPlayerOwner, a negative id): what it meets is a mob, and the blow counts as the player's
         // (Mobs::hurt's byPlayer, so a kill drops its loot and pays its experience exactly as a blow by hand does). A piercing arrow goes
