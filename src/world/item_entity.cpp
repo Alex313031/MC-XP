@@ -187,20 +187,6 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         } else if (e.fireTicks > 0) {
             --e.fireTicks;
         }
-        // CactusBlock.entityInside: a dropped item does not survive the spines. They stand a sixteenth inside their cell, so an item
-        // resting against one, or on top of it, is still outside: the box is tried a little wider and lower than it is.
-        bool pricked = false;
-        const Aabb box = e.box();
-        const int cy = blockFloor(e.y - 0.07);
-        for (int cx = blockFloor(box.minX - 0.07); cx <= blockFloor(box.maxX + 0.07); ++cx) {
-            for (int cz = blockFloor(box.minZ - 0.07); cz <= blockFloor(box.maxZ + 0.07); ++cz) {
-                pricked = pricked || registry.type(level.block(cx, cy, cz)).name == "cactus" || registry.type(level.block(cx, blockFloor(e.y + 0.1), cz)).name == "cactus";
-            }
-        }
-        if (pricked) {
-            e.stack = ItemStack();
-            continue;
-        }
         if (cellName == "bubble_column") {  // Entity.onInsideBubbleColumn (and onAboveBubbleColumn at its top): a whirlpool drags, soul sand lifts
             const bool top = registry.isAir(level.block(blockFloor(e.x), blockFloor(e.y + 0.1) + 1, blockFloor(e.z)));
             if (registry.get(cell, "drag") == "true") e.vy = std::max(top ? -0.9 : -0.3, e.vy - 0.03);
@@ -218,10 +204,6 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
             e.vy -= 0.04;  // gravity
         }
         pushByWater(level, registry, e);
-        // BubbleColumnBlock.entityInside: an upward column (soul sand) carries it up, a whirlpool (magma) pulls it down.
-        if (const Block at = level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z)); registry.type(at).name == "bubble_column") {
-            e.vy = registry.get(at, "drag") == "true" ? std::max(-0.3, e.vy - 0.03) : std::min(0.7, e.vy + 0.06);
-        }
         // Stuck inside a block (one was placed on it): the game pushes it to the nearest free space, here it is lifted out.
         if (aabbCollides(level, e.box().deflated(1.0E-7))) {
             pushToOpenSpace(level, e);
