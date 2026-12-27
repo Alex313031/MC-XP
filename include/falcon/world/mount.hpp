@@ -8,6 +8,7 @@
 
 namespace falcon {
 
+class Level;
 struct Mob;
 
 struct MountState {
@@ -20,6 +21,7 @@ struct MountState {
     float ahead = 0.0f;
     float riderYaw = 0.0f, riderPitch = 0.0f;
     float jumpPending = 0.0f;   // AbstractHorse.playerJumpPendingScale: the jump asked for and not yet made, 0..1
+    bool cold = false;          // Strider.isSuffocating: out of its lava it shivers and slows
     int boostTime = 0, boostTotal = 0;  // ItemBasedSteering: a pig's or a strider's burst of speed; no boost while the total is 0
     float landedFall = 0.0f;    // how far the fall that has just ended was, for the rider to take their share of; 0 when none
 };
@@ -44,6 +46,10 @@ struct MountState {
 bool startBoost(MountState& mount, float draw);
 // ItemBasedSteering.boostFactor: the burst rises and falls as a half wave, up to 2.15 times the speed.
 [[nodiscard]] float boostFactor(const MountState& mount);
+// Strider.floatStrider and canStandOnFluid: whether it stands on a lava surface this tick (so it walks there as on ground), and after it has
+// moved, keeping it on top of the lava (or rising through it).
+[[nodiscard]] bool striderStands(const Level& level, const Mob& m);
+void striderFloat(const Level& level, Mob& m);
 // What the animal does this tick under a rider who has the reins (tickRidden): it faces where they look.
 void steerMount(Mob& m);
 // The step_height attribute: a block for horses and striders, the usual 0.6 for anything else.

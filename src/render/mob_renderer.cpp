@@ -353,6 +353,10 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
         const std::string tamePath = std::string("textures/entity/wolf/wolf_tame") + (baby ? "_baby" : "") + ".png";
         if (auto tameImage = readPicture(tamePath); tameImage && !tameImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*tameImage, FilterMode::Nearest);
     }
+    if (type == "strider") {  // StriderRenderer.getTextureLocation: the cold one
+        const std::string coldPath = std::string("textures/entity/strider/strider_cold") + (baby ? "_baby" : "") + ".png";
+        if (auto coldImage = readPicture(coldPath); coldImage && !coldImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*coldImage, FilterMode::Nearest);
+    }
     if (type == "wolf" || type == "cat") {  // WolfCollarLayer, CatCollarLayer
         const std::string collarPath = "textures/entity/" + type + "/" + type + "_collar" + (baby ? "_baby" : "") + ".png";
         if (auto image2 = readPicture(collarPath); image2 && !image2->empty()) entry.collarTexture = std::make_unique<Texture2D>(*image2, FilterMode::Nearest);

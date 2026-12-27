@@ -1839,7 +1839,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vz *= 0.8;
             m.vy = m.vy * 0.8 - 0.02;
             m.fallDistance = 0.0;
-        } else if (m.inLava) {
+        } else if (m.inLava && !striderStands(level, m)) {
             if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             m.vx *= 0.5;
@@ -1873,6 +1873,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vx *= friction;
             m.vz *= friction;
         }
+        striderFloat(level, m);
         // (A path the mob cannot walk — a wall it did not know about — is given up in follow(), as PathNavigation.doStuckDetection does.)
     }
 

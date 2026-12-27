@@ -1,5 +1,6 @@
 #include "falcon/world/mount.hpp"
 
+#include "falcon/world/block_registry.hpp"
 #include "falcon/world/mob.hpp"
 
 #include <algorithm>
@@ -13,7 +14,35 @@ constexpr double kMinSpeed = 0.1125, kMaxSpeed = 0.3375;  // generateSpeed: (0.4
 constexpr double kMinJump = 0.4, kMaxJump = 1.0;          // generateJumpStrength: 0.4 + 3 x [0,0.2)
 constexpr float kChestedSpeed = 0.175f, kChestedJump = 0.5f;  // AbstractChestedHorse.createBaseChestedHorseAttributes
 
+constexpr double kLavaSurface = 0.5;  // LiquidBlock's stable shape, what a strider's feet rest on
+
+bool lavaAt(const Level& level, int x, int y, int z) { return blockRegistry().state(level.block(x, y, z)).has(kStateLava); }
+
 }  // namespace
+
+bool striderStands(const Level& level, const Mob& m) {
+    if (std::string_view(m.species->id) != "strider") return false;
+    const int x = static_cast<int>(std::floor(m.x)), y = static_cast<int>(std::floor(m.y)), z = static_cast<int>(std::floor(m.z));
+    return lavaAt(level, x, y, z) && !lavaAt(level, x, y + 1, z) && m.y >= y + kLavaSurface - 1.0e-6;
+}
+
+void striderFloat(const Level& level, Mob& m) {
+    if (std::string_view(m.species->id) != "strider" || m.dead()) return;
+    const int x = static_cast<int>(std::floor(m.x)), y = static_cast<int>(std::floor(m.y)), z = static_cast<int>(std::floor(m.z));
+    const bool here = lavaAt(level, x, y, z);
+    m.mount.cold = !here && !lavaAt(level, x, y - 1, z);
+    if (!here) return;
+    if (lavaAt(level, x, y + 1, z)) {
+        m.vy = std::max(m.vy, 0.0) + 0.05;  // under the surface: up it comes
+    } else if (m.y < y + kLavaSurface + 0.1) {
+        m.y = std::max(m.y, y + kLavaSurface);
+        if (m.y <= y + kLavaSurface + 1.0e-6) {
+            m.vy = 0.0;
+            m.onGround = true;
+            m.fallDistance = 0.0;
+        }
+    }
+}
 
 bool isHorseKind(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "llama"; }
 
@@ -53,7 +82,7 @@ void steerMount(Mob& m) {
     if (species == "pig" || species == "strider") {
         m.mount.ahead = 1.0f;
         m.mount.sideways = 0.0f;
-        m.moveSpeed = boostFactor(m.mount) * (species == "pig" ? 0.225f : 0.55f * 0.175f / m.species->speed);
+        m.moveSpeed = boostFactor(m.mount) * (species == "pig" ? 0.225f : (m.mount.cold ? 0.35f : 0.55f) * 0.175f / m.species->speed);
     }
 }
 
