@@ -369,6 +369,14 @@ Not done: frogspawn (there is no tadpole), the large shapes are approximations (
   eight ticks drawn, lightning rods, the humidity (`downfall`) of a biome shortening a fire's life, and the charged creeper a bolt leaves behind. The snowline is the base
   temperature: the `frozen` temperature modifier of a few biomes is not applied (it only lowers it further, so it never changes rain into snow).
 
+## Commands
+
+* The text is parsed with the game's own command tree; `game/game_commands*.cpp` runs it. Target selectors, `~` and `^` coordinates, `/execute` (including `store`, `if` and `on`),
+  scoreboards, teams, `/data`, functions and function tags from data packs, `/schedule`, `/worldborder` and clickable `tellraw` text work in singleplayer.
+  Tags, objectives, teams, boss bars, command storage, schedules, the border and a chosen spawn point are kept in the world's `falcon_commands.json`.
+* Not done: `/compute`, `/dialog`, `/fillbiome`, `/forceload`, `/place`, `/waypoint`, the server's own administration commands, the drawn wall of the world border,
+  and the `predicate=` selector option.
+
 ## Advancements, Statistics and World Options (the Game Menu)
 
 All three are in the Game Menu (Escape) and work.
