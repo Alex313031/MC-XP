@@ -281,6 +281,13 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (!survival || remote_ || !gameRuleOn("block_drops")) return;  // (on a server the loot is the server's)
     const ItemStack tool = inventory_.selectedItem();
     collectDrop(broken, x, y, z, tool, !mining_ || mining_->correctForDrops(tool, broken));
+    // IceBlock.playerDestroy: ice dug without silk touch leaves water, where something is under it to hold it (and not in the Nether).
+    if (registry_->type(broken).name == "ice" && dimension_ != 1 && enchantmentLevel(tool, "minecraft:silk_touch") == 0) {
+        const StateInfo& below = registry_->state(renderer_.level().block(x, y - 1, z));
+        if (below.has(kStateFullCollision) || below.has(kStateOpaqueCube) || below.has(kStateLiquid)) {
+            if (const auto water = registry_->find("water")) setBlock(x, y, z, *water);
+        }
+    }
     // A tool wears by one use (more for some) from a block that was not instant to dig.
     if (!tool.isEmpty() && tool.type().isTool && registry_->state(broken).hardness != 0.0f) damageHeldTool(tool.type().toolDamagePerBlock);
 }
