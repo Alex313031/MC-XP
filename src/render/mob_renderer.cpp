@@ -74,6 +74,7 @@ constexpr MobSpec kMobs[] = {
     {"sniffer", "sniffer", "sniffer/sniffer", 's', 1.0f, 1.9f, 1.75f},
     {"allay", "allay", "allay/allay", 's', 1.0f, 0.35f, 0.6f},
     {"breeze", "breeze", "breeze/breeze", 's', 1.0f, 0.6f, 1.77f},
+    {"creaking", "creaking", "creaking/creaking", 'b', 1.0f, 0.9f, 2.7f},
     {"donkey", "donkey", "horse/donkey", 'q', 1.0f, 1.3964844f, 1.5f},
     {"mule", "mule", "horse/mule", 'q', 1.0f, 1.3964844f, 1.6f},
     {"goat", "goat", "goat/goat", 'q', 1.0f, 0.9f, 1.3f},

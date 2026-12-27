@@ -580,6 +580,39 @@ void breeze(MobActs& a) {
     }
 }
 
+// Creaking: it only moves while the player is not looking at it (Creaking.checkCanMove), and strikes when it gets there.
+void creaking(MobActs& a) {
+    Mob& m = a.m;
+    if (m.attackCooldown > 0) --m.attackCooldown;
+    const double range = static_cast<double>(m.species->follow);
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < range * range && (m.target != 0 || a.canSeePlayer());
+    m.target = hunting ? 1 : 0;
+    if (!hunting) {
+        a.wander();
+        return;
+    }
+    const double x = m.x - a.in.player[0], y = m.y + 1.5 - a.in.playerEyeY, z = m.z - a.in.player[2];
+    const double length = std::max(1.0e-6, std::sqrt(x * x + y * y + z * z));
+    const double yaw = static_cast<double>(a.in.playerYaw / kDegrees), pitch = static_cast<double>(a.in.playerPitch / kDegrees);
+    const double dot = (-std::sin(yaw) * std::cos(pitch) * x - std::sin(pitch) * y + std::cos(yaw) * std::cos(pitch) * z) / length;
+    const bool watched = dot > 0.5 && length < 24.0 && a.canSeePlayer();
+    if (watched) {
+        if (m.action == 0.0f) a.sound("entity.creaking.freeze", 1.0f, 1.0f);
+        m.action = 1.0f;
+        a.stop();
+        return;
+    }
+    if (m.action != 0.0f) a.sound("entity.creaking.unfreeze", 1.0f, 1.0f);
+    m.action = 0.0f;
+    a.walkTo(a.in.player[0], a.in.player[1], a.in.player[2], 1.0f);
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    if (a.distSq < 4.0 && m.attackCooldown <= 0) {
+        m.attackCooldown = 40;
+        a.hurtPlayer(m.species->attack, 0.4f);
+        a.sound("entity.creaking.attack", 1.0f, 1.0f);
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -605,6 +638,10 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "creaking") {
+        creaking(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "breeze") {
         breeze(a);
         return true;
