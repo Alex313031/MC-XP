@@ -25,13 +25,14 @@ namespace {
 // Item.getUseDuration and Item.getUseAnimation, for the items whose use is not a meal. A bow, a crossbow, a trident and a shield are
 // held for as long as the key is (projectiles::kLongUseTicks): what matters is the charge the use has gathered, which the hand pose and
 // the shot read from useTicksLeft_. Everything else that can be used takes its consumable's time (a meal, a potion, milk).
-enum class UseKind : std::uint8_t { None, Consume, Draw, Dump };
+enum class UseKind : std::uint8_t { None, Consume, Draw, Dump, Brush };
 
 UseKind useKindOf(const ItemType& type) {
     if (type.consumable) return UseKind::Consume;
     const std::string& name = type.name;
     if (name == "bow" || name == "crossbow" || name == "trident" || name == "shield") return UseKind::Draw;
     if (name == "bundle" || name.ends_with("_bundle")) return UseKind::Dump;
+    if (name == "brush") return UseKind::Brush;
     return UseKind::None;
 }
 
@@ -57,7 +58,7 @@ void GameSession::startUsingItem(bool offhand) {
     if (type.name == "shield" && shieldDisabled_ > 0) return;
     if (coolingDown(type.name)) return;  // (MultiPlayerGameMode.useItem answers PASS for an item that is cooling down)
     const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1)
-                      : kind == UseKind::Dump  ? 200  // (BundleItem.getUseDuration)
+                      : kind == UseKind::Dump || kind == UseKind::Brush ? 200  // (BundleItem and BrushItem.getUseDuration)
                                                : projectiles::kLongUseTicks;
     usedSlot_ = offhand ? Inventory::kOffhand : inventory_.selected;
     usedOffhand_ = offhand;
@@ -159,6 +160,10 @@ void GameSession::tickUsingItem() {
     const ItemType& type = held.type();
     if (useKindOf(type) == UseKind::None) {
         stopUsingItem();
+        return;
+    }
+    if (useKindOf(type) == UseKind::Brush) {
+        tickBrush(held);
         return;
     }
     // BundleItem.onUseTick: a stack at once, then after half a second one every other tick.

@@ -892,6 +892,12 @@ void GameSession::interact(double dt, bool active) {
                 return;
             }
         }
+        // BrushItem.useOn: a brush held against a suspicious block brushes it.
+        if (!usingItem_ && useStack.type().name == "brush" && brushable()) {
+            startUsingItem(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
         // BundleItem.use: holding the key throws out what the bundle holds, a stack at a time.
         if (!usingItem_ && bundle::isBundle(useStack) && !useStack.contents.empty()) {
             startUsingItem(useOffHand);

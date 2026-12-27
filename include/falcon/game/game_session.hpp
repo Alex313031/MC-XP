@@ -1084,6 +1084,10 @@ private:
     };
     std::vector<LocalTrident> tridents_;
     void renderPlayerTridents(const std::array<double, 3>& camPos);
+    [[nodiscard]] bool brushable() const;  // the block aimed at is one a brush wears away (game_session_brush.cpp)
+    void tickBrush(ItemStack& brush);
+    std::array<int, 3> brushAt_{};
+    int brushStrokes_ = 0;
     void explodeRocket(const ItemStack& stack, double x, double y, double z);  // a rocket with stars at the end of its life
 
     // ---- paintings and item frames hung on blocks of a world of this computer (game_session_hanging.cpp) ----
