@@ -229,6 +229,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName.size() >= 5 && blockName.compare(blockName.size() - 5, 5, "torch") == 0) out->torchKind_[i] = blockName.find("wall_torch") != std::string::npos ? 2 : 1;
         if (blockName.find("_bars") != std::string::npos) out->joins_[i] = Join::Bars;  // iron and copper bars: their four sides follow what they meet
         if (nameEnds(blockName, "_stairs")) out->joins_[i] = Join::Stairs;
+        if (nameEnds(blockName, "_fence")) out->joins_[i] = Join::Fence;
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
             if (p.name == "part" && std::find(p.values.begin(), p.values.end(), "head") != p.values.end()) out->partProperty_[i] = 1;
@@ -407,7 +408,7 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
         if (lower && rule_[index] != Rule::None && !canSurvive(block, x, y, z, at, light)) return commonBlocks().air;
         return block;
     }
-    if (joins_[index] == Join::Bars) return connectedState(block, x, y, z, at);  // a bar's sides follow what is beside it now
+    if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (snowLayer_[index] != 0) {
         // SnowLayerBlock.canSurvive: the cell below must not be in cannot_support_snow_layer, and must be in support_override_snow_layer, have a
@@ -444,6 +445,25 @@ bool BlockSupport::isSupport(Block block) const {
         if (const ModBlockBehaviour* mod = behaviours_->modBlock(static_cast<int>(index)); mod != nullptr) return mod->supportsAttachments;
     }
     return registry_->state(block).has(kStateFullCollision);
+}
+
+bool BlockSupport::reaches(Join self, Block selfBlock, Block other, int dx, int dz) const {
+    const std::size_t o = static_cast<std::size_t>(registry_->state(other).block);
+    const Join theirs = o < joins_.size() ? joins_[o] : Join::None;
+    const std::string& name = registry_->type(static_cast<int>(o)).name;
+    // FenceBlock.isSameFence: wooden fences join wooden ones, nether brick joins only its own.
+    if (self == Join::Fence && theirs == Join::Fence) {
+        return (registry_->type(selfBlock).name == "nether_brick_fence") == (name == "nether_brick_fence");
+    }
+    if (self == Join::Bars && theirs == Join::Bars) return true;
+    // Block.isExceptionForConnection: these are solid but nothing reaches for them.
+    (void)dx;
+    (void)dz;
+    if (nameEnds(name, "_leaves") || nameEnds(name, "shulker_box") || name == "barrier" || name == "melon" || name == "pumpkin" || name == "carved_pumpkin" ||
+        name == "jack_o_lantern") {
+        return false;
+    }
+    return isSupport(other);
 }
 
 Block BlockSupport::stairsShaped(Block block, int x, int y, int z, const Reader& at) const {
@@ -489,17 +509,15 @@ Block BlockSupport::stairsShaped(Block block, int x, int y, int z, const Reader&
 // bars, whose model is exactly these four sides.)
 Block BlockSupport::connectedState(Block block, int x, int y, int z, const Reader& at) const {
     const std::size_t index = static_cast<std::size_t>(registry_->state(block).block);
-    if (index >= joins_.size() || joins_[index] != Join::Bars) return block;
+    if (index >= joins_.size() || (joins_[index] != Join::Bars && joins_[index] != Join::Fence)) return block;
     static constexpr struct {
         const char* name;
         int dx, dz;
     } kSides[4] = {{"north", 0, -1}, {"south", 0, 1}, {"east", 1, 0}, {"west", -1, 0}};
     Block out = block;
     for (const auto& side : kSides) {
-        const StateInfo& neighbour = registry_->state(at(x + side.dx, y, z + side.dz));
-        const auto other = static_cast<std::size_t>(neighbour.block);
-        const bool joined = other < joins_.size() && joins_[other] == Join::Bars;  // (a block id is unsigned: there is no negative one to test for)
-        out = registry_->with(out, side.name, (joined || isSupport(at(x + side.dx, y, z + side.dz))) ? "true" : "false");
+        const bool joined = reaches(joins_[index], block, at(x + side.dx, y, z + side.dz), side.dx, side.dz);
+        out = registry_->with(out, side.name, joined ? "true" : "false");
     }
     return out;
 }

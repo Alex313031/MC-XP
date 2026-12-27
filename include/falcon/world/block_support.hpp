@@ -66,7 +66,9 @@ public:
 
 private:
     // The blocks whose state follows what stands beside them.
-    enum class Join : std::uint8_t { None, Bars, Stairs };
+    enum class Join : std::uint8_t { None, Bars, Fence, Stairs };
+    // Whether the arm of a fence or a pane reaches from a block of kind `self` (block `selfBlock`) toward `other`, one step (dx, dz) away.
+    [[nodiscard]] bool reaches(Join self, Block selfBlock, Block other, int dx, int dz) const;
     enum class Rule : std::uint8_t {
         None,            // not a plant rule (left alone)
         Tag,             // the block below must be in tags_[supportTag_]
