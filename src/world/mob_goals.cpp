@@ -211,6 +211,22 @@ bool tickGoals(MobActs& a) {
             }
         }
     }
+    // Rabbit, Fox and Ocelot.registerGoals' AvoidEntityGoals: from the player (unless they hold out its food), and from what preys on it.
+    if (id == "rabbit" || id == "fox" || id == "ocelot") {
+        const double wary = id == "rabbit" ? 8.0 : id == "fox" ? 16.0 : 10.0;
+        const bool offered = a.in.foods != nullptr && (a.in.foods->isFood(id, a.in.playerHolds[0]) || a.in.foods->isFood(id, a.in.playerHolds[1]));
+        if (!m.tamed && !offered && a.in.playerTargetable && a.distSq < wary * wary) {
+            fleeFrom(a, a.in.player[0], a.in.player[2], 1.6f);
+            return true;
+        }
+        if (const Mob* threat = nearest(a, 10.0, [&](const Mob& o) {
+                const std::string_view s = o.species->id;
+                return s == "wolf" ? id != "ocelot" : id == "rabbit" && o.species->kind == MobKind::Hostile;
+            })) {
+            fleeFrom(a, threat->x, threat->z, 1.6f);
+            return true;
+        }
+    }
     // Wolf, Cat, Ocelot and Fox.registerGoals: what each hunts. Every wolf goes for skeletons; the hunting of animals is a wild one's.
     if (id == "wolf" || id == "cat" || id == "ocelot" || id == "fox") {
         if (!m.sitting && !m.baby() && m.target == 0 && m.love == 0) {
