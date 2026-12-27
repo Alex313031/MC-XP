@@ -187,6 +187,48 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::Boat: {
+            // BoatDispenseItemBehavior: a boat heading the way the dispenser faces.
+            BoatBody body;
+            body.x = plan.position[0];
+            body.y = plan.position[1];
+            body.z = plan.position[2];
+            body.yaw = face == 0 ? -90.0f : face == 1 ? 90.0f : face == 5 ? 180.0f : 0.0f;
+            LocalBoat boat;
+            boat.body = body;
+            boat.type = plan.stack.type().name;
+            boat.id = nextBoatId_++;
+            boat.xo = body.x;
+            boat.yo = body.y;
+            boat.zo = body.z;
+            boat.yawo = body.yaw;
+            localBoats_.push_back(boat);
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::Minecart: {
+            const auto shape = railShapeOf(*registry_, renderer_.level().block(plan.cell[0], plan.cell[1], plan.cell[2]));
+            MinecartBody body;
+            body.x = plan.cell[0] + 0.5;
+            body.y = plan.cell[1] + MinecartBody::kRailTop;
+            body.z = plan.cell[2] + 0.5;
+            if (shape.has_value() && railShapeRunsAlongZ(*shape)) {
+                body.yaw = face == 5 ? 270.0f : 90.0f;  // (a cart's own yaw: 0 is east, 90 south)
+            } else {
+                body.yaw = face == 1 ? 180.0f : 0.0f;
+            }
+            LocalMinecart cart;
+            cart.body = body;
+            cart.type = plan.stack.type().name;
+            cart.id = nextMinecartId_++;
+            cart.xo = body.x;
+            cart.yo = body.y;
+            cart.zo = body.z;
+            cart.yawo = body.yaw;
+            localMinecarts_.push_back(cart);
+            held.shrink(1);
+            break;
+        }
         case DispenseKind::PlaceBlock:
             // ShulkerBoxDispenseBehavior: the box goes down in the cell in front.
             setBlock(plan.cell[0], plan.cell[1], plan.cell[2], plan.block);

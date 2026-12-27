@@ -77,11 +77,13 @@ std::array<double, 3> shotVelocity(int face, const DispenseWorld& world) {
 
 DispenseKind dispenseKindOf(std::string_view itemName) {
     if (endsWith(itemName, "shulker_box")) return DispenseKind::PlaceBlock;  // (every colour of box has it)
+    if (endsWith(itemName, "_boat") || endsWith(itemName, "_raft")) return DispenseKind::Boat;
+    if (itemName == "minecart" || endsWith(itemName, "_minecart")) return DispenseKind::Minecart;
     for (const DispenseBehaviour& behaviour : kDispenseBehaviours) {
         if (itemName == behaviour.item) return behaviour.kind;
     }
     // Everything else, the game's DefaultDispenseItemBehavior: one item thrown out in front. That includes what a dispenser
-    // does in the game and this client cannot do yet (a firework rocket; a boat or a minecart launched; a saddle or horse
+    // does in the game and this client cannot do yet (a firework rocket; a saddle or horse
     // armour put on a horse; a bucket into a cauldron) -- they are honestly dropped rather than pretending. (An ender pearl is
     // dropped by the game too.)
     return DispenseKind::Drop;
@@ -222,6 +224,31 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             plan.block = world.registry.defaultState(*blockIndex);
             return plan;
         }
+        case DispenseKind::Boat: {
+            // BoatDispenseItemBehavior: on water in front, or in the air over water; anywhere else the boat is thrown out.
+            const bool water = frontInfo.has(kStateWater);
+            const bool overWater = !water && world.registry.isAir(front) && world.block && world.registry.state(world.block(cx, cy - 1, cz)).has(kStateWater);
+            if (!water && !overWater) break;
+            plan.kind = DispenseKind::Boat;
+            plan.position = {x + 0.5 + kDx[face] * 1.125, static_cast<double>(y) + kDy[face] * 1.125 + (water ? 1.0 : 0.0), z + 0.5 + kDz[face] * 1.125};
+            return plan;
+        }
+        case DispenseKind::Minecart: {
+            // MinecartDispenseItemBehavior: on the rail in front, or on the one a block below the air in front.
+            const auto railAt = [&](int ry) {
+                return world.block && endsWith(world.registry.type(world.block(cx, ry, cz)).name, "rail");
+            };
+            if (railAt(cy)) {
+                plan.kind = DispenseKind::Minecart;
+                return plan;
+            }
+            if (world.registry.isAir(front) && railAt(cy - 1)) {
+                plan.kind = DispenseKind::Minecart;
+                plan.cell = {cx, cy - 1, cz};  // (the rail the cart goes on)
+                return plan;
+            }
+            break;
+        }
         case DispenseKind::Fail:
         case DispenseKind::Drop: break;
     }
@@ -254,6 +281,8 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::LightFire: return "lit a fire";
         case DispenseKind::PrimeTnt: return "primed TNT";
         case DispenseKind::PlaceBlock: return "placed a block";
+        case DispenseKind::Boat: return "set a boat down";
+        case DispenseKind::Minecart: return "set a minecart down";
     }
     return "nothing (fail)";
 }

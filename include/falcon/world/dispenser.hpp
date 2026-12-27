@@ -29,6 +29,8 @@ enum class DispenseKind : std::uint8_t {
     LightFire,    // flint_and_steel: fire in front, and a point of wear on the tool
     PrimeTnt,     // tnt: a primed TNT in the cell in front, whatever block is there
     PlaceBlock,   // a shulker box put down in front (ShulkerBoxDispenseBehavior)
+    Boat,         // a boat or raft set on the water in front (BoatDispenseItemBehavior)
+    Minecart,     // a minecart set on the rail in front (MinecartDispenseItemBehavior)
 };
 
 // The behaviour an item has in a dispenser, looked up by its name without the namespace ("arrow", "bone_meal" ...), which
