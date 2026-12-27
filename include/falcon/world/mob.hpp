@@ -104,8 +104,6 @@ struct MobKit {
     std::array<const char*, 4> armor{{nullptr, nullptr, nullptr, nullptr}};  // head, chest, legs, feet
     const char* hand = nullptr;
     float handDropChance = 0.085f;  // Mob's DEFAULT_EQUIPMENT_DROP_CHANCE for most weapons; a zombie's iron sword is the game's 2.0 (always drops)
-    bool playerCreated = false;  // a golem the player built (IronGolem.isPlayerCreated): it never turns on them
-    std::string customName;       // a name tag's, shown over it when looked at
     bool canPickUpLoot = false;
 };
 [[nodiscard]] MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random);
@@ -162,6 +160,8 @@ struct Mob {
     float lastHurt = 0.0f;
     float limbSpeed = 0.0f, limbPos = 0.0f, limbSpeedO = 0.0f, limbPosO = 0.0f;  // The walk animation
     bool persistent = false;  // never despawns (a /summoned mob, a mob that was named)
+    bool playerCreated = false;  // a golem the player built (IronGolem.isPlayerCreated): it never turns on them
+    std::string customName;       // a name tag's, shown over it when looked at
     std::optional<VillagerTrader> trader;  // a villager's job and offers; nothing for every other species
     // What it wears and holds, rolled at spawn from its species' kit (see rollMobKit) and changed as it takes better things off the ground. The
     // armour counts in hurt() exactly as the player's does, the weapon adds to its blow, and what it has is dropped when it dies.
