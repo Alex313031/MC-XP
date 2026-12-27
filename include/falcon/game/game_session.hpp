@@ -548,6 +548,7 @@ private:
     void useUpOne(ItemStack& stack);
     void wearTool(ItemStack& tool, int amount);
     void popItem(const char* name, int count, int x, int y, int z);
+    bool compostInto(int x, int y, int z, const std::string& item);  // by hand or from a hopper (game_session_interact.cpp)
     void sparkleFaces(const char* particle, int x, int y, int z);
     bool waxCopper(int x, int y, int z);  // honeycomb on copper: false when the block there takes no wax
     void growthParticles(int x, int y, int z, int count);

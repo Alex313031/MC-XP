@@ -120,6 +120,18 @@ bool GameSession::insertOneItem(ItemStack& stack, const std::vector<std::pair<st
 bool GameSession::hopperPush(int x, int y, int z, BlockStorage& hopper) {
     const std::string_view facing = registry_->get(renderer_.level().block(x, y, z), "facing");
     const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dy = facing == "down" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+    // ComposterBlock.InputContainer: it takes what composts from a hopper above, one item at a time.
+    if (dy == -1 && registry_->type(renderer_.level().block(x, y - 1, z)).name == "composter") {
+        for (int slot = 0; slot < hopper.items.size(); ++slot) {
+            ItemStack& stack = hopper.items.item(slot);
+            if (stack.isEmpty() || !compostInto(x, y - 1, z, stack.type().name)) continue;
+            stack.shrink(1);
+            if (stack.isEmpty()) stack = ItemStack();
+            hopper.items.setChanged();
+            return true;
+        }
+        return false;
+    }
     const auto targets = hopperContainers(x + dx, y + dy, z + dz);
     if (targets.empty()) return false;
     for (int slot = 0; slot < hopper.items.size(); ++slot) {

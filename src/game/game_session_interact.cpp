@@ -288,20 +288,29 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             sound("block.composter.empty");
             return true;
         }
-        const float chance = compostChance(item);
-        if (chance > 0.0f && level < 7) {
-            const bool added = level == 0 || randomFloat() < chance;
-            if (added) setBlock(x, y, z, registry_->with(clicked, "level", std::to_string(level + 1)));  // (the seventh turns ready a second on)
-            sound(added ? "block.composter.fill_success" : "block.composter.fill");
-            for (int i = 0; i < 10; ++i) {  // (ComposterBlock.handleFill)
-                particles_.spawnNamed("composter", x + 0.13125 + 0.7375 * randomFloat(), y + 0.125 * (level + 1) + 0.04 + randomFloat() * 0.8,
-                                      z + 0.13125 + 0.7375 * randomFloat(), gaussian() * 0.02, gaussian() * 0.02, gaussian() * 0.02);
-            }
+        if (compostInto(x, y, z, item)) {
             useUpOne(stack);
             return true;
         }
     }
     return false;
+}
+
+// ComposterBlock.addItem: one of `item` goes in, and may add a layer. False (nothing is used) for what does not compost or a full composter.
+bool GameSession::compostInto(int x, int y, int z, const std::string& item) {
+    const Block composter = renderer_.level().block(x, y, z);
+    const int level = std::atoi(std::string(registry_->get(composter, "level")).c_str());
+    const float chance = compostChance(item);
+    if (chance <= 0.0f || level >= 7) return false;
+    const bool added = level == 0 || randomFloat() < chance;
+    if (added) setBlock(x, y, z, registry_->with(composter, "level", std::to_string(level + 1)));  // (the seventh turns ready a second on)
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    playWorldSound(added ? "block.composter.fill_success" : "block.composter.fill", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    for (int i = 0; i < 10; ++i) {  // (ComposterBlock.handleFill)
+        particles_.spawnNamed("composter", x + 0.13125 + 0.7375 * randomFloat(), y + 0.125 * (level + 1) + 0.04 + randomFloat() * 0.8,
+                              z + 0.13125 + 0.7375 * randomFloat(), gaussian() * 0.02, gaussian() * 0.02, gaussian() * 0.02);
+    }
+    return true;
 }
 
 // ParticleUtils.spawnParticlesOnBlockFaces: three to five on each face of the block, drifting.
