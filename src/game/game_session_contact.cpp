@@ -24,12 +24,14 @@ void GameSession::tickContact() {
     bool cactus = false;
     float campfire = 0.0f;
     bool berries = false;
+    bool witherRose = false;
     for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY)); ++y) {
         for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX)); ++x) {
             for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ)); ++z) {
                 const Block cell = renderer_.level().block(x, y, z);
                 const std::string& name = registry_->type(cell).name;
                 if (name == "cactus") cactus = true;
+                if (name == "wither_rose") witherRose = true;
                 if (name == "sweet_berry_bush" && registry_->get(cell, "age") != "0") berries = true;
                 // CampfireBlock.entityInside: a lit one burns, a soul campfire twice as hard.
                 if (name.ends_with("campfire") && registry_->get(cell, "lit") == "true") campfire = std::max(campfire, name == "soul_campfire" ? 2.0f : 1.0f);
@@ -37,6 +39,7 @@ void GameSession::tickContact() {
         }
     }
     if (cactus) hurt(1.0f, false, false, DamageKind::Generic, "cactus");  // CactusBlock.entityInside
+    if (witherRose && difficulty_ != 0) addEffect("wither", 40, 0);  // WitherRoseBlock.entityInside (not in peaceful)
     // SweetBerryBushBlock.entityInside: a bush past its first stage scratches whoever moves through it (0.003 of a block a tick is enough).
     const bool moved = std::abs(player_.x - player_.xo) >= 0.003 || std::abs(player_.z - player_.zo) >= 0.003;
     if (berries && moved) hurt(1.0f, false, false, DamageKind::Generic, "sweetBerryBush");
