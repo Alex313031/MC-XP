@@ -2,6 +2,7 @@
 
 #include "falcon/game/item_names.hpp"
 #include "falcon/world/books.hpp"
+#include "falcon/world/dye.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
 
@@ -145,6 +146,8 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         const int flight = projectiles::rocketFlightDuration(stack.components);
         if (flight > 0) lines.push_back({format(language.get("item.minecraft.firework_rocket.flight_duration"), std::to_string(flight)), kTooltipGray});
     }
+    // DyedItemColor.addToTooltip
+    if (dye::dyedColor(stack.components) >= 0) lines.push_back({language.get("item.dyed"), kTooltipGray});
     // InstrumentComponent.addToTooltip: the call a goat horn blows (ponder unless its components say another).
     if (name == "goat_horn") {
         std::string call = "ponder";
