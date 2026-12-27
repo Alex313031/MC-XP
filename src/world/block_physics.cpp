@@ -15,7 +15,6 @@ namespace falcon {
 
 namespace {
 
-constexpr int kDifficulty = 2;  // Normal: FireBlock adds difficulty * 7 to a block's ignite odds
 constexpr int kRandomTickChunks = 4;
 
 int blockFloor(double v) { return static_cast<int>(std::floor(v)); }
@@ -599,7 +598,7 @@ void BlockPhysics::fireTick(int x, int y, int z) {
                 const int mx = x + dx, my = y + dy, mz = z + dz;
                 const int ignite = igniteOddsAround(mx, my, mz);
                 if (ignite <= 0) continue;
-                const int odds = (ignite + 40 + kDifficulty * 7) / (age + 30);
+                const int odds = (ignite + 40 + difficulty_ * 7) / (age + 30);  // (FireBlock.tick: harder worlds burn faster)
                 if (odds > 0 && nextInt(rate) <= odds) {
                     const int fireAge = std::min(15, age + nextInt(5) / 4);
                     host_.setBlock(mx, my, mz, fireWithAge(mx, my, mz, fireAge, at));

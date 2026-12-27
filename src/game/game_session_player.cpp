@@ -293,7 +293,10 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         if (ready_ && !remote_) tickDragonFight();
         // The water that flows: its updates that are due this tick.
         if (!remote_) tickFluids();
-        if (ready_ && physics_) physics_->tick();
+        if (ready_ && physics_) {
+            physics_->setDifficulty(difficulty_);
+            physics_->tick();
+        }
         if (ready_ && redstone_) redstone_->tick();
         if (ready_ && !remote_) tickLocalHangings();
         if (ready_ && !remote_) tickFishing();
