@@ -228,6 +228,13 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
             continue;
         }
         if (!e.onGround || e.vx * e.vx + e.vz * e.vz > 1.0E-5 || (tickCount_ + e.id) % 4 == 0) {
+            // Entity.makeStuckInBlock (WebBlock): in a cobweb it creeps, and keeps no speed.
+            const bool webbed = registry.type(level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z))).name == "cobweb";
+            if (webbed) {
+                e.vx *= 0.25;
+                e.vy *= 0.05;
+                e.vz *= 0.25;
+            }
             const auto actual = collideAabb(level, e.box(), e.vx, e.vy, e.vz);
             e.x += actual[0];
             e.y += actual[1];
@@ -242,6 +249,13 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
             e.vx *= static_cast<double>(friction);
             e.vy *= 0.98;
             e.vz *= static_cast<double>(friction);
+            if (webbed) e.vx = e.vy = e.vz = 0.0;
+            // Block.getSpeedFactor: soul sand and honey drag at what moves over them.
+            const std::string& under = registry.type(level.block(blockFloor(e.x), blockFloor(e.y - 0.500001), blockFloor(e.z))).name;
+            if (e.onGround && (under == "soul_sand" || under == "honey_block")) {
+                e.vx *= 0.4;
+                e.vz *= 0.4;
+            }
         }
         const bool moved = blockFloor(e.xo) != blockFloor(e.x) || blockFloor(e.yo) != blockFloor(e.y) || blockFloor(e.zo) != blockFloor(e.z);
         if ((tickCount_ + e.id) % (moved ? 2 : 40) == 0) mergeWithNeighbours(e);
