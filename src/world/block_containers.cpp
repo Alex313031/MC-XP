@@ -1,6 +1,7 @@
 #include "falcon/world/block_containers.hpp"
 
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/recipes.hpp"
 #include "falcon/world/world_save.hpp"
 
 #include <algorithm>
@@ -294,10 +295,9 @@ FurnaceTickResult tickFurnace(BlockStorage& storage, const RecipeManager* recipe
             f.litTotalTime = duration;
             if (duration > 0) {
                 ItemStack& stack = items.item(1);
-                const std::string& remainder = stack.type().useRemainder;
-                if (!remainder.empty() && stack.count == 1) {  // a lava bucket leaves its bucket
-                    const auto item = itemRegistry().find(remainder);
-                    stack = item ? ItemStack(*item, 1) : ItemStack();
+                const Item remainder = craftingRemainder(stack.item);
+                if (remainder != Item::Air && stack.count == 1) {  // a lava bucket leaves its bucket
+                    stack = ItemStack(remainder, 1);
                 } else {
                     stack.shrink(1);
                     if (stack.isEmpty()) stack = ItemStack();
