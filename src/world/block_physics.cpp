@@ -399,6 +399,15 @@ void BlockPhysics::blockPlaced(int x, int y, int z) {
 
 Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Reader& at) {
     const int index = registry_.state(b).block;
+    if (const std::string& name = registry_.type(index).name; name.rfind("attached_", 0) == 0) {
+        const std::string_view facing = registry_.get(b, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        const std::string fruit = name == "attached_melon_stem" ? "melon" : "pumpkin";
+        if (registry_.type(static_cast<int>(registry_.state(at(x + dx, y, z + dz)).block)).name != fruit) {
+            if (const auto stem = registry_.find(fruit + "_stem")) return registry_.with(*stem, "age", "7");
+        }
+        return b;
+    }
     if (behaviours_->isFallable(index)) {
         schedule(x, y, z, 2);
         if (behaviours_->isConcretePowder(index) && touchesWater(x, y, z, at)) {

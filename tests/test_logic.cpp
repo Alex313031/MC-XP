@@ -30,6 +30,7 @@ int main() {
     testSnowLayers();
     testSnowfall();
     testSnowMeltsInLight();
+    testPlantTicks();
     testCauldrons();
     testPowderSnowCold();
     testDeathExperience();

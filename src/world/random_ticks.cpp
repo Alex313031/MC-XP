@@ -50,6 +50,7 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         return v.empty() ? 0 : std::atoi(std::string(v).c_str());
     };
 
+    if (plantRandomTick(x, y, z, b)) return;
     if (name == "grass_block") {  // SpreadingSnowyDirtBlock: under a roof it turns to dirt; in the light it spreads to the dirt round it
         const Block above = block(x, y + 1, z);
         if (opaque(above) || (registry_.state(above).has(kStateWater) && registry_.state(above).fluidLevel == 0)) {
@@ -86,21 +87,7 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         if (age >= maxAge) return;
         const bool wart = name == "nether_wart";
         if (!wart && sky(x, y + 1, z) < 9) return;
-        float speed = 1.0f;
-        if (!wart) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                for (int dz = -1; dz <= 1; ++dz) {
-                    const Block soil = block(x + dx, y - 1, z + dz);
-                    float g = 0.0f;
-                    if (registry_.type(static_cast<int>(registry_.state(soil).block)).name == "farmland") g = number(soil, "moisture") > 0 ? 3.0f : 1.0f;
-                    if (dx != 0 || dz != 0) g /= 4.0f;
-                    speed += g;
-                }
-            }
-            const auto same = [&](int dx, int dz) { return registry_.state(block(x + dx, y, z + dz)).block == st.block; };
-            const bool rows = same(-1, 0) || same(1, 0), columns = same(0, -1) || same(0, 1), diagonals = same(-1, -1) || same(1, -1) || same(-1, 1) || same(1, 1);
-            if ((rows && columns) || diagonals) speed /= 2.0f;
-        }
+        const float speed = wart ? 1.0f : cropGrowthSpeed(x, y, z, st.block);
         if (nextInt(wart ? 10 : static_cast<int>(25.0f / speed) + 1) == 0) put(x, y, z, registry_.with(b, "age", std::to_string(age + 1)));
         return;
     }
@@ -207,8 +194,8 @@ void BlockPhysics::decayLeaves(int x, int y, int z, Block b) {
 }
 
 // BoneMealItem: the blocks a piece of bone meal works on. A crop (CropBlock) and nether wart grow a stage or more; a sapling
-// becomes its tree, if the light is right (SaplingBlock.isBonemealSuccess wants a bright cell above it). Everything else --
-// grass, stems and fruit, moss, vines, bamboo -- is not grown here, and a dispenser throws the bone meal out instead.
+// becomes its tree, if the light is right (SaplingBlock.isBonemealSuccess wants a bright cell above it). A stem ripens, and bamboo, kelp and the
+// hanging vines grow longer. Everything else -- grass, moss, mushrooms -- is not grown here, and a dispenser throws the bone meal out instead.
 bool BlockPhysics::canBoneMeal(int x, int y, int z) const {
     const Block b = block(x, y, z);
     const BlockType& type = registry_.type(static_cast<int>(registry_.state(b).block));
@@ -218,6 +205,17 @@ bool BlockPhysics::canBoneMeal(int x, int y, int z) const {
         return v.empty() ? 0 : std::atoi(std::string(v).c_str());
     };
     if (name == "wheat" || name == "carrots" || name == "potatoes" || name == "beetroots" || name == "nether_wart") return age("age") < maxOfProperty(type, "age");
+    if (name == "melon_stem" || name == "pumpkin_stem") return age("age") < 7;
+    if (name == "bamboo_sapling") return registry_.isAir(block(x, y + 1, z));
+    if (name == "bamboo") {  // BambooStalkBlock.isValidBonemealTarget: the tip has not stopped and the stalk is under sixteen
+        int height = 1, top = 0;
+        const auto is = [&](int py) { return registry_.state(block(x, py, z)).block == registry_.state(b).block; };
+        while (is(y + top + 1)) ++top;
+        for (int k = 1; k < 16 && is(y - k); ++k) ++height;
+        return height + top < 16 && registry_.get(block(x, y + top, z), "stage") == "0" && registry_.isAir(block(x, y + top + 1, z));
+    }
+    if (name == "kelp" || name == "twisting_vines") return age("age") < 25 && (name == "kelp" ? registry_.type(static_cast<int>(registry_.state(block(x, y + 1, z)).block)).name == "water" : registry_.isAir(block(x, y + 1, z)));
+    if (name == "weeping_vines") return age("age") < 25 && registry_.isAir(block(x, y - 1, z));
     if (endsWith(name, "_sapling")) {
         int skyLight = 15, blockLight = 0;
         if (host_.light) host_.light(x, y + 1, z, skyLight, blockLight);
@@ -238,6 +236,29 @@ bool BlockPhysics::boneMeal(int x, int y, int z) {
         const std::string_view v = registry_.get(b, property);
         return v.empty() ? 0 : std::atoi(std::string(v).c_str());
     };
+    if (name == "bamboo_sapling") {
+        growBambooShoot(x, y, z);
+        return true;
+    }
+    if (name == "bamboo") {  // performBonemeal: one or two joints on the tip
+        const auto is = [&](int py) { return registry_.state(block(x, py, z)).block == registry_.state(b).block; };
+        int top = y, height = 1;
+        while (is(top + 1)) ++top;
+        while (height < 16 && is(top - height)) ++height;
+        for (int i = 1 + nextInt(2); i > 0 && height < 16; --i, ++top, ++height) {
+            const Block tip = block(x, top, z);
+            if (registry_.get(tip, "stage") != "0" || !registry_.isAir(block(x, top + 1, z))) break;
+            growBamboo(x, top, z, tip, height);
+        }
+        return true;
+    }
+    if (name == "kelp" || name == "twisting_vines" || name == "weeping_vines") {  // one block of kelp, several of the Nether's vines
+        int more = 1;
+        while (name != "kelp" && more < 25 && nextInt(1000) < 826) ++more;  // NetherVines.getBlocksToGrowWhenBonemealed
+        const int dy = name == "weeping_vines" ? -1 : 1;
+        for (int i = 0, at = y; i < more && growClimber(x, at, z, block(x, at, z)); ++i) at += dy;
+        return true;
+    }
     if (endsWith(name, "_sapling")) {
         growSaplingTree(x, y, z, b);
         return true;

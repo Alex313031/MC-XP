@@ -258,7 +258,10 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
 
 ## Growth and rot (random ticks)
 `world/random_ticks.cpp`: grass spreads to dirt and dies under a roof, leaves rot away when no log is within six blocks, wheat, carrots, potatoes, beetroots and nether wart ripen (the game's
-speed rule for farmland and neighbours), sugar cane and cactus grow, farmland drinks and dries, saplings become a plain tree. Not done: stems and fruit, vines, bamboo, kelp, mushrooms, moss.
+speed rule for farmland and neighbours), sugar cane and cactus grow, farmland drinks and dries, saplings become a plain tree.
+`world/plant_ticks.cpp`: pumpkin and melon stems ripen and bear (and are free again when the fruit goes), vines creep over walls and hang down (`spread_vines`), bamboo and its shoot grow,
+kelp and the twisting, weeping and cave vines lengthen, mushrooms spread. Bone meal works on stems, bamboo, kelp and the Nether's vines. Not done: moss, huge mushrooms from bone meal,
+and a plant whose support is taken away stays where it is.
 
 ## Paintings and item frames
 

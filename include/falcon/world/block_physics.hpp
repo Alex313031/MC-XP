@@ -150,6 +150,7 @@ public:
     [[nodiscard]] long long gameTime() const { return time_; }
     // The game rule randomTickSpeed (3): how many blocks of each section get a random tick every game tick.
     void setRandomTickSpeed(int speed) { randomTickSpeed_ = std::max(0, speed); }
+    void setSpreadVines(bool spread) { spreadVines_ = spread; }  // (the game rule spread_vines)
     [[nodiscard]] int randomTickSpeed() const { return randomTickSpeed_; }
     // The game rule max_snow_accumulation_height (1): how many eighths of a block of snow the sky may pile up on a column. 0 lets none
     // fall, and the tallest it can be asked for is a whole block (weather::kMaxSnowLayers).
@@ -175,6 +176,14 @@ private:
     void modGrowthRandomTick(int x, int y, int z, Block b, const ModBlockBehaviour& mod);
     // LeavesBlock.randomTick: no log within six blocks (through the leaves) and it rots away, giving what `drops` says (random_ticks.cpp).
     void decayLeaves(int x, int y, int z, Block b);
+    // Stems, vines, bamboo, kelp and mushrooms (plant_ticks.cpp). False when the block is none of them.
+    bool plantRandomTick(int x, int y, int z, Block b);
+    void vineRandomTick(int x, int y, int z, Block b);
+    void growBambooShoot(int x, int y, int z);
+    void growBamboo(int x, int y, int z, Block b, int height);
+    bool growClimber(int x, int y, int z, Block b);
+    [[nodiscard]] float cropGrowthSpeed(int x, int y, int z, int blockIndex) const;
+    bool spreadVines_ = true;
     // SaplingBlock.growTree: the tree of that species, four to six logs and their leaves, if there is room (random_ticks.cpp).
     void growSaplingTree(int x, int y, int z, Block b);
     void growTree(int x, int y, int z, const std::string& species);

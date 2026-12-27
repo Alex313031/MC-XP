@@ -37,6 +37,7 @@ void testWeather();
 void testSnowLayers();
 void testSnowfall();
 void testSnowMeltsInLight();
+void testPlantTicks();
 void testCauldrons();
 void testPowderSnowCold();
 void testDeathExperience();

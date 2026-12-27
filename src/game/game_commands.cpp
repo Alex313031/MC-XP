@@ -1651,6 +1651,7 @@ CommandContext GameSession::commandContext() const {
 void GameSession::applyGameRule(const std::string& rule, const std::string& value) {
     const bool on = value == "true";
     if (rule == "random_tick_speed" && physics_) physics_->setRandomTickSpeed(std::atoi(value.c_str()));
+    if (rule == "spread_vines" && physics_) physics_->setSpreadVines(value == "true");
     else if (rule == "tnt_explodes" && physics_) physics_->setTntExplodes(on);
     else if (rule == "fire_spread_radius_around_player" && physics_) physics_->setFireSpreadRadius(std::atoi(value.c_str()));
     else if (rule == "max_snow_accumulation_height" && physics_) physics_->setMaxSnowAccumulationHeight(std::atoi(value.c_str()));

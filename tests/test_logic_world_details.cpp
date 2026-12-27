@@ -327,3 +327,71 @@ void testDeathExperience() {
     LCHECK(orbs.size() == 4);
     LCHECK(orbs.front() == 73);  // (the largest rung of ExperienceOrb.getExperienceValue that fits)
 }
+
+// The plants of the random ticks (world/plant_ticks.cpp): a stem ripens and bears, and is free again when the melon goes; bamboo and kelp grow;
+// a vine spreads; mushrooms spread on mycelium and stop at five.
+void testPlantTicks() {
+    using namespace falcon;
+    const auto registry = BlockRegistry::makeMinimal();
+    installBlockRegistry(registry);
+    const auto behaviours = BlockBehaviours::withModBlocks(nullptr, *registry, {});
+    ItemEntities items;
+    TestWorld world(*registry);
+    BlockPhysics physics(world.level, behaviours, items, world.host(), 5);
+    world.self = &physics;
+    physics.setRandomTickSpeed(2000);
+    const auto find = [&](const char* name) { return registry->find(name).value_or(Block::Air); };
+    const auto named = [&](int x, int y, int z) { return registry->type(world.level.block(x, y, z)).name; };
+    const auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) physics.tick();
+    };
+
+    world.level.setBlock(2, 60, 2, find("farmland"));
+    for (const auto& [dx, dz] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) world.level.setBlock(2 + dx, 60, 2 + dz, find("dirt"));
+    world.place(2, 61, 2, find("melon_stem"));
+    world.place(8, 61, 8, find("bamboo"));
+    for (int k = 0; k < 6; ++k) world.level.setBlock(12, 61 + k, 12, find("water"));
+    world.place(12, 61, 12, find("kelp"));
+    run(600);
+    LCHECK(named(2, 61, 2) == "attached_melon_stem");
+    const std::string_view facing = registry->get(world.level.block(2, 61, 2), "facing");
+    const int fx = 2 + (facing == "east" ? 1 : facing == "west" ? -1 : 0), fz = 2 + (facing == "south" ? 1 : facing == "north" ? -1 : 0);
+    LCHECK(named(fx, 61, fz) == "melon");
+    LCHECK(named(8, 62, 8) == "bamboo");
+    LCHECK(named(12, 61, 12) == "kelp_plant");
+    LCHECK(named(12, 62, 12) == "kelp_plant" || named(12, 62, 12) == "kelp");
+
+    // The melon gone, the stem stands ripe again.
+    const Block attached = world.level.block(2, 61, 2);
+    world.level.setBlock(fx, 61, fz, Block::Air);
+    const Block after = physics.afterNeighborChange(attached, 2, 61, 2, [&](int x, int y, int z) { return world.level.block(x, y, z); });
+    LCHECK(registry->type(after).name == "melon_stem");
+    LCHECK(registry->get(after, "age") == "7");
+
+    // A vine on the side of a wall gets about.
+    for (int y = 61; y < 66; ++y) world.level.setBlock(5, y, 4, find("stone"));
+    world.place(5, 63, 5, registry->with(find("vine"), "north", "true"));
+    run(600);
+    int vines = 0;
+    for (int x = 0; x < 16; ++x) {
+        for (int y = 61; y < 68; ++y) {
+            for (int z = 0; z < 16; ++z) vines += named(x, y, z) == "vine" ? 1 : 0;
+        }
+    }
+    LCHECK(vines > 1);
+
+    // Mushrooms on mycelium spread, but never past five about one.
+    TestWorld dark(*registry);
+    for (int x = 0; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) dark.level.setBlock(x, 60, z, find("mycelium"));
+    }
+    ItemEntities more;
+    BlockPhysics spread(dark.level, behaviours, more, dark.host(), 11);
+    dark.self = &spread;
+    spread.setRandomTickSpeed(2000);
+    dark.place(7, 61, 7, find("brown_mushroom"));
+    for (int i = 0; i < 400; ++i) spread.tick();
+    const std::size_t mushrooms = countAt(dark.level, *registry, "brown_mushroom", 61);
+    LCHECK(mushrooms > 1);
+    LCHECK(mushrooms < 40);
+}

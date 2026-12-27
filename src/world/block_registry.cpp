@@ -696,6 +696,22 @@ std::shared_ptr<const BlockRegistry> BlockRegistry::makeMinimal() {
     // Two leaves, for the mesher: the face between two of the same see-through block is not made.
     add("oak_leaves", kStateFullCollision | kStateHasModel);
     add("birch_leaves", kStateFullCollision | kStateHasModel);
+    // The plants of the random ticks (world/plant_ticks.cpp) and what they stand on.
+    const std::vector<std::string> ages8{"0", "1", "2", "3", "4", "5", "6", "7"};
+    add("farmland", kStateHasModel, {{"moisture", ages8}});
+    add("melon", solid);
+    add("melon_stem", kStateHasModel | kStateRandomTicks, {{"age", ages8}});
+    add("attached_melon_stem", kStateHasModel, {{"facing", {"north", "south", "west", "east"}}});
+    add("vine", kStateHasModel | kStateRandomTicks,
+        {{"east", {"true", "false"}}, {"north", {"true", "false"}}, {"south", {"true", "false"}}, {"up", {"true", "false"}}, {"west", {"true", "false"}}});
+    BlockRegistryBuilder::blocks(*reg).back().defaultState = static_cast<std::uint16_t>(next - 1);  // (no face at all)
+    add("bamboo", kStateHasModel | kStateRandomTicks, {{"age", {"0", "1"}}, {"leaves", {"none", "small", "large"}}, {"stage", {"0", "1"}}});
+    std::vector<std::string> ages26;
+    for (int i = 0; i < 26; ++i) ages26.push_back(std::to_string(i));
+    add("kelp", kStateHasModel | kStateRandomTicks, {{"age", ages26}});
+    add("kelp_plant", kStateHasModel);
+    add("brown_mushroom", kStateHasModel | kStateRandomTicks);
+    add("mycelium", solid);
     BlockRegistryBuilder::finish(*reg);
     return reg;
 }
