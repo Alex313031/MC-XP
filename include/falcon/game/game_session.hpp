@@ -414,6 +414,7 @@ public:
     // Within the half second after a hit only a stronger one counts, and only for the difference; `bypassCooldown` is for the void.
     // `bypassArmor`: fall damage and the like ignore what is worn (the damage types that bypass armor); the rest is cut by CombatRules.getDamageAfterAbsorb.
     bool hurt(float amount, bool bypassCooldown = false, bool bypassArmor = false, DamageKind kind = DamageKind::Generic);
+    bool useTotem();  // a totem of undying in a hand is spent in place of a death: false when there is none
     // What the armor in the four armor slots adds up to (the armor bar) and its toughness.
     [[nodiscard]] float armorPoints();
     [[nodiscard]] float armorToughness();

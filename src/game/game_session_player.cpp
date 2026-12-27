@@ -680,8 +680,28 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         if (applied <= 0.0f) return true;
     }
     vitals_.health = std::max(0.0f, vitals_.health - applied);
-    if (vitals_.health <= 0.0f) die();
+    if (vitals_.health <= 0.0f && !useTotem()) die();
     return true;
+}
+
+// LivingEntity.checkTotemDeathProtection: a totem of undying in either hand is spent instead of the life. The player is left at one
+// point of health with the totem's three effects (its death_protection component) and nothing else. The void is past saving.
+bool GameSession::useTotem() {
+    if (remote_ || player_.y < static_cast<double>(kMinY - 64)) return false;
+    for (ItemStack* held : {&inventory_.selectedItem(), &inventory_.offhand()}) {
+        if (held->isEmpty() || held->type().name != "totem_of_undying") continue;
+        held->shrink(1);
+        if (held->isEmpty()) *held = ItemStack();
+        vitals_.health = 1.0f;
+        while (!effects_.empty()) removeEffect(std::string(effects_.front().id));
+        burnTicks_ = 0;
+        addEffect("regeneration", 900, 1);
+        addEffect("absorption", 100, 1);
+        addEffect("fire_resistance", 800, 0);
+        playWorldSound("item.totem.use", SoundSource::Players, 1.0f, 1.0f);
+        return true;
+    }
+    return false;
 }
 
 // The statistics and the advancements, once a tick (Player.checkMovementStatistics and the counters of ServerStatsCounter): the time, then how far the player went this tick and
