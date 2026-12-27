@@ -521,6 +521,9 @@ private:
     // What a click with an item does to a block (game_session_interact.cpp).
     bool useItemOnBlock(ItemStack& stack, const BlockHit& hit);
     bool useRespawnAnchor(ItemStack& stack, const BlockHit& hit);
+    bool useShelf(ItemStack& stack, const BlockHit& hit);  // a chiseled bookshelf's six places
+    [[nodiscard]] std::array<double, 3> hitPoint(const BlockHit& hit) const;  // where in the world the aim met the block
+    void takeInHand(ItemStack& hand, ItemStack got);                          // (an empty hand holds it, else the inventory)
     [[nodiscard]] bool blockTakesFood(const ItemStack& stack) const;  // the aimed block answers before the item is eaten or drunk
     bool washInCauldron(ItemStack& stack, const BlockHit& hit);  // banners and shulker boxes in a water cauldron
     void explodeBed(int x, int y, int z);  // (a bed outside the Overworld)

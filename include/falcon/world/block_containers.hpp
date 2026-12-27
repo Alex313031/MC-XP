@@ -19,7 +19,7 @@ namespace falcon {
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
 // ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
 // Lectern is one slot with a book on it; Crafter is the nine-slot grid a redstone pulse crafts from.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -112,6 +112,7 @@ struct BlockStorage {
     LecternState lectern;
     CrafterState crafter;
     SpawnerState spawner;
+    int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
 };
 
 // Every such block that has been used or filled, by position. Saved with the world.

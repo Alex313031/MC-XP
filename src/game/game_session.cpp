@@ -460,6 +460,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     // CopperBulbBlock.getAnalogOutputSignal: fifteen while the bulb is lit, and it has no block entity of its own.
                     if (registry_->type(block).name.find("copper_bulb") != std::string::npos) return registry_->get(block, "lit") == "true" ? 15 : 0;
                     if (storage == nullptr || storage->kind == StorageKind::EnderChest || storage->kind == StorageKind::Beacon || storage->kind == StorageKind::Spawner) return -1;
+                    // ChiseledBookShelfBlock.getAnalogOutputSignal: the place last touched, counted from one.
+                    if (storage->kind == StorageKind::ChiseledBookshelf) return std::clamp(storage->lastShelfSlot + 1, 0, 15);
                     // (the items of a storage are only reachable through SimpleContainer's non-const item(): nothing is written here)
                     SimpleContainer& items = const_cast<SimpleContainer&>(storage->items);
                     if (registry_->type(block).name == "lectern" || storage->kind == StorageKind::Lectern) {

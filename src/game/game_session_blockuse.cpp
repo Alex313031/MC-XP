@@ -132,4 +132,56 @@ bool GameSession::blockTakesFood(const ItemStack& stack) const {
            item == "pumpkin_pie" || item == "melon_slice" || item == "dried_kelp" || item == "sweet_berries" || item == "glow_berries";
 }
 
+std::array<double, 3> GameSession::hitPoint(const BlockHit& hit) const {
+    const auto look = Look{player_.yaw, player_.pitch}.forward();
+    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    return {eye[0] + look[0] * hit.distance, eye[1] + look[1] * hit.distance, eye[2] + look[2] * hit.distance};
+}
+
+void GameSession::takeInHand(ItemStack& hand, ItemStack got) {
+    if (got.isEmpty()) return;
+    if (hand.isEmpty()) {
+        hand = std::move(got);
+    } else if (!inventory_.add(got)) {
+        dropFromPlayer(got);
+    }
+}
+
+// ChiseledBookShelfBlock: the front shows two shelves of three; a book goes into the empty place aimed at, and comes out of a full one.
+bool GameSession::useShelf(ItemStack& stack, const BlockHit& hit) {
+    const Block shelf = renderer_.level().block(hit.x, hit.y, hit.z);
+    if (registry_->type(shelf).name != "chiseled_bookshelf") return false;
+    const std::string_view facing = registry_->get(shelf, "facing");
+    const int front = facing == "east" ? kEast : facing == "west" ? kWest : facing == "south" ? kSouth : kNorth;
+    if (hit.face != front) return false;
+    // ChiseledBookShelfBlock.getHitSlot: across the face from the left as it is looked at, the top shelf first.
+    const std::array<double, 3> at = hitPoint(hit);
+    const double x = at[0] - hit.x, y = at[1] - hit.y, z = at[2] - hit.z;
+    const double across = front == kNorth ? 1.0 - x : front == kSouth ? x : front == kWest ? z : 1.0 - z;
+    const int slot = (y >= 0.5 ? 0 : 3) + (across < 0.375 ? 0 : across < 0.6875 ? 1 : 2);
+    const std::string occupied = "slot_" + std::to_string(slot) + "_occupied";
+    const bool full = registry_->get(shelf, occupied) == "true";
+    const std::string item = stack.isEmpty() ? std::string() : stack.type().name;
+    const bool book = item == "book" || item == "written_book" || item == "writable_book" || item == "enchanted_book" || item == "knowledge_book";
+    if (!full && !book) return false;
+    BlockStorage& storage = storages_.ensure({hit.x, hit.y, hit.z}, StorageKind::ChiseledBookshelf);
+    ItemStack& place = storage.items.item(slot);
+    const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
+    std::string name = item;
+    storage.lastShelfSlot = slot;
+    if (full) {
+        name = place.isEmpty() ? std::string("book") : place.type().name;
+        ItemStack out = place;
+        place = ItemStack();
+        takeInHand(stack, std::move(out));
+    } else {
+        place = stack.copyWithCount(1);
+        useUpOne(stack);
+    }
+    const std::string event = std::string("block.chiseled_bookshelf.") + (full ? "pickup" : "insert") + (name == "enchanted_book" ? ".enchanted" : "");
+    playWorldSound(event, SoundSource::Blocks, 1.0f, 1.0f, &where);
+    setBlock(hit.x, hit.y, hit.z, registry_->with(shelf, occupied, full ? "false" : "true"));
+    return true;
+}
+
 }  // namespace falcon

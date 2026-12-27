@@ -31,6 +31,7 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "lectern") return StorageKind::Lectern;
     if (name == "crafter") return StorageKind::Crafter;
     if (name == "spawner") return StorageKind::Spawner;
+    if (name == "chiseled_bookshelf") return StorageKind::ChiseledBookshelf;
     return StorageKind::None;
 }
 
@@ -61,6 +62,7 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::Lectern: return 1;       // the book on it
         case StorageKind::Crafter: return 9;       // its 3 x 3 grid
         case StorageKind::Spawner: return 0;       // (a spawner keeps no slots)
+        case StorageKind::ChiseledBookshelf: return 6;
         case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
@@ -116,7 +118,8 @@ NbtTag BlockStorages::toNbt() const {
             !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty())) &&
             !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
             !(storage->kind == StorageKind::Crafter && storage->crafter.disabled != 0) &&
-            !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty()) && storage->kind != StorageKind::Hopper) {  // (an empty hopper still pulls)
+            !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty()) && storage->kind != StorageKind::Hopper &&
+            !(storage->kind == StorageKind::ChiseledBookshelf && storage->lastShelfSlot >= 0)) {  // (an empty hopper still pulls)
             continue;
         }
         NbtTag t = NbtTag::compound();
@@ -138,6 +141,7 @@ NbtTag BlockStorages::toNbt() const {
             t.put("beaconLevel", integer(b.level)).put("primary", NbtTag::ofString(b.primary)).put("secondary", NbtTag::ofString(b.secondary));
         }
         if (storage->kind == StorageKind::Lectern) t.put("page", integer(storage->lectern.page));
+        if (storage->kind == StorageKind::ChiseledBookshelf) t.put("lastSlot", integer(storage->lastShelfSlot));
         if (storage->kind == StorageKind::Crafter) {
             const CrafterState& c = storage->crafter;
             t.put("disabled", integer(c.disabled)).put("craftingTicks", integer(c.craftingTicks));
@@ -158,7 +162,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Spawner)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::ChiseledBookshelf)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
@@ -190,6 +194,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             storage.beacon.secondary = t.getString("secondary");
         }
         if (kind == StorageKind::Lectern) storage.lectern.page = std::max(0, static_cast<int>(t.getInt("page")));
+        if (kind == StorageKind::ChiseledBookshelf) storage.lastShelfSlot = static_cast<int>(t.getInt("lastSlot", -1));
         if (kind == StorageKind::Crafter) {
             CrafterState& c = storage.crafter;
             c.disabled = static_cast<std::uint16_t>(t.getInt("disabled") & 0x1FF);
