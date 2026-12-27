@@ -268,6 +268,91 @@ void BlockPhysics::dripstoneRandomTick(int x, int y, int z, Block b) {
     }
 }
 
+Block BlockPhysics::chorusShape(Block b, int x, int y, int z, const Reader& at) const {
+    static constexpr struct {
+        const char* name;
+        int dx, dz;
+    } kSides[4] = {{"north", 0, -1}, {"south", 0, 1}, {"west", -1, 0}, {"east", 1, 0}};
+    const auto nameAt = [&](int px, int py, int pz) -> const std::string& { return registry_.type(at(px, py, pz)).name; };
+    const auto holds = [&](const std::string& n) { return n == "chorus_plant" || n == "end_stone"; };
+    const std::string& self = registry_.type(b).name;
+    const bool stands = holds(nameAt(x, y - 1, z));
+    int beside = 0;
+    bool carried = false;
+    for (const auto& side : kSides) {
+        if (nameAt(x + side.dx, y, z + side.dz) != "chorus_plant") continue;
+        ++beside;
+        carried = carried || holds(nameAt(x + side.dx, y - 1, z + side.dz));
+    }
+    if (self == "chorus_flower") return stands || (beside == 1 && registry_.isAir(at(x, y - 1, z))) ? b : Block::Air;
+    if (!stands && !carried) return Block::Air;
+    const auto joins = [&](const std::string& n) { return n == "chorus_plant" || n == "chorus_flower"; };
+    Block out = registry_.with(b, "up", joins(nameAt(x, y + 1, z)) ? "true" : "false");
+    out = registry_.with(out, "down", joins(nameAt(x, y - 1, z)) || stands ? "true" : "false");
+    for (const auto& side : kSides) out = registry_.with(out, side.name, joins(nameAt(x + side.dx, y, z + side.dz)) ? "true" : "false");
+    return out;
+}
+
+// ChorusFlowerBlock.randomTick: the flower climbs, or splits into branches, leaving stalk behind it; after five years, or with no room, it dies.
+void BlockPhysics::growChorus(int x, int y, int z, Block b) {
+    const auto plant = registry_.find("chorus_plant");
+    const int age = std::atoi(std::string(registry_.get(b, "age")).c_str());
+    if (!plant || !host_.setBlock || age >= 5 || y + 1 >= kMaxY || !registry_.isAir(block(x, y + 1, z))) return;
+    const auto nameAt = [&](int px, int py, int pz) -> const std::string& { return registry_.type(block(px, py, pz)).name; };
+    const auto empty = [&](int px, int py, int pz) { return registry_.isAir(block(px, py, pz)); };
+    // No block on any side but the one it came from.
+    const auto clearBeside = [&](int px, int py, int pz, int fromX, int fromZ) {
+        static constexpr int kSides[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        return std::all_of(std::begin(kSides), std::end(kSides), [&](const int(&d)[2]) { return (d[0] == fromX && d[1] == fromZ) || empty(px + d[0], py, pz + d[1]); });
+    };
+    const Reader at = [this](int bx, int by, int bz) { return block(bx, by, bz); };
+    const auto stalk = [&] { host_.setBlock(x, y, z, chorusShape(*plant, x, y, z, at)); };
+    const auto flower = [&](int px, int py, int pz, int years) {
+        host_.setBlock(px, py, pz, registry_.with(b, "age", std::to_string(years)));
+        if (host_.sound) host_.sound(years >= 5 ? "block.chorus_flower.death" : "block.chorus_flower.grow", 1.0f, 1.0f, px + 0.5, py + 0.5, pz + 0.5);
+    };
+    bool climb = false, rooted = false;
+    const std::string& below = nameAt(x, y - 1, z);
+    if (below == "end_stone" || empty(x, y - 1, z)) {
+        climb = true;
+    } else if (below == "chorus_plant") {
+        int tall = 1;
+        for (int k = 0; k < 4; ++k) {
+            if (nameAt(x, y - tall - 1, z) != "chorus_plant") {
+                rooted = nameAt(x, y - tall - 1, z) == "end_stone";
+                break;
+            }
+            ++tall;
+        }
+        climb = tall < 2 || tall <= nextInt(rooted ? 5 : 4);
+    }
+    if (climb && clearBeside(x, y + 1, z, 0, 0) && empty(x, y + 2, z)) {
+        stalk();
+        flower(x, y + 1, z, age);
+        // (the stalk looks again, now that there is a flower over it)
+        host_.setBlock(x, y, z, chorusShape(block(x, y, z), x, y, z, at));
+        return;
+    }
+    if (age < 4) {
+        const int tries = nextInt(4) + (rooted ? 1 : 0);
+        static constexpr int kSides[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        bool split = false;
+        for (int i = 0; i < tries; ++i) {
+            const int(&d)[2] = kSides[nextInt(4)];
+            const int bx = x + d[0], bz = z + d[1];
+            if (!empty(bx, y, bz) || !empty(bx, y - 1, bz) || !clearBeside(bx, y, bz, -d[0], -d[1])) continue;
+            if (!split) stalk();  // (first, so that the branch has something to hold on to)
+            split = true;
+            flower(bx, y, bz, age + 1);
+        }
+        if (split) {
+            host_.setBlock(x, y, z, chorusShape(block(x, y, z), x, y, z, at));
+            return;
+        }
+    }
+    flower(x, y, z, 5);
+}
+
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
     if (registry_.type(b).name == "ice") {  // IceBlock.randomTick: a lamp close by melts it
         int sky = 0, lamp = 0;
@@ -293,6 +378,10 @@ bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
     }
     if (name == "redstone_ore" || name == "deepslate_redstone_ore") {  // RedStoneOreBlock.randomTick: the glow goes out
         if (registry_.get(b, "lit") == "true" && host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "lit", "false"));
+        return true;
+    }
+    if (name == "chorus_flower") {
+        growChorus(x, y, z, b);
         return true;
     }
     return weatherCopper(x, y, z, b);

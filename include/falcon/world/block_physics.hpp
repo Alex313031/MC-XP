@@ -187,6 +187,9 @@ private:
     bool ageingRandomTick(int x, int y, int z, Block b);
     bool weatherCopper(int x, int y, int z, Block b);
     void growAmethyst(int x, int y, int z);
+    void growChorus(int x, int y, int z, Block b);
+    // ChorusPlantBlock / ChorusFlowerBlock updateShape: the branch with its sides set to what they meet, or air when nothing holds it up.
+    [[nodiscard]] Block chorusShape(Block b, int x, int y, int z, const Reader& at) const;
     void dripstoneRandomTick(int x, int y, int z, Block b);
     void placeDripstone(int x, int y, int z, bool down);
     void meltIce(int x, int y, int z);
