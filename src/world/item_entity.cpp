@@ -63,6 +63,33 @@ void pushByWater(const Level& level, const BlockRegistry& registry, ItemEntity& 
     e.vz += push[2];
 }
 
+// Entity.moveTowardsClosestSpace: of the four sides and the top, the open one whose face of this cell is nearest; up when all are shut.
+void pushToOpenSpace(const Level& level, ItemEntity& e) {
+    const int bx = blockFloor(e.x), by = blockFloor(e.y + ItemEntity::kSize / 2.0), bz = blockFloor(e.z);
+    const double fx = e.x - bx, fy = e.y + ItemEntity::kSize / 2.0 - by, fz = e.z - bz;
+    struct Way {
+        int dx, dy, dz;
+        double distance;
+    };
+    const Way ways[] = {{0, 0, -1, fz}, {0, 0, 1, 1.0 - fz}, {-1, 0, 0, fx}, {1, 0, 0, 1.0 - fx}, {0, 1, 0, 1.0 - fy}};
+    Way best{0, 1, 0, 1.0E9};
+    for (const Way& way : ways) {
+        const double x = bx + way.dx + 0.5, y = by + way.dy, z = bz + way.dz + 0.5;
+        if (way.distance < best.distance && !aabbCollides(level, Aabb{x - 0.49, y + 0.01, z - 0.49, x + 0.49, y + 0.99, z + 0.49})) best = way;
+    }
+    constexpr double kSpeed = 0.2;
+    e.vx *= 0.75;
+    e.vy *= 0.75;
+    e.vz *= 0.75;
+    if (best.dx != 0) e.vx = best.dx * kSpeed;
+    if (best.dy != 0) e.vy = best.dy * kSpeed;
+    if (best.dz != 0) e.vz = best.dz * kSpeed;
+    e.x += e.vx;  // (noPhysics while inside: it moves through the block it is stuck in)
+    e.y += e.vy;
+    e.z += e.vz;
+    e.onGround = false;
+}
+
 }  // namespace
 
 ItemEntity& ItemEntities::spawn(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, int pickupDelay, float bobOffset) {
@@ -172,9 +199,7 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         pushByWater(level, registry, e);
         // Stuck inside a block (one was placed on it): the game pushes it to the nearest free space, here it is lifted out.
         if (aabbCollides(level, e.box().deflated(1.0E-7))) {
-            e.y += 0.1;
-            e.vy = 0.0;
-            e.onGround = false;
+            pushToOpenSpace(level, e);
             continue;
         }
         if (!e.onGround || e.vx * e.vx + e.vz * e.vz > 1.0E-5 || (tickCount_ + e.id) % 4 == 0) {
