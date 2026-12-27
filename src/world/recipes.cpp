@@ -1,6 +1,7 @@
 #include "falcon/world/recipes.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/components.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -237,13 +238,14 @@ bool ImbueRecipe::matches(const CraftingInput& grid) const {
 }
 
 bool RocketRecipe::matches(const CraftingInput& grid, int& fuelCount) const {
+    // (a firework star may go in as well, any number of them: it is what the rocket bursts into)
     int shells = 0;
     fuelCount = 0;
     for (const ItemStack& s : grid.items) {
         if (s.isEmpty()) continue;
         if (shell.test(s.item)) ++shells;
         else if (fuel.test(s.item)) ++fuelCount;
-        else return false;
+        else if (s.type().name != "firework_star") return false;
     }
     return shells == 1 && fuelCount >= 1 && fuelCount <= 3;
 }
@@ -288,7 +290,19 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         int fuel = 0;
         if (!r.matches(input, fuel)) continue;
         ItemStack out = r.result;
-        if (fuel > 1) out.components = "{minecraft:fireworks:{flight_duration:" + std::to_string(fuel) + "}}";  // (1 is the item's own)
+        std::string explosions;
+        for (const ItemStack& s : input.items) {
+            if (s.isEmpty() || s.type().name != "firework_star") continue;
+            const std::string_view burst = componentValue(s.components, "firework_explosion");
+            if (burst.empty()) continue;  // (a star with no explosion of its own adds none)
+            explosions += explosions.empty() ? "" : ",";
+            explosions += burst;
+        }
+        if (!explosions.empty()) {
+            out.components = "{minecraft:fireworks:{flight_duration:" + std::to_string(fuel) + ",explosions:[" + explosions + "]}}";
+        } else if (fuel > 1) {
+            out.components = "{minecraft:fireworks:{flight_duration:" + std::to_string(fuel) + "}}";  // (1 is the item's own)
+        }
         return CraftingMatch{out, index};
     }
     return std::nullopt;
