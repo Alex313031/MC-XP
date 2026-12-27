@@ -56,6 +56,7 @@ enum MobTrait : std::uint32_t {
     kMobSwims = 1u << 20,             // swims freely in water, without gravity (squid, fish, dolphin ...)
     kMobWaterBound = 1u << 21,        // runs out of air on land (WaterAnimal.handleAirSupply)
     kMobRooted = 1u << 22,            // shulker: stays on its block
+    kMobNoClip = 1u << 23,            // vex: flies through blocks
 };
 
 struct MobDrop {

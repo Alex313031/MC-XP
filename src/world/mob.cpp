@@ -79,6 +79,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"elder_guardian", MobKind::Hostile, 80.0f, 0.2f, 8.0f, 16.0f, kMobSwims, 10,
          {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.5f}, {"prismarine_crystals", 1, 1, 0.33f}, {"wet_sponge", 1, 1, 1.0f}}}},
         {"shulker", MobKind::Hostile, 30.0f, 0.0f, 4.0f, 16.0f, kMobRooted, 5, {{{"shulker_shell", 1, 1, 0.5f}}}},
+        {"vex", MobKind::Hostile, 14.0f, 0.3f, 4.0f, 16.0f, kMobFlies | kMobNoClip | kMobNoFallDamage, 3, {{}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -1287,6 +1288,15 @@ struct MobBrain final : MobActs {
     // feet towards its target, 1.25 blocks apart, each one a tick later than the last, and each biting for six when it has come up. The spell takes
     // a moment and leaves it open, so it only casts with the player three blocks off or more, and it still swings at anything that comes closer.
     void caster(double dist) {
+        // EvokerSummonSpellGoal: three vexes, when there are not already a swarm of them.
+        if (m.stateTicks > 0) {
+            --m.stateTicks;
+        } else if (dist < 16.0 && canSeePlayer() && std::count_if(mobs.mobs_.begin(), mobs.mobs_.end(), [](const Mob& o) { return std::string_view(o.species->id) == "vex"; }) < 4) {
+            m.stateTicks = 340;
+            m.shootCooldown = 100;
+            for (int i = 0; i < 3; ++i) mobs.queueSpawn("vex", m.x - 2.0 + mobs.randomInt(5), m.y + 1.0, m.z - 2.0 + mobs.randomInt(5));
+            sound("entity.evoker.prepare_summon", 1.0f, 1.0f);
+        }
         if (m.shootCooldown > 0) --m.shootCooldown;
         if (m.shootCooldown > 0 || dist < 3.0 || dist > 16.0 || !canSeePlayer()) return;
         m.shootCooldown = 100;  // (three seconds between spells; SpellcasterIllager's own timer)
@@ -1903,6 +1913,13 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.vy = m.dead() ? m.vy * 0.9 - 0.01 : m.vy * 0.9;
         m.vz *= 0.9;
         m.fallDistance = 0.0;
+    } else if ((sp.traits & kMobNoClip) != 0 && !m.dead()) {
+        m.x += m.vx;
+        m.y += m.vy;
+        m.z += m.vz;
+        m.vx *= 0.91;
+        m.vy *= 0.91;
+        m.vz *= 0.91;
     } else if (flies) {
         moveBody(level, m, m.vx, m.vy, m.vz, false);
         m.vx *= 0.91;

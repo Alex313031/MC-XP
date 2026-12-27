@@ -289,6 +289,50 @@ void shulker(MobActs& a) {
     }
 }
 
+// Vex: drifts round, then charges the player through whatever is in the way (VexChargeAttackGoal); a summoned one does not last (its limited life).
+void vex(MobActs& a) {
+    Mob& m = a.m;
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 32.0 * 32.0;
+    m.target = hunting ? 1 : 0;
+    if (m.attackCooldown > 0) --m.attackCooldown;
+    if (!m.persistent && m.age > 600 && m.age % 20 == 0) a.mobs.hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
+    if (hunting && m.variant == 0 && m.attackCooldown <= 0 && a.randomInt(20) == 0) {
+        m.variant = 1;  // (charging: its picture turns red)
+        a.sound("entity.vex.charge", 1.0f, 1.0f);
+    }
+    double tx = m.flyTargetX, ty = m.flyTargetY, tz = m.flyTargetZ;
+    if (m.variant == 1 && hunting) {
+        tx = a.in.player[0];
+        ty = a.in.player[1] + 0.5;
+        tz = a.in.player[2];
+        const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
+        if (x * x + y * y + z * z < 1.0) {
+            a.hurtPlayer(m.species->attack + (m.equipment[kMobHand].isEmpty() ? 0.0f : m.equipment[kMobHand].type().attackDamageBonus), 0.4f);  // (with its iron sword)
+            m.variant = 0;
+            m.attackCooldown = 40;
+        }
+    } else {
+        m.variant = 0;
+        if (--m.flyTimer <= 0) {
+            m.flyTimer = 40 + a.randomInt(40);
+            const bool near = hunting;
+            m.flyTargetX = (near ? a.in.player[0] : m.x) + a.randomInt(15) - 7;
+            m.flyTargetY = (near ? a.in.player[1] + 2.0 : m.y) + a.randomInt(5) - 2;
+            m.flyTargetZ = (near ? a.in.player[2] : m.z) + a.randomInt(15) - 7;
+            tx = m.flyTargetX;
+            ty = m.flyTargetY;
+            tz = m.flyTargetZ;
+        }
+    }
+    const double x = tx - m.x, y = ty - m.y, z = tz - m.z;
+    const double length = std::max(1.0e-6, std::sqrt(x * x + y * y + z * z));
+    const double accel = m.variant == 1 ? 0.04 : 0.015;
+    m.vx += x / length * accel;
+    m.vy += y / length * accel;
+    m.vz += z / length * accel;
+    a.turnBody(yawTowards(x, z), 30.0f);
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -314,6 +358,10 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "vex") {
+        vex(a);
+        return true;
+    }
     if (std::string_view(a.m.species->id) == "shulker") {
         shulker(a);
         return true;
