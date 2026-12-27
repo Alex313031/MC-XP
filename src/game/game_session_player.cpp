@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/cauldron.hpp"
 #include "falcon/util/log.hpp"
 #include "game_session_internal.hpp"
 
