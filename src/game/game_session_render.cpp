@@ -944,9 +944,11 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         int y = l.rowY;
         if (foodShakes(vitals_.saturation, vitals_.food, tick)) y += tickJitter(tick, icon, 3) - 1;
         const int x = l.foodX(icon);
-        g.blitSprite("hud/food_empty", x, y, 9, 9);
+        // Hud.extractFood: the Hunger effect turns the icons green.
+        const std::string rotten = hasEffect("hunger") ? "_hunger" : "";
+        g.blitSprite("hud/food_empty" + rotten, x, y, 9, 9);
         const BarFill fill = foodFill(icon, vitals_.food);
-        if (fill != BarFill::Empty) g.blitSprite(fill == BarFill::Full ? "hud/food_full" : "hud/food_half", x, y, 9, 9);
+        if (fill != BarFill::Empty) g.blitSprite((fill == BarFill::Full ? "hud/food_full" : "hud/food_half") + rotten, x, y, 9, 9);
     }
     // The air bubbles above the food bar: shown under water and while the breath is coming back; a bubble that has just gone pops.
     // (FALCON_TEST_AIR=<0..300> shows that much breath whatever the player is doing: a pinned camera, --cam, has no ticks to use any up.)
