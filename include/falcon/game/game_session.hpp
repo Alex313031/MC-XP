@@ -1630,6 +1630,14 @@ private:
     std::map<std::array<int, 3>, int> hopperCooldowns_;     // ticks until each hopper may move an item again
     SimpleContainer enderChest_{27};                        // the player's own ender chest (the same behind every ender chest block)
     std::unique_ptr<CompoundContainer> openCompound_;       // the two halves of the double chest that is open
+    // Shulker boxes broken since the last tick, with what was in them: their drop takes it with it (ShulkerBoxBlock).
+    struct BrokenShulker {
+        std::array<int, 3> at;
+        Item box;
+        std::vector<ItemStack> contents;
+    };
+    std::vector<BrokenShulker> brokenShulkers_;
+    void packBrokenShulkers();
     std::optional<std::array<int, 3>> openStoragePos_;      // the block whose window is open (a furnace's numbers follow it)
     // The enchanting table that is open (its bookshelves are counted where it stands) and the world's enchanting: the enchantments
     // of the data files, and the player's seed, which the save keeps and every offer that is used changes.

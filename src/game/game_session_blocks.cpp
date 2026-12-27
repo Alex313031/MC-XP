@@ -1283,6 +1283,11 @@ void GameSession::interact(double dt, bool active) {
                 const BlockType& type = registry_->type(placed);
                 playBlockSound(placed, "place", breakOrPlaceMix(type.soundVolume, type.soundPitch), SoundSource::Blocks, &where);
             }
+            // (a shulker box put down has what it was carrying)
+            if (!remote_ && !placing.contents.empty() && registry_->type(placed).name.ends_with("shulker_box")) {
+                BlockStorage& box = storages_.ensure({place[0], place[1], place[2]}, StorageKind::Shulker);
+                for (int i = 0; i < box.items.size() && i < static_cast<int>(placing.contents.size()); ++i) box.items.item(i) = placing.contents[static_cast<std::size_t>(i)];
+            }
             if (!creative() && !remote_) {
                 placing.shrink(1);
                 if (placing.isEmpty()) placing = ItemStack();

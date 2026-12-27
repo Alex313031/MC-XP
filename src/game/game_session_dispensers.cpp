@@ -320,6 +320,10 @@ void GameSession::dispenseFrom(int x, int y, int z) {
         case DispenseKind::PlaceBlock:
             // ShulkerBoxDispenseBehavior: the box goes down in the cell in front.
             setBlock(plan.cell[0], plan.cell[1], plan.cell[2], plan.block);
+            if (!held.contents.empty()) {
+                BlockStorage& box = storages_.ensure({plan.cell[0], plan.cell[1], plan.cell[2]}, StorageKind::Shulker);
+                for (int i = 0; i < box.items.size() && i < static_cast<int>(held.contents.size()); ++i) box.items.item(i) = held.contents[static_cast<std::size_t>(i)];
+            }
             held.shrink(1);
             break;
     }
