@@ -1,4 +1,5 @@
 #include "falcon/world/item_entity.hpp"
+#include "falcon/world/fluids.hpp"
 
 #include "falcon/world/player.hpp"
 
@@ -73,10 +74,29 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         } else if (e.fireTicks > 0) {
             --e.fireTicks;
         }
+        // CactusBlock.entityInside: a dropped item does not survive the spines. They stand a sixteenth inside their cell, so an item
+        // resting against one, or on top of it, is still outside: the box is tried a little wider and lower than it is.
+        bool pricked = false;
+        const Aabb box = e.box();
+        const int cy = blockFloor(e.y - 0.07);
+        for (int cx = blockFloor(box.minX - 0.07); cx <= blockFloor(box.maxX + 0.07); ++cx) {
+            for (int cz = blockFloor(box.minZ - 0.07); cz <= blockFloor(box.maxZ + 0.07); ++cz) {
+                pricked = pricked || registry.type(level.block(cx, cy, cz)).name == "cactus" || registry.type(level.block(cx, blockFloor(e.y + 0.1), cz)).name == "cactus";
+            }
+        }
+        if (pricked) {
+            e.stack = ItemStack();
+            continue;
+        }
         if (here.has(kStateWater)) {  // setUnderwaterMovement: floats up slowly
             e.vx *= 0.99;
             e.vz *= 0.99;
             e.vy += e.vy < 0.06 ? 5.0E-4 : 0.0;
+            // EntityFluidInteraction: a current carries what lies in it.
+            const std::array<double, 3> flow = FluidSimulator::flowAt(level, blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z));
+            e.vx += flow[0] * 0.014;
+            e.vy += flow[1] * 0.014;
+            e.vz += flow[2] * 0.014;
         } else {
             e.vy -= 0.04;  // gravity
         }
