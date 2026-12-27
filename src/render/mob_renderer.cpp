@@ -147,6 +147,7 @@ void copyPose(EntityPart& dst, EntityPart& whole) {
             part.rotation = src->rotation;
             part.scale = src->scale;
         }
+        copyPose(part, whole);  // (a horse's head turns inside its head_parts)
     }
 }
 
@@ -363,6 +364,14 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
         if (auto wool = loadEntityModel(dataDir_, baby ? "minecraft:sheep_baby#wool" : "minecraft:sheep#wool", woolError); wool && woolImage && !woolImage->empty()) {
             entry.wool = std::move(*wool);
             entry.woolTexture = std::make_unique<Texture2D>(*woolImage, FilterMode::Nearest);
+        }
+    }
+    if (!baby && (type == "horse" || type == "donkey" || type == "mule" || type == "pig" || type == "strider")) {  // SimpleEquipmentLayer: the saddle
+        std::string saddleError;
+        const auto saddleImage = readPicture("textures/entity/equipment/" + type + "_saddle/saddle.png");
+        if (auto saddle = loadEntityModel(dataDir_, "minecraft:" + type + "#saddle", saddleError); saddle && saddleImage && !saddleImage->empty()) {
+            entry.saddle = std::move(*saddle);
+            entry.saddleTexture = std::make_unique<Texture2D>(*saddleImage, FilterMode::Nearest);
         }
     }
     entry.ok = true;
@@ -586,6 +595,20 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         if (leather) {
             if (const Texture2D* overlay = armorTexture(picture, "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
         }
+    }
+    if (pose.saddled && loaded.saddle && loaded.saddleTexture) {
+        EntityPart saddle = *loaded.saddle;
+        copyPose(saddle, model);
+        if (!pose.ridden) {  // EquineSaddleModel: the reins hang only from a rider's hands
+            if (EntityPart* headParts = saddle.find("head_parts")) {
+                headParts->children.erase(std::remove_if(headParts->children.begin(), headParts->children.end(),
+                                                         [](const EntityPart& c) { return c.name == "left_saddle_line" || c.name == "right_saddle_line"; }),
+                                          headParts->children.end());
+            }
+        }
+        std::vector<Vertex> list;
+        collect(saddle, Xf{}, entity, all, list);
+        draw(list, *loaded.saddleTexture, 1.0f, 1.0f, 1.0f);
     }
     if (loaded.wool && loaded.woolTexture && !pose.sheared) {  // (a shorn sheep has nothing on its back to draw)
         EntityPart fleece = *loaded.wool;
