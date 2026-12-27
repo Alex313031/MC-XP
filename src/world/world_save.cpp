@@ -472,6 +472,11 @@ NbtTag stackToNbt(const ItemStack& stack) {
     }
     if (stack.mapId >= 0) t.put("mapId", integer(stack.mapId));
     if (stack.book.present) t.put("book", bookToNbt(stack.book));
+    if (!stack.contents.empty()) {  // (a shulker box's or a bundle's, each a stack of its own; empty slots keep their places)
+        std::vector<NbtTag> held;
+        for (const ItemStack& s : stack.contents) held.push_back(s.isEmpty() ? NbtTag::compound() : stackToNbt(s));
+        t.put("contents", NbtTag::ofList(std::move(held)));
+    }
     return t;
 }
 
@@ -511,6 +516,9 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     stack.mapId = static_cast<int>(tag.getInt("mapId", -1));
     if (const NbtTag* book = tag.get("book"); book != nullptr && book->type == NbtTag::Type::Compound) stack.book = bookFromNbt(*book);
     if (const int dyed = dye::dyedColor(stack.components); dyed >= 0) stack.tintColor = dyed;
+    if (const NbtTag* held = tag.get("contents"); held != nullptr && held->type == NbtTag::Type::List) {
+        for (const NbtTag& entry : held->items) stack.contents.push_back(entry.getString("id").empty() ? ItemStack() : stackFromNbt(entry));
+    }
     // Potions carry their liquid colour in the "minecraft:custom_color" component (0xAARRGGBB integer).
     if (!stack.components.empty()) {
         const std::string& comp = stack.components;

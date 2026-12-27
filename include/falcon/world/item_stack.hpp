@@ -57,6 +57,9 @@ struct ItemStack {
     // next operation on it costs that many levels more (see world/anvil.hpp). Not part of what makes two stacks alike here: Falcon
     // compares the components it keeps, not this one.
     int workPenalty = 0;
+    // What a shulker box (slot by slot, empty ones included) or a bundle (the newest first) holds: the game's container and
+    // bundle_contents components. Part of what makes two stacks alike.
+    std::vector<ItemStack> contents;
 
     ItemStack() = default;
     explicit ItemStack(Item i, int n = 1) : item(i), count(n) {}
@@ -104,6 +107,10 @@ struct ItemStack {
     if (a.isEmpty() && b.isEmpty()) return true;
     if (a.damage != b.damage || a.customName != b.customName || a.components != b.components) return false;
     if (a.potion.type != b.potion.type) return false;  // (potion_contents is a component: two kinds of tipped arrow do not stack)
+    if (a.contents.size() != b.contents.size()) return false;
+    for (std::size_t i = 0; i < a.contents.size(); ++i) {
+        if (a.contents[i].count != b.contents[i].count || !isSameItemSameComponents(a.contents[i], b.contents[i])) return false;
+    }
     if (a.lodestone.present != b.lodestone.present) return false;
     return !a.lodestone.present || (a.lodestone.dimension == b.lodestone.dimension && a.lodestone.x == b.lodestone.x &&
                                     a.lodestone.y == b.lodestone.y && a.lodestone.z == b.lodestone.z);

@@ -227,8 +227,21 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
             }
         }
     }
-    // ItemContainerContents.addToTooltip is read from the components: the first five stacks of a shulker box or the like, and how
-    // many more there are.
+    // ItemContainerContents.addToTooltip: the first five stacks of a shulker box, and how many more there are.
+    if (name.ends_with("shulker_box") && !stack.contents.empty()) {
+        int shown = 0, more = 0;
+        for (const ItemStack& held : stack.contents) {
+            if (held.isEmpty()) continue;
+            if (shown < 5) {
+                lines.push_back({format(language.get("item.container.item_count"), itemDisplayName(held, language), std::to_string(held.count)), 0xFFFFFFFFu});
+                ++shown;
+            } else {
+                ++more;
+            }
+        }
+        if (more > 0) lines.push_back({format(language.get("item.container.more_items"), std::to_string(more)), 0xFFFFFFFFu});
+    }
+    // (a stack from a server or the creative inventory only has this in its components' text)
     if (const std::vector<std::string_view> held = compoundsOf(componentValue(stack.components, "container")); !held.empty()) {
         constexpr std::size_t kShown = 5;
         for (std::size_t i = 0; i < held.size() && i < kShown; ++i) {
