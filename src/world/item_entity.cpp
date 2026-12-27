@@ -152,7 +152,7 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         e.zo = e.z;
         const Block cell = level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z));
         const StateInfo& here = registry.state(cell);
-        if (!e.stack.contents.empty() && willBurnOrBreak(level, registry, e)) {
+        if (!e.stack.contents.empty() && e.stack.type().name != "crossbow" && willBurnOrBreak(level, registry, e)) {
             // ItemEntity.onDestroyed (ShulkerBoxBlockItem, BundleItem): what was inside a destroyed box or bundle falls out.
             for (ItemStack& held : e.stack.contents) {
                 if (held.isEmpty()) continue;

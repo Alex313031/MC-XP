@@ -144,7 +144,17 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
 bool GameSession::loadCrossbow(ItemStack& crossbow) {
     if (remote_ || crossbow.isEmpty() || crossbow.type().name != "crossbow" || crossbow.charged) return false;
     ItemStack arrow;
-    if (!takeArrow(false, arrow)) return false;
+    // CrossbowItem.getSupportedHeldProjectiles: a rocket in the off hand is loaded instead of an arrow.
+    if (ItemStack& off = inventory_.offhand(); !off.isEmpty() && off.type().name == "firework_rocket") {
+        arrow = off.copyWithCount(1);
+        crossbow.contents = {arrow};  // (the rocket itself: what it bursts into)
+        if (!creative()) {
+            off.shrink(1);
+            if (off.isEmpty()) off = ItemStack();
+        }
+    } else if (!takeArrow(false, arrow)) {
+        return false;
+    }
     crossbow.charged = true;
     crossbow.loadedItem = arrow.item;
     crossbow.loadedPotion = arrow.potion.isEmpty() ? potionFromComponents(arrow.components) : arrow.potion.type;
@@ -162,8 +172,16 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
     const int arrows = hooks.multishot > 0 ? 3 : 1;
     ItemStack arrow(crossbow.loadedItem, crossbow.loadedItem == Item::Air ? 0 : 1);
     arrow.potion = makePotionContents(crossbow.loadedPotion);
+    const bool rocket = !arrow.isEmpty() && arrow.type().name == "firework_rocket";
+    if (rocket && !crossbow.contents.empty()) arrow = crossbow.contents.front();
     for (int i = 0; i < arrows; ++i) {
         const float aside = i == 0 ? 0.0f : (i == 1 ? projectiles::kMultishotAngle : -projectiles::kMultishotAngle);
+        if (rocket) {  // (a rocket leaves at 1.6 blocks a tick and flies straight)
+            const std::array<double, 3> look = Look{player_.yaw + aside, player_.pitch}.forward();
+            const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+            launchRocket(arrow, {eye[0], eye[1] - 0.15, eye[2]}, {look[0] * 1.6, look[1] * 1.6, look[2] * 1.6}, true);
+            continue;
+        }
         shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
                              static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside);
         if (i == 0 && !creative() && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot's extras are not real)
@@ -171,10 +189,11 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
     crossbow.charged = false;
     crossbow.loadedItem = Item::Air;
     crossbow.loadedPotion.clear();
+    crossbow.contents.clear();
     playWorldSound("item.crossbow.shoot", SoundSource::Players, 1.0f, 1.0f);
     if (!creative()) {
         if (!wearSkipped(crossbow) && crossbow.isDamageable()) {
-            ++crossbow.damage;
+            crossbow.damage += rocket ? 3 : 1;  // (CrossbowItem.getDurabilityUse)
             if (crossbow.damage >= crossbow.maxDamage()) {
                 breakItem(crossbow.type());  // worn out
                 crossbow = ItemStack();
