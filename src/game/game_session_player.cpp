@@ -352,6 +352,7 @@ void GameSession::tickFluids() {
 void GameSession::tickMobs() {
     if (!mobSim_) return;
     MobTick in;
+    in.playerHolds = {inventory_.selectedItem().item, inventory_.offhand().item};
     in.level = &renderer_.level();
     in.player = {player_.x, player_.y, player_.z};
     in.playerEyeY = player_.eyeY();

@@ -941,10 +941,35 @@ struct MobBrain {
         }
         if (m.trader) return m.love > 0 && seekPartner();  // (VillagerMakeLove)
         if (animalRule(sp().id) == nullptr) return false;
-        if (m.baby()) return followParent();
         if (m.love > 0) return seekPartner();
+        if (tempted()) return true;
+        if (m.baby()) return followParent();
         if (m.tamed && !isHorseKind(sp().id)) return followOwner();  // (a tamed horse stays where it was left)
         return false;
+    }
+
+    // TemptGoal: food held out within ten blocks is walked after, up to two and a half blocks off. A pig comes for a carrot on a stick too, a strider for
+    // its fungus on one. A tamed one minds its owner instead.
+    bool tempted() {
+        if (m.tamed || m.mount.ridden || in.foods == nullptr || distSq > 100.0) return false;
+        bool wanted = false;
+        for (const Item held : in.playerHolds) {
+            if (held == Item::Air) continue;
+            const std::string_view stick = steeringItem(sp().id);
+            wanted = wanted || in.foods->isFood(sp().id, held);
+            if (!stick.empty()) {
+                const auto id = itemRegistry().find(std::string(stick));
+                wanted = wanted || (id && *id == held);
+            }
+        }
+        if (!wanted) return false;
+        lookAt(in.player[0], in.playerEyeY, in.player[2]);
+        if (distSq > 6.25) {
+            walkTo(in.player[0], in.player[1], in.player[2], 1.2f);
+        } else {
+            stop();
+        }
+        return true;
     }
 
     // Animal.getBreedingPartner (what BreedGoal asks for): the nearest of its kind that is in love too, within eight blocks. At a block and a half the
