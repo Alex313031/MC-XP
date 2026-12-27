@@ -2,6 +2,7 @@
 
 #include "falcon/game/item_names.hpp"
 #include "falcon/world/books.hpp"
+#include "falcon/world/bundle.hpp"
 #include "falcon/world/components.hpp"
 #include "falcon/world/dye.hpp"
 #include "falcon/world/potions.hpp"
@@ -226,6 +227,18 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
                 lines.push_back({language.get("item.minecraft." + std::string(list.substr(at + 10, end - at - 10))), kTooltipGray});
             }
         }
+    }
+    // BundleItem's tooltip: what it holds and how full it is (the game draws these as a grid and a bar; here they are lines).
+    if (bundle::isBundle(stack)) {
+        if (stack.contents.empty()) {
+            lines.push_back({language.get("item.minecraft.bundle.empty.description"), kTooltipGray});
+        } else {
+            for (const ItemStack& held : stack.contents) {
+                lines.push_back({format(language.get("item.container.item_count"), itemDisplayName(held, language), std::to_string(held.count)), 0xFFFFFFFFu});
+            }
+        }
+        const int weight = bundle::contentWeight(stack);
+        lines.push_back({format(language.get("item.minecraft.bundle.fullness"), std::to_string(weight), std::to_string(bundle::kFull)), kTooltipGray});
     }
     // ItemContainerContents.addToTooltip: the first five stacks of a shulker box, and how many more there are.
     if (name.ends_with("shulker_box") && !stack.contents.empty()) {
