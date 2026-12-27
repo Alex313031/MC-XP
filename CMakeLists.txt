@@ -680,6 +680,7 @@ add_library(falcon_core
     src/game/game_session_potions.cpp
     src/game/game_session_ambient.cpp
     src/game/game_session_thrown.cpp
+    src/game/game_session_blockuse.cpp
     src/game/game_session_interact.cpp
     src/game/game_session_hanging.cpp
     src/game/game_session_dimensions.cpp

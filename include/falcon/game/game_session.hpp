@@ -520,6 +520,7 @@ private:
     void dripThrough(Block block, int x, int y, int z);
     // What a click with an item does to a block (game_session_interact.cpp).
     bool useItemOnBlock(ItemStack& stack, const BlockHit& hit);
+    bool placeOnWater(ItemStack& stack, const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);  // lily pads, frogspawn
     [[nodiscard]] Block sameShape(Block from, Block to) const;
     void useUpOne(ItemStack& stack);
     void wearTool(ItemStack& tool, int amount);

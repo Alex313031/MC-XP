@@ -952,6 +952,10 @@ void GameSession::interact(double dt, bool active) {
             placeCooldown_ = kPlaceDelay;
             return;
         }
+        if (placeOnWater(useStack, eye, look, useOffHand)) {
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
         // BottleItem.use: a glass bottle dipped in a water source becomes a bottle of water (what the brewing stand starts from).
         if (bucketName == "glass_bottle" && fillBottle(useStack, useOffHand)) {
             placeCooldown_ = kPlaceDelay;
