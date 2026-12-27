@@ -235,6 +235,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (blockName == "bell") out->joins_[i] = Join::Bell;
         if (blockName == "scaffolding") out->joins_[i] = Join::Scaffolding;
+        if (blockName == "big_dripleaf") out->joins_[i] = Join::Growing;
         if (blockName == "pointed_dripstone") out->joins_[i] = Join::Dripstone;
         for (const char* grows : {"kelp", "kelp_plant", "twisting_vines", "twisting_vines_plant", "weeping_vines", "weeping_vines_plant", "cave_vines", "cave_vines_plant"}) {
             if (blockName == grows) out->joins_[i] = Join::Growing;
@@ -446,6 +447,16 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     // GrowingPlantHeadBlock and GrowingPlantBodyBlock.updateShape: only the end of a kelp or hanging vine is its head.
     if (joins_[index] == Join::Growing) {
         std::string name = registry_->type(static_cast<int>(index)).name;
+        // BigDripleafBlock.updateShape: a leaf with another put on top of it is a length of stem.
+        if (name == "big_dripleaf") {
+            const std::string& over = registry_->type(static_cast<int>(registry_->state(at(x, y + 1, z)).block)).name;
+            if (over == "big_dripleaf" || over == "big_dripleaf_stem") {
+                if (const auto stem = registry_->find("big_dripleaf_stem")) {
+                    return registry_->with(registry_->with(*stem, "facing", registry_->get(block, "facing")), "waterlogged", registry_->get(block, "waterlogged"));
+                }
+            }
+            return canSurvive(block, x, y, z, at, light) ? block : commonBlocks().air;
+        }
         const bool body = name.ends_with("_plant");
         if (body) name.resize(name.size() - 6);
         const int way = name == "kelp" || name == "twisting_vines" ? 1 : -1;
