@@ -234,6 +234,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (nameEnds(blockName, "_wall")) out->joins_[i] = Join::Wall;
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (blockName == "bell") out->joins_[i] = Join::Bell;
+        if (blockName == "campfire" || blockName == "soul_campfire") out->joins_[i] = Join::Campfire;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
@@ -416,6 +417,10 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // CampfireBlock.updateShape: on a bale of hay it is a signal fire.
+    if (joins_[index] == Join::Campfire) {
+        return registry_->with(block, "signal_fire", registry_->type(static_cast<int>(registry_->state(at(x, y - 1, z)).block)).name == "hay_block" ? "true" : "false");
+    }
     // BellBlock.updateShape: it falls with what holds it, and a wall bell with walls both ways hangs between them.
     if (joins_[index] == Join::Bell) {
         const std::string_view attachment = registry_->get(block, "attachment");
