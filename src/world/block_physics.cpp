@@ -71,6 +71,15 @@ void BlockPhysics::runScheduled(int x, int y, int z) {
     const int index = registry_.state(block(x, y, z)).block;
     if (behaviours_->isFallable(index)) {
         tryFall(x, y, z);
+    } else if (registry_.type(index).name == "pointed_dripstone") {
+        // PointedDripstoneBlock.spawnFallingStalactite: every length from here down to the tip comes away.
+        if (registry_.get(block(x, y, z), "tip_direction") != "down" || !registry_.isAir(block(x, y + 1, z)) || !host_.setBlock) return;
+        for (int py = y; py >= kMinY; --py) {
+            const Block b = block(x, py, z);
+            if (registry_.state(b).block != index || registry_.get(b, "tip_direction") != "down") break;
+            host_.setBlock(x, py, z, Block::Air);
+            spawnFalling(b, x + 0.5, py, z + 0.5);
+        }
     } else if (behaviours_->isSpreadingFire(index)) {
         fireTick(x, y, z);
     } else {
@@ -352,6 +361,19 @@ void BlockPhysics::landFalling(FallingBlock& e) {
     const bool powder = behaviours_->isConcretePowder(index);
     const bool anvil = behaviours_->isAnvil(index);
     const bool inWater = registry_.state(block(bx, by, bz)).has(kStateWater);
+    if (registry_.type(index).name == "pointed_dripstone") {
+        // PointedDripstoneBlock.onBrokenAfterFall: a stalactite shatters into its item; its tip hurts whoever it lands on, six points a block fallen.
+        const int fell = static_cast<int>(std::ceil(e.fallDistance - 1.0));
+        if (fell > 0 && registry_.get(e.block, "thickness") == "tip" && host_.player && host_.hurtPlayer) {
+            const PhysicsPlayer player = host_.player();
+            if (player.hurtable && e.box().intersects(player.box)) host_.hurtPlayer(std::min(static_cast<float>(fell) * 6.0f, 40.0f));
+        }
+        if (host_.sound) host_.sound("block.pointed_dripstone.land", 1.0f, 1.0f, e.x, e.y, e.z);
+        const Item item = itemRegistry().itemOfBlock(index);
+        if (item != Item::Air) items_.spawn(ItemStack(item, 1), e.x, e.y, e.z, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
+        e.id = -1;
+        return;
+    }
     if (anvil) {
         const int i = static_cast<int>(std::ceil(e.fallDistance - 1.0));
         if (i >= 0) {
@@ -437,9 +459,14 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
         return b;
     }
     if (const std::string& name = registry_.type(index).name; name == "chorus_plant" || name == "chorus_flower") return chorusShape(b, x, y, z, at);
-    // PointedDripstoneBlock: a length with nothing to stand on or hang from comes down.
-    if (registry_.type(index).name == "pointed_dripstone")
-        return registry_.isAir(at(x, registry_.get(b, "tip_direction") == "down" ? y + 1 : y - 1, z)) ? Block::Air : b;
+    // PointedDripstoneBlock: a length with nothing to stand on breaks; a stalactite with nothing to hang from falls two ticks later.
+    if (registry_.type(index).name == "pointed_dripstone") {
+        const bool hangs = registry_.get(b, "tip_direction") == "down";
+        if (!registry_.isAir(at(x, hangs ? y + 1 : y - 1, z))) return b;
+        if (!hangs) return Block::Air;
+        schedule(x, y, z, 2);
+        return b;
+    }
     // AmethystClusterBlock.canSurvive: a bud or a cluster needs the block it grew out of.
     if (const std::string& name = registry_.type(index).name; name == "amethyst_cluster" || name.ends_with("_amethyst_bud")) {
         const std::string_view facing = registry_.get(b, "facing");
