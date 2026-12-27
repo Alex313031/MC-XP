@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace falcon {
@@ -748,6 +750,40 @@ void witch(MobActs& a) {
     a.sound("entity.witch.throw", 1.0f, 0.8f + a.random() * 0.4f);
 }
 
+// Silverfish: hurt, it calls the others out of the infested blocks round it (SilverfishWakeUpFriendsGoal); with nothing to do it burrows into a
+// stone beside it (SilverfishMergeWithStoneGoal). False, so that it goes on as any monster does.
+bool silverfish(MobActs& a) {
+    Mob& m = a.m;
+    const BlockRegistry& registry = blockRegistry();
+    const int bx = static_cast<int>(std::floor(m.x)), by = static_cast<int>(std::floor(m.y + 0.5)), bz = static_cast<int>(std::floor(m.z));
+    if (m.hurtTime == 9 && m.stateTicks == 0) m.stateTicks = 20;
+    if (m.stateTicks > 0 && --m.stateTicks == 0) {
+        for (int dy = -5; dy <= 5; ++dy) {
+            for (int dz = -10; dz <= 10; ++dz) {
+                for (int dx = -10; dx <= 10; ++dx) {
+                    const std::string_view name = registry.type(a.level.block(bx + dx, by + dy, bz + dz)).name;
+                    if (!name.starts_with("infested_") || !a.in.mobGriefing || !a.setBlock(bx + dx, by + dy, bz + dz, Block::Air)) continue;
+                    a.mobs.queueSpawn("silverfish", bx + dx + 0.5, by + dy, bz + dz + 0.5);
+                    if (a.random() < 0.5f) return false;
+                }
+            }
+        }
+    }
+    if (m.target == 0 && a.in.mobGriefing && a.randomInt(100) == 0) {
+        const int side = a.randomInt(4);
+        const int x = bx + (side == 0 ? 1 : side == 1 ? -1 : 0), z = bz + (side == 2 ? 1 : side == 3 ? -1 : 0);
+        const std::string name = registry.type(a.level.block(x, by, z)).name;
+        const auto infested = name == "stone" || name == "cobblestone" || name == "stone_bricks" || name == "deepslate" ? registry.find("infested_" + name) : std::nullopt;
+        if (infested && a.setBlock(x, by, z, *infested)) {
+            a.particle("poof", m.x, m.y + 0.2, m.z);
+            m.health = 0.0f;
+            m.deathTime = 100;
+            return true;
+        }
+    }
+    return false;
+}
+
 // Creaking: it only moves while the player is not looking at it (Creaking.checkCanMove), and strikes when it gets there.
 void creaking(MobActs& a) {
     Mob& m = a.m;
@@ -845,6 +881,7 @@ bool tickSpecialBrain(MobActs& a) {
     }
     if (std::string_view(a.m.species->id) == "sniffer") return sniffer(a);
     if (std::string_view(a.m.species->id) == "goat") return goat(a);
+    if (std::string_view(a.m.species->id) == "silverfish") return silverfish(a);
     if (std::string_view(a.m.species->id) == "armadillo") return armadillo(a);
     if (std::string_view(a.m.species->id) == "camel") return camel(a);
     if (const std::string_view id = a.m.species->id; id == "ravager" || id == "zoglin") {
