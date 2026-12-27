@@ -34,17 +34,6 @@ namespace {
 // The name a biome is shown by ("Plains"): the game's own key for it, from the id with or without its namespace.
 std::string biomeNameKey(const std::string& id) { return "biome." + (id.rfind("minecraft:", 0) == 0 ? id : "minecraft:" + id); }
 
-// "minecraft:stone", "stone 5" or "stone[foo=bar]" (the count and the components are read as far as the name is concerned) -> a stack of that item.
-ItemStack itemStackArg(const std::string& text) {
-    std::string id = text.substr(0, text.find_first_of("[{ "));
-    int count = 1;
-    const std::size_t space = text.find(' ');
-    if (space != std::string::npos) count = std::max(1, std::atoi(text.c_str() + space + 1));
-    const auto item = itemRegistry().find(id);
-    if (!item || *item == Item::Air) return ItemStack();
-    return ItemStack(*item, count);
-}
-
 // The ids in one registry of the game's own data (registries.json: mob effects, particles, sound events, attributes ...), fully qualified and sorted.
 // Empty when that registry is not in the file (the biomes, enchantments and dimensions are not: their data is a folder each).
 std::vector<std::string> gameRegistry(const std::filesystem::path& dataRoot, const std::string& registry) {
@@ -151,23 +140,21 @@ void CommandRunner::run() {
 
 void CommandRunner::give() {
     if (!picksPlayer(arg("targets"))) return;
-    std::string id = arg("item");
-    const std::size_t bracket = id.find_first_of("[{");
-    if (bracket != std::string::npos) id.erase(bracket);
-    const auto item = itemRegistry().find(id);
-    if (!item || *item == Item::Air) return fail("Unknown item '" + id + "'");
+    const std::optional<ItemStack> made = itemArgument(arg("item"));
+    if (!made) return;
+    const Item* item = &made->item;
     const int count = find("count") != nullptr ? std::atoi(arg("count").c_str()) : 1;
     const int stackSize = itemRegistry().item(*item).maxStack;
-    if (count > stackSize * 100) return fail(tr("commands.give.failed.toomanyitems", {std::to_string(stackSize * 100), itemDisplayName(ItemStack(*item, 1), s.services_.language)}));
+    if (count > stackSize * 100) return fail(tr("commands.give.failed.toomanyitems", {std::to_string(stackSize * 100), itemDisplayName(*made, s.services_.language)}));
     int left = count;
     while (left > 0) {
-        ItemStack stack(*item, std::min(left, stackSize));
+        ItemStack stack = made->copyWithCount(std::min(left, stackSize));
         left -= stack.count;
         s.inventory_.add(stack);
         if (!stack.isEmpty()) s.dropFromPlayer(stack);  // (what does not fit is thrown on the ground, as the game does)
     }
     result = count;
-    say(tr("commands.give.success.single", {std::to_string(count), "[" + itemDisplayName(ItemStack(*item, 1), s.services_.language) + "]", s.services_.playerName}));
+    say(tr("commands.give.success.single", {std::to_string(count), "[" + itemDisplayName(*made, s.services_.language) + "]", s.services_.playerName}));
 }
 
 void CommandRunner::clear() {
@@ -1026,10 +1013,8 @@ void CommandRunner::itemReplace() {
     if (!has("replace") || !has("entity") || !has("with")) return unsupported("/item with that form");
     if (!picksPlayer(arg("target"))) return;
     const std::string slotName = arg("slots");
-    std::string id = arg("item");
-    id.erase(id.find_first_of("[{") == std::string::npos ? id.size() : id.find_first_of("[{"));
-    const auto item = itemRegistry().find(id);
-    if (!item) return fail("Unknown item '" + id + "'");
+    const std::optional<ItemStack> made = itemArgument(arg("item"));
+    if (!made) return;
     int slot = -1;
     const auto number = [&](const std::string& prefix) { return slotName.rfind(prefix, 0) == 0 ? std::atoi(slotName.c_str() + prefix.size()) : -1; };
     if (slotName == "weapon" || slotName == "weapon.mainhand") slot = s.inventory_.selected;
@@ -1043,7 +1028,7 @@ void CommandRunner::itemReplace() {
     else if (const int c = number("container."); c >= 0 && c < 36) slot = c;
     if (slot < 0) return fail(tr("commands.item.target.no_such_slot", {slotName}));
     const int count = find("count") != nullptr ? std::atoi(arg("count").c_str()) : 1;
-    ItemStack stack(*item, std::min(count, itemRegistry().item(*item).maxStack));
+    const ItemStack stack = made->copyWithCount(std::min(count, made->maxStackSize()));
     s.inventory_.item(slot) = stack;
     say(tr("commands.item.entity.set.success.single", {s.services_.playerName, "[" + itemDisplayName(stack, s.services_.language) + "]"}));
 }
@@ -1600,7 +1585,7 @@ void CommandRunner::lootCommand() {
         const int x = static_cast<int>(p.x), y = static_cast<int>(p.y), z = static_cast<int>(p.z);
         if (y < kMinY || y >= kMaxY) return fail(tr("argument.pos.outofworld"));
         if (!s.renderer_.level().isLoaded(x, z)) return fail(tr("argument.pos.unloaded"));
-        const ItemStack tool = find("tool") != nullptr ? itemStackArg(arg("tool")) : hand;
+        const ItemStack tool = find("tool") != nullptr ? itemArgument(arg("tool")).value_or(ItemStack()) : hand;
         const Block source = s.renderer_.level().block(x, y, z);
         shownTable = "minecraft:" + s.registry_->type(source).name;
         drops = s.loot_->drops(source, tool, s.rng_, s.lootLuck());
@@ -1608,7 +1593,7 @@ void CommandRunner::lootCommand() {
         std::string path = stripNamespace(arg("loot_table"));
         if (path.rfind("blocks/", 0) == 0) path.erase(0, 7);
         shownTable = path;
-        drops = s.loot_->roll(path, s.rng_, s.lootLuck(), has("fish"), find("tool") != nullptr ? itemStackArg(arg("tool")) : hand);
+        drops = s.loot_->roll(path, s.rng_, s.lootLuck(), has("fish"), find("tool") != nullptr ? itemArgument(arg("tool")).value_or(ItemStack()) : hand);
     } else {
         return unsupported("/loot with that form");
     }

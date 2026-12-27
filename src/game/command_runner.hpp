@@ -450,6 +450,8 @@ struct CommandRunner {
     };
     void store(const Store& into, int value);
 
+    [[nodiscard]] std::optional<ItemStack> itemArgument(const std::string& text);  // nullopt after saying why
+
     // ---- the commands ----
     void run();
     void give();
