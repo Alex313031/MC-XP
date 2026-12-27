@@ -86,6 +86,16 @@ Block blockStateForPlacement(const PlacementContext& context) {
         if (const auto block = registry.findBlock(name.substr(0, at) + "_wall" + name.substr(at))) return registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
     }
 
+    // StandingSignBlock, BannerBlock, SkullBlock: one of sixteen turns. A sign or a banner faces the player, a head looks their way
+    // (RotationSegment.convertToSegment).
+    if (hasProperty(type, "rotation")) {
+        const bool head = endsWith(name, "_skull") || endsWith(name, "_head");
+        const float degrees = context.yaw + (head ? 0.0f : 180.0f);
+        const int segment = static_cast<int>(std::floor(degrees * 16.0f / 360.0f + 0.5f)) & 15;
+        set("rotation", std::to_string(segment).c_str());
+        return state;
+    }
+
     if (hasProperty(type, "axis") && !endsWith(name, "portal")) {  // logs, pillars, chains, hay: along the face that was clicked
         set("axis", clicked == kEast || clicked == kWest ? "x" : clicked == kUp || clicked == kDown ? "y" : "z");
         return state;
