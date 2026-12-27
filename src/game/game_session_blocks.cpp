@@ -1147,6 +1147,11 @@ void GameSession::interact(double dt, bool active) {
             if (heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || insidePlayer) return false;
             const std::array<double, 3> cursor = {eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y, eye[2] + look[2] * target_->distance - target_->z};
             Block placed = blockStateForPlacement({*registry_, heldBlock, *target_, player_.yaw, player_.pitch, player_.sneaking, cursor});
+            // SimpleWaterloggedBlock.getStateForPlacement: put into a water source, the block holds the water (a slab, stairs, a fence, a chest ...).
+            if (!registry_->get(placed, "waterlogged").empty() && registry_->type(there).name == "water" && registry_->state(there).fluidLevel == 0) {
+                placed = registry_->with(placed, "waterlogged", "true");
+                if (!registry_->get(placed, "lit").empty()) placed = registry_->with(placed, "lit", "false");  // (CampfireBlock: the water has it out)
+            }
             // BlockItem.canPlace: a plant needs its soil, and a tall one (DoubleHighBlockItem) the cell above free as well.
             const BlockSupport::Reader at = [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); };
             const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
