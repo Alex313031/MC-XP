@@ -227,8 +227,7 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
   frozen and takes **1 point of damage every 40 ticks (two seconds)** from then on, while the game rule **`freeze_damage`** is on (a hit's armor
   counts). Out of the snow the cold runs off two a tick. The **leather boots** of `#minecraft:freeze_immune_wearables` keep the cold off *and* hold the
   player **on top of** the block instead of letting them sink (`PowderSnowBlock.getCollisionShape` for an entity that can walk on it). Powder snow also
-  **puts a burning player out**. An empty bucket **picks the block up** into a `powder_snow_bucket`. The frost creeps over the screen as the cold builds. **Not done**: the frozen hearts the game
-  draws, powder snow melting near a light or leaving a bucket of it behind as a block of the same, mobs freezing (Falcon's mobs
+  **puts a burning player out**. An empty bucket **picks the block up** into a `powder_snow_bucket`. The frost creeps over the screen as the cold builds, and a frozen player's hearts turn to ice. **Not done**: powder snow melting near a light or leaving a bucket of it behind as a block of the same, mobs freezing (Falcon's mobs
   have no `freezeTime`), and a mob in the freeze-immune boots walking on top.
 * **Fish buckets** (`cod_bucket`, `salmon_bucket`, `pufferfish_bucket`, `tropical_fish_bucket`; `MobBucketItem` and `Bucketable`). Using one puts the
   fish back in the **water it is aimed at** (a source of water, within five blocks), at the middle of that block, facing the player, and leaves the empty

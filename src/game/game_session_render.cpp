@@ -911,8 +911,11 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
     const int absorptionHearts = static_cast<int>(std::ceil(absorption / 2.0f));
     // Regeneration makes the heart that is being refilled jump up two pixels (Hud.extractPlayerHealth's `k`).
     const int regenerating = hasEffect("regeneration") ? static_cast<int>(tick % static_cast<long long>(std::ceil(maxHealthF + 5.0f))) : -1;
-    const auto heartSprite = [hardcore](const char* kind, bool blinking) {
-        return std::string("hud/heart/") + (hardcore ? "hardcore_" : "") + kind + (blinking ? "_blinking" : "");
+    // Hud.HeartType.forPlayer: poisoned, else withered, else frozen (Entity.isFullyFrozen), else red; the sprites are "<type>_[hardcore_]<fill>".
+    const char* const heartType = hasEffect("poison") ? "poisoned_" : hasEffect("wither") ? "withered_" : player_.freezeTime >= 140 ? "frozen_" : "";
+    const char* const absorptionType = hasEffect("wither") ? "withered_" : "absorbing_";
+    const auto heartSprite = [hardcore](const char* type, const char* fill, bool blinking) {
+        return std::string("hud/heart/") + type + (hardcore ? "hardcore_" : "") + fill + (blinking ? "_blinking" : "");
     };
     // The armor bar above the hearts: ten icons, each two points, only while something is worn.
     if (const int armor = static_cast<int>(armorPoints()); armor > 0) {
@@ -932,10 +935,10 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         const int points = heart * 2;  // the health this heart starts at, so the last heart of the bar covers points+1
         if (heart >= maxHearts) {
             const int absorbed = points - maxHearts * 2;  // the absorption this heart covers, out of all of it
-            if (absorbed < absorptionPoints) g.blitSprite(heartSprite(absorbed + 1 == absorptionPoints ? "absorbing_half" : "absorbing_full", false), x, y, 9, 9);
+            if (absorbed < absorptionPoints) g.blitSprite(heartSprite(absorptionType, absorbed + 1 == absorptionPoints ? "half" : "full", false), x, y, 9, 9);
         }
-        if (blink && points < displayHealth_) g.blitSprite(heartSprite(points + 1 == displayHealth_ ? "half" : "full", true), x, y, 9, 9);
-        if (points < health) g.blitSprite(heartSprite(points + 1 == health ? "half" : "full", false), x, y, 9, 9);
+        if (blink && points < displayHealth_) g.blitSprite(heartSprite(heartType, points + 1 == displayHealth_ ? "half" : "full", true), x, y, 9, 9);
+        if (points < health) g.blitSprite(heartSprite(heartType, points + 1 == health ? "half" : "full", false), x, y, 9, 9);
     }
     for (int icon = 0; icon < 10; ++icon) {
         int y = l.rowY;
