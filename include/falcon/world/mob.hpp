@@ -52,6 +52,7 @@ enum MobTrait : std::uint32_t {
     kMobDragon = 1u << 16,            // the Ender Dragon: circles the island, charges and spits fire, is healed by the crystals
     kMobCrystal = 1u << 17,           // an end crystal: does not move, goes off when it is hurt
     kMobFangs = 1u << 18,             // evoker: raises a line of fangs towards its target (Evoker's attack spell)
+    kMobCube = 1u << 19,              // slime, magma cube: comes in sizes 1, 2 and 4, hops, splits when it dies
 };
 
 struct MobDrop {
@@ -202,6 +203,7 @@ struct Mob {
     int dragonXp = 12000;  // EnderDragon.tickDeath: 12000 the first kill, 500 after (hasPreviouslyKilledDragon)
     float oFlapTime = 0.0f, flapTime = 0.0f;
     double stepDist = 0.0;  // how far it has walked since its last footstep sound
+    int size = 1;           // AbstractCubeMob's size (slime, magma cube)
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
@@ -221,6 +223,8 @@ struct Mob {
 
     [[nodiscard]] bool dead() const { return health <= 0.0f; }
     [[nodiscard]] bool baby() const { return animalIsBaby(growingAge); }
+    // What the renderer draws it at: a slime's model is the smallest size's, a baby's is half.
+    [[nodiscard]] float renderScale() const { return size > 1 ? static_cast<float>(size) : animalScale(growingAge); }
     [[nodiscard]] float speedValue() const {
         float speed = baseSpeed > 0.0f ? baseSpeed : species->speed;
         for (const Effect& e : effects) {  // MobEffects.SPEED and SLOWNESS: +20% and -15% a level
@@ -378,8 +382,18 @@ public:
     [[nodiscard]] NbtTag toNbt() const;
     void fromNbt(const NbtTag& tag);
 
+    // A mob that is made in the middle of a tick (a slime's halves, a summoned vex): the list may not grow under its own loop, so it goes in after.
+    void queueSpawn(const std::string& type, double x, double y, double z, int size = 1) { pending_.push_back({type, x, y, z, size}); }
+    // AbstractCubeMob.setSize: the health, speed and box that go with a size, and the health filled up.
+    void setCubeSize(Mob& m, int size) const;
+
 private:
     friend struct MobBrain;
+    struct PendingSpawn {
+        std::string type;
+        double x = 0.0, y = 0.0, z = 0.0;
+        int size = 1;
+    };
     [[nodiscard]] float random() { return uniform_(rng_); }
     [[nodiscard]] int randomInt(int bound) { return bound <= 0 ? 0 : static_cast<int>(random() * static_cast<float>(bound)) % bound; }
 
@@ -414,6 +428,7 @@ private:
     std::vector<Mob> mobs_;
     std::vector<Projectile> shots_;
     std::vector<std::array<int, 2>> births_;  // the ids of the pairs whose baby is still to be made this tick
+    std::vector<PendingSpawn> pending_;
     std::set<std::pair<int, int>> populated_;  // chunks whose animals have been placed
     std::mt19937_64 rng_;
     // The kit a spawned mob is rolled with, on a source of its own: a mob's equipment must not shift the numbers its walking, its aims or its fuse are

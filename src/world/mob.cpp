@@ -5,6 +5,8 @@
 #include "falcon/world/player.hpp"
 #include "falcon/world/world_save.hpp"
 
+#include "mob_brain.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -66,7 +68,8 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"bat", MobKind::Passive, 6.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
         {"silverfish", MobKind::Hostile, 8.0f, 0.3f, 1.0f, 16.0f, 0, 5, {{}}},
         {"endermite", MobKind::Hostile, 8.0f, 0.3f, 2.0f, 16.0f, 0, 3, {{}}},
-        {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobLeaps, 1, {{{"slime_ball", 0, 2, 1.0f}}}},
+        {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1, {{{"slime_ball", 0, 2, 1.0f}}}},
+        {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f}}}},
         {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"ink_sac", 1, 3, 1.0f}}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -416,8 +419,18 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.flyAngle = random() * 6.28318f;
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
     rollEquipment(m);
+    if ((species->traits & kMobCube) != 0) setCubeSize(m, 1 << randomInt(3));  // (Slime.finalizeSpawn: 1, 2 or 4)
     mobs_.push_back(std::move(m));
     return &mobs_.back();
+}
+
+void Mobs::setCubeSize(Mob& m, int size) const {
+    m.size = std::clamp(size, 1, 127);
+    const float f = static_cast<float>(m.size);
+    m.baseHealth = f * f;
+    m.health = m.baseHealth;
+    if (std::string_view(m.species->id) == "slime") m.baseSpeed = 0.2f + 0.1f * f;
+    m.width = m.height = 0.52f * f;
 }
 
 Mob* Mobs::find(int id) {
@@ -598,6 +611,17 @@ void Mobs::die(Mob& m) {
     }
     // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
     if (m.baby()) return;
+    bool loot = true;
+    if ((m.species->traits & kMobCube) != 0) {
+        // AbstractCubeMob.remove: a big one breaks into two to four of half its size. Their loot tables: a slime's ball only from the smallest, a magma
+        // cube's cream only from the bigger ones.
+        const bool magma = std::string_view(m.species->id) == "magma_cube";
+        loot = magma ? m.size > 1 : m.size == 1;
+        for (int i = 0, n = m.size > 1 ? 2 + randomInt(3) : 0; i < n; ++i) {
+            const double half = static_cast<double>(m.width) * 0.25;
+            queueSpawn(m.species->id, m.x + (i % 2 == 0 ? -half : half), m.y + 0.5, m.z + (i / 2 == 0 ? -half : half), m.size / 2);
+        }
+    }
     if (host_.dropItem) {
         // What it wore and held (Mob.dropCustomDeathLoot): every slot with something in it is rolled for, the game's DEFAULT_EQUIPMENT_DROP_CHANCE
         // of 8.5 % a piece, and a slot the mob set to 1 or more always drops (a zombie's iron sword is set to 2.0). What is taken up off the ground
@@ -610,7 +634,7 @@ void Mobs::die(Mob& m) {
             if (mobLogEnabled()) falcon::log::line("mob: %s #%d dropped its %s (chance %.3f)\n", m.species->id, m.id, m.equipment[slot].type().name.c_str(), static_cast<double>(chance));
         }
         for (const MobDrop& drop : m.species->drops) {
-            if (drop.item == nullptr) break;
+            if (drop.item == nullptr || !loot) break;
             if (random() >= drop.chance) continue;
             const int n = drop.min + (drop.max > drop.min ? randomInt(drop.max - drop.min + 1) : 0);
             const auto item = itemRegistry().find(drop.item);
@@ -620,7 +644,8 @@ void Mobs::die(Mob& m) {
     }
     // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
     // ExperienceOrb.award); it is not added to the bar from here.
-    if (byPlayer && host_.addExperience) host_.addExperience(m.species->xp > 1 ? m.species->xp : 1 + randomInt(3), m.x, m.y + 0.5, m.z);
+    const int points = (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? m.species->xp : 1 + randomInt(3);
+    if (byPlayer && host_.addExperience) host_.addExperience(points, m.x, m.y + 0.5, m.z);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -786,6 +811,10 @@ void Mobs::breed(Mob& a, Mob& b) {
 // And its second half: the baby between them, at half the size, with the mean of their speed and health (Animal's attribute inheritance, drawn a
 // twentieth either way), and the player paid the one to seven points a new animal is worth.
 void Mobs::finishBirths() {
+    for (const PendingSpawn& p : pending_) {
+        if (Mob* made = spawn(p.type, p.x, p.y, p.z); made != nullptr && (made->species->traits & kMobCube) != 0) setCubeSize(*made, p.size);
+    }
+    pending_.clear();
     for (const std::array<int, 2>& birth : births_) {
         const Mob* a = find(birth[0]);
         const Mob* b = find(birth[1]);
@@ -820,27 +849,24 @@ void Mobs::finishBirths() {
 // ---------------------------------------------------------------------------------------------------------------
 // The brain
 
-struct MobBrain {
-    Mobs& mobs;
-    Mob& m;
-    const MobTick& in;
-    const Level& level;
-    double dx, dy, dz, distSq;  // to the player's feet
-
-    MobBrain(Mobs& mobs_, Mob& m_, const MobTick& in_) : mobs(mobs_), m(m_), in(in_), level(*in_.level) {
-        dx = in.player[0] - m.x;
-        dy = in.player[1] - m.y;
-        dz = in.player[2] - m.z;
-        distSq = dx * dx + dy * dy + dz * dz;
+struct MobBrain final : MobActs {
+    using MobActs::MobActs;
+    float random() override { return mobs.random(); }
+    int randomInt(int bound) override { return mobs.randomInt(bound); }
+    void hurtPlayer(float amount, float knockback) override {
+        if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
+    }
+    void sound(const char* event, float volume, float pitch) override {
+        if (mobs.host_.sound) mobs.host_.sound(event, m.x, m.y + 0.5, m.z, volume, pitch, m.species->kind != MobKind::Passive);
     }
     [[nodiscard]] const MobSpecies& sp() const { return *m.species; }
     [[nodiscard]] bool has(std::uint32_t trait) const { return (sp().traits & trait) != 0; }
 
-    [[nodiscard]] bool canSeePlayer() const {
+    [[nodiscard]] bool canSeePlayer() const override {
         return lineClear(level, m.x, m.eyeY(), m.z, in.player[0], in.playerEyeY, in.player[2]);
     }
 
-    void stop() {
+    void stop() override {
         m.moveSpeed = 0.0f;
         m.path.clear();
     }
@@ -856,7 +882,7 @@ struct MobBrain {
     }
 
     // Walks towards a cell with a path, found again now and then (a path takes some time to make: only a few are made each tick).
-    void walkTo(double tx, double ty, double tz, float speed) {
+    void walkTo(double tx, double ty, double tz, float speed) override {
         const std::array<int, 3> goal{fl(tx), fl(ty), fl(tz)};
         const double goalMoved = std::abs(goal[0] - m.pathGoal[0]) + std::abs(goal[1] - m.pathGoal[1]) + std::abs(goal[2] - m.pathGoal[2]);
         const bool done = m.pathIndex >= m.path.size();
@@ -912,20 +938,20 @@ struct MobBrain {
         }
     }
 
-    void turnBody(float target, float maxStep) {
+    void turnBody(float target, float maxStep) override {
         const float d = std::clamp(wrapDegrees(target - m.yaw), -maxStep, maxStep);
         m.yaw += d;
     }
 
     // The head follows what the mob looks at (the player, or straight ahead), at most 75 degrees off the body.
-    void lookAt(double tx, double ty, double tz) {
+    void lookAt(double tx, double ty, double tz) override {
         const double ddx = tx - m.x, ddz = tz - m.z, ddy = ty - m.eyeY();
         const float wantYaw = std::clamp(wrapDegrees(yawTo(ddx, ddz) - m.yaw), -75.0f, 75.0f);
         const float wantPitch = std::clamp(static_cast<float>(-std::atan2(ddy, std::sqrt(ddx * ddx + ddz * ddz))) * kDegrees, -40.0f, 40.0f);
         m.headYaw += std::clamp(wantYaw - m.headYaw, -30.0f, 30.0f);
         m.headPitch += std::clamp(wantPitch - m.headPitch, -20.0f, 20.0f);
     }
-    void lookAhead() {
+    void lookAhead() override {
         m.headYaw *= 0.8f;
         m.headPitch *= 0.8f;
     }
@@ -1167,7 +1193,7 @@ struct MobBrain {
         if (has(kMobTeleports)) enderman(dist);
     }
 
-    void wander() {
+    void wander() override {
         if (m.pathIndex < m.path.size()) {
             follow(0.8f);
             if (++m.stuckTimer > 100) stop();
@@ -1714,6 +1740,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.wantsJump = false;
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
+        else if (tickSpecialBrain(brain)) {}
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();
         else if (flies) brain.flyer();
@@ -2285,6 +2312,7 @@ NbtTag Mobs::toNbt() const {
         t.put("yaw", flt(static_cast<double>(m.yaw)));
         t.put("health", flt(static_cast<double>(m.health)));
         t.put("persistent", NbtTag::ofBool(m.persistent));
+        if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
         t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
         // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
@@ -2382,6 +2410,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
         for (const NbtTag& t : list->items) {
             Mob* m = spawn(t.getString("id"), t.getDouble("x"), t.getDouble("y"), t.getDouble("z"), t.getBool("persistent"));
             if (m == nullptr) continue;
+            if ((m->species->traits & kMobCube) != 0) setCubeSize(*m, static_cast<int>(t.getInt("Size", m->size)));
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
             m->burn = static_cast<int>(t.getInt("burn"));
             m->angry = static_cast<int>(t.getInt("angry"));

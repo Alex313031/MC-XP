@@ -136,7 +136,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         // An animal that has not grown up is drawn at half the size, from the game's own baby model and picture; a shorn sheep has no fleece and a
         // dyed one's is its dye (AgeableMob's scale, Sheep's color).
         pose.baby = m.baby();
-        pose.scale = animalScale(m.growingAge);
+        pose.scale = m.renderScale();
         pose.tamed = m.tamed || m.mount.cold;  // (a cold strider has a picture of its own, as a tamed wolf does)
         pose.sheared = m.sheared;
         pose.saddled = m.mount.saddled;

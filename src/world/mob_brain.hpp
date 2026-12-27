@@ -1,0 +1,45 @@
+#pragma once
+
+// What a species with wits of its own (world/mob_special.cpp) may ask of the shared brain (world/mob.cpp's MobBrain).
+
+#include "falcon/world/mob.hpp"
+
+namespace falcon {
+
+struct MobActs {
+    Mobs& mobs;
+    Mob& m;
+    const MobTick& in;
+    const Level& level;
+    double dx, dy, dz, distSq;  // to the player's feet
+
+    MobActs(Mobs& mobs_, Mob& m_, const MobTick& in_) : mobs(mobs_), m(m_), in(in_), level(*in_.level) {
+        dx = in.player[0] - m.x;
+        dy = in.player[1] - m.y;
+        dz = in.player[2] - m.z;
+        distSq = dx * dx + dy * dy + dz * dz;
+    }
+    MobActs(const MobActs&) = delete;
+    MobActs& operator=(const MobActs&) = delete;
+
+    [[nodiscard]] virtual float random() = 0;        // 0..1
+    [[nodiscard]] virtual int randomInt(int bound) = 0;  // 0..bound-1
+    virtual void walkTo(double tx, double ty, double tz, float speed) = 0;
+    virtual void turnBody(float target, float maxStep) = 0;
+    virtual void lookAt(double tx, double ty, double tz) = 0;
+    virtual void lookAhead() = 0;
+    virtual void stop() = 0;
+    virtual void wander() = 0;
+    [[nodiscard]] virtual bool canSeePlayer() const = 0;
+    // A blow or a shot's worth of damage, as the game gives it on Normal: the difficulty scales it here.
+    virtual void hurtPlayer(float amount, float knockback) = 0;
+    virtual void sound(const char* event, float volume, float pitch) = 0;
+
+protected:
+    ~MobActs() = default;
+};
+
+// True when the species is one of those here, which has then thought for this tick.
+bool tickSpecialBrain(MobActs& a);
+
+}  // namespace falcon

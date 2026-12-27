@@ -134,6 +134,7 @@ private:
         bool ok = false;
         EntityPart model;
         std::optional<EntityPart> wool;  // a sheep's fleece, a second model on top
+        std::optional<EntityPart> outer;  // a slime's see-through shell
         std::optional<EntityPart> small;  // an armor stand's small model
         std::optional<EntityPart> saddle;  // the saddle's own model, over the body
         std::unique_ptr<Texture2D> saddleTexture;

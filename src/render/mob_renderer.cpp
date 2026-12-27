@@ -88,7 +88,8 @@ constexpr MobSpec kMobs[] = {
     {"snow_golem", "snow_golem", "snow_golem/snow_golem", 's', 1.0f, 0.7f, 1.9f},
     {"silverfish", "silverfish", "silverfish/silverfish", 's', 1.0f, 0.4f, 0.3f},
     {"endermite", "endermite", "endermite/endermite", 's', 1.0f, 0.4f, 0.3f},
-    {"slime", "slime", "slime/slime", 's', 1.0f, 2.04f, 2.04f},
+    {"slime", "slime", "slime/slime", 's', 1.0f, 0.52f, 0.52f},  // (the smallest: a bigger one is drawn and boxed by its size)
+    {"magma_cube", "magma_cube", "slime/magmacube", 's', 1.0f, 0.52f, 0.52f},
     {"squid", "squid", "squid/squid", 's', 1.0f, 0.8f, 0.8f},
     {"turtle", "turtle", "turtle/turtle", 's', 1.0f, 1.2f, 0.4f},
     {"parrot", "parrot", "parrot/parrot_red_blue", 's', 1.0f, 0.5f, 0.9f},
@@ -392,6 +393,10 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
             entry.saddleTexture = std::make_unique<Texture2D>(*saddleImage, FilterMode::Nearest);
         }
     }
+    if (type == "slime") {  // the see-through shell round the little one (SlimeOuterLayer)
+        std::string outerError;
+        if (auto outer = loadEntityModel(dataDir_, "minecraft:slime#outer", outerError)) entry.outer = std::move(*outer);
+    }
     entry.ok = true;
     return entry;
 }
@@ -661,6 +666,16 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         const float green = static_cast<float>((pose.woolColor >> 8) & 0xFFu) / 255.0f;
         const float blue = static_cast<float>(pose.woolColor & 0xFFu) / 255.0f;
         draw(list, *loaded.woolTexture, red, green, blue);
+    }
+    if (loaded.outer) {
+        std::vector<Vertex> list;
+        collect(*loaded.outer, Xf{}, entity, all, list);
+        gl::Enable(gl::BLEND);
+        // (the shader writes an opaque alpha, so the shell is mixed by its own colour: what is behind shows through, tinted)
+        gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
+        draw(list, *loaded.texture, 1.0f, 1.0f, 1.0f);
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+        gl::Disable(gl::BLEND);
     }
     gl::BindVertexArray(0);
 }
