@@ -665,6 +665,54 @@ void bee(MobActs& a) {
     a.lookAhead();
 }
 
+// Goat (GoatAi's PrepareRamNearestTarget and RamTarget): every half minute to five minutes it lines up on a player a few blocks off and charges.
+// Running into stone, ore, packed ice or a log instead breaks off a horn. False while it is not charging. variant: the ticks left of a charge;
+// stateTicks: until the next one; flyTarget: the way it is going.
+bool goat(MobActs& a) {
+    Mob& m = a.m;
+    if (m.baby()) return false;
+    if (m.variant == 0) {
+        if (m.stateTicks == 0) m.stateTicks = 600 + a.randomInt(5400);
+        if (--m.stateTicks > 0) return false;
+        if (!a.in.playerTargetable || a.in.difficulty == 0 || a.distSq < 16.0 || a.distSq > 100.0 || std::abs(a.dy) > 1.0 || !a.canSeePlayer()) {
+            m.stateTicks = 40;
+            return false;
+        }
+        const double length = std::sqrt(a.dx * a.dx + a.dz * a.dz);
+        m.flyTargetX = a.dx / length;
+        m.flyTargetZ = a.dz / length;
+        m.variant = 40;
+        a.sound("entity.goat.prepare_ram", 1.0f, 1.0f);
+    }
+    --m.variant;
+    a.turnBody(yawTowards(m.flyTargetX, m.flyTargetZ), 90.0f);
+    a.lookAhead();
+    if (m.variant > 20) {  // (lowering its head)
+        a.stop();
+        return true;
+    }
+    m.vx = m.flyTargetX * 0.45;
+    m.vz = m.flyTargetZ * 0.45;
+    m.moveSpeed = 1.0f;
+    if (a.distSq < 2.0) {
+        a.hurtPlayer(m.species->attack, 1.2f);
+        a.sound("entity.goat.ram_impact", 1.0f, 1.0f);
+        m.variant = 0;
+    } else if (m.horizontalCollision) {
+        const std::string_view hit = blockRegistry().type(a.level.block(static_cast<int>(std::floor(m.x + m.flyTargetX * 0.8)), static_cast<int>(std::floor(m.y + 0.5)),
+                                                                     static_cast<int>(std::floor(m.z + m.flyTargetZ * 0.8)))).name;
+        const bool hard = hit == "stone" || hit == "packed_ice" || hit == "iron_ore" || hit == "coal_ore" || hit == "copper_ore" || hit == "emerald_ore" || hit.ends_with("_log");
+        if (hard && m.hornsLost < 2) {
+            ++m.hornsLost;
+            a.drop("goat_horn", 1);
+            a.sound("entity.goat.horn_break", 1.0f, 1.0f);
+        }
+        a.sound("entity.goat.ram_impact", 1.0f, 1.0f);
+        m.variant = 0;
+    }
+    return true;
+}
+
 // Creaking: it only moves while the player is not looking at it (Creaking.checkCanMove), and strikes when it gets there.
 void creaking(MobActs& a) {
     Mob& m = a.m;
@@ -757,6 +805,7 @@ bool tickSpecialBrain(MobActs& a) {
         return true;
     }
     if (std::string_view(a.m.species->id) == "sniffer") return sniffer(a);
+    if (std::string_view(a.m.species->id) == "goat") return goat(a);
     if (std::string_view(a.m.species->id) == "armadillo") return armadillo(a);
     if (std::string_view(a.m.species->id) == "camel") return camel(a);
     if (const std::string_view id = a.m.species->id; id == "ravager" || id == "zoglin") {

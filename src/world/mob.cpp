@@ -2638,6 +2638,7 @@ NbtTag Mobs::toNbt() const {
         if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
         if (m.charged) t.put("powered", NbtTag::ofBool(true));
+        if (m.hornsLost != 0) t.put("HornsLost", NbtTag::ofInteger(NbtTag::Type::Int, m.hornsLost));
         if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
         if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
         if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
@@ -2743,6 +2744,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
             m->burn = static_cast<int>(t.getInt("burn"));
             m->charged = t.getBool("powered");
+            m->hornsLost = static_cast<int>(t.getInt("HornsLost"));
             if (const auto carried = blockRegistry().find(t.getString("carriedBlockState"))) m->carried = *carried;
             m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
