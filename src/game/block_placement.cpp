@@ -74,6 +74,12 @@ Block blockStateForPlacement(const PlacementContext& context) {
         if (const auto block = registry.findBlock(wall)) return registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
     }
 
+    // ... and a sign or a banner the same way (a hanging sign is its own thing).
+    if (sideClicked && !endsWith(name, "_hanging_sign") && name.find("_wall_") == std::string::npos && (endsWith(name, "_sign") || endsWith(name, "_banner"))) {
+        const std::size_t at = name.rfind('_');
+        if (const auto block = registry.findBlock(name.substr(0, at) + "_wall" + name.substr(at))) return registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
+    }
+
     if (hasProperty(type, "axis") && !endsWith(name, "portal")) {  // logs, pillars, chains, hay: along the face that was clicked
         set("axis", clicked == kEast || clicked == kWest ? "x" : clicked == kUp || clicked == kDown ? "y" : "z");
         return state;
@@ -137,6 +143,10 @@ Block blockStateForPlacement(const PlacementContext& context) {
     }
     if (name == "ladder" && sideClicked) {
         set("facing", kFaceName[clicked]);
+        return state;
+    }
+    if (name == "cocoa" && sideClicked) {  // CocoaBlock: the pod faces the log it grows on
+        set("facing", kFaceName[opposite(clicked)]);
         return state;
     }
     if (name == "end_rod" || name == "lightning_rod") {

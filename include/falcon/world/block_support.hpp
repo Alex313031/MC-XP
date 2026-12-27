@@ -80,6 +80,14 @@ private:
         BigDripleafStem, // below is its stem or tags_[supportTag_] and above is the stem or the big dripleaf
         SmallDripleaf,   // below in tags_[supportTag_], or a water source where it stands on supports_vegetation
         Mangrove,        // hanging: above in supports_hanging_mangrove_propagule; else below in tags_[supportTag_]
+        // Blocks that only need something there (by name: ladders, rails, signs, carpets ...). "Something" is any block that is neither air
+        // nor a liquid: more lenient than the game's sturdy faces, so a slab or a stair never refuses them.
+        Floor,           // below (carpets, rails, plates, diodes, standing signs and banners, doors, twisting vines, kelp)
+        Ceiling,         // above (hanging roots, spore blossoms, weeping and cave vines)
+        Behind,          // opposite to where it faces (ladders, wall signs and banners)
+        Attached,        // buttons and levers: by their `face`, below, above or behind
+        Hanging,         // lanterns: above when hanging, else below
+        Cocoa,           // a jungle log the way it faces
     };
     const BlockRegistry* registry_ = nullptr;
     std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks answer

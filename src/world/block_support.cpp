@@ -55,6 +55,9 @@ std::vector<std::uint8_t> tagBlocks(const fs::path& tagDir, const BlockRegistry&
     return out;
 }
 
+// Whether the block called `name` is one that rests on or hangs from something, and which way.
+bool nameEnds(const std::string& name, std::string_view suffix) { return name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0; }
+
 // A class chain of block-behaviours.json: has("FlowerBlock") for ["FlowerBlock","VegetationBlock","Block"].
 using HasClass = std::function<bool(const char*)>;
 
@@ -196,6 +199,19 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
             rule = Rule::Tag;
             tag = "supports_vegetation";
         }
+        if (rule == Rule::None) {
+            if (name == "cocoa") rule = Rule::Cocoa;
+            else if (name == "lever" || nameEnds(name, "_button")) rule = Rule::Attached;
+            else if (name == "lantern" || nameEnds(name, "_lantern")) rule = name == "sea_lantern" || name == "jack_o_lantern" ? Rule::None : Rule::Hanging;
+            else if (name == "ladder" || nameEnds(name, "_wall_banner") || (nameEnds(name, "_wall_sign") && !nameEnds(name, "_wall_hanging_sign"))) rule = Rule::Behind;
+            else if (name == "hanging_roots" || name == "spore_blossom" || name == "weeping_vines" || name == "weeping_vines_plant" || name == "cave_vines" ||
+                     name == "cave_vines_plant")
+                rule = Rule::Ceiling;
+            else if (name == "repeater" || name == "comparator" || name == "rail" || nameEnds(name, "_rail") || nameEnds(name, "_pressure_plate") || nameEnds(name, "_carpet") ||
+                     name == "twisting_vines" || name == "twisting_vines_plant" || name == "kelp" || name == "kelp_plant" || (nameEnds(name, "_door") && !nameEnds(name, "_trapdoor")) ||
+                     (nameEnds(name, "_banner") && !nameEnds(name, "_wall_banner")) || (nameEnds(name, "_sign") && !nameEnds(name, "_hanging_sign")))
+                rule = Rule::Floor;
+        }
         out->rule_[i] = rule;
         out->supportTag_[i] = tagIndex(tag);
         if (has("SnowLayerBlock")) out->snowLayer_[i] = 1;
@@ -335,6 +351,24 @@ bool BlockSupport::canSurvive(Block block, int x, int y, int z, const Reader& at
                 return inTag(hangingMangroveTag_, aboveBlock);
             }
             return inTag(tag, belowBlock);
+        }
+        case Rule::Floor:
+        case Rule::Ceiling:
+        case Rule::Behind:
+        case Rule::Attached:
+        case Rule::Hanging:
+        case Rule::Cocoa: {
+            const std::string_view facing = registry_->get(block, "facing");
+            const int fx = facing == "east" ? 1 : facing == "west" ? -1 : 0, fz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+            if (rule == Rule::Cocoa) {
+                const std::string& log = registry_->type(at(x + fx, y, z + fz)).name;
+                return log == "jungle_log" || log == "jungle_wood" || log == "stripped_jungle_log" || log == "stripped_jungle_wood";
+            }
+            const std::string_view face = registry_->get(block, "face");
+            const bool below = rule == Rule::Floor || (rule == Rule::Attached && face == "floor") || (rule == Rule::Hanging && registry_->get(block, "hanging") != "true");
+            const bool above = rule == Rule::Ceiling || (rule == Rule::Attached && face == "ceiling") || (rule == Rule::Hanging && !below);
+            const StateInfo& on = below ? belowInfo : above ? info(x, y + 1, z) : info(x - fx, y, z - fz);
+            return !on.has(kStateAir) && !(on.has(kStateLiquid));
         }
         case Rule::None: break;
     }
