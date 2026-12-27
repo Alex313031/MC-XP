@@ -592,6 +592,11 @@ private:
     bool useBlockContainer(int x, int y, int z);  // the right click on a crafting table, chest, furnace ...: opens its window (true if the block was one)
     void openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at);
     void tickContainers();
+    // ---- hoppers (game_session_hoppers.cpp)
+    void tickHoppers();
+    bool hopperPush(int x, int y, int z, BlockStorage& hopper);
+    bool hopperPull(int x, int y, int z, BlockStorage& hopper);
+    [[nodiscard]] std::vector<std::pair<std::array<int, 3>, BlockStorage*>> hopperContainers(int x, int y, int z);
     void tickSpawners();  // BaseSpawner.serverTick for every spawner whose chunk is loaded
     [[nodiscard]] std::string defaultSpawnerMob(int x, int y, int z) const;
     // ---- dispensers and droppers (game_session_dispensers.cpp) ----
@@ -1599,6 +1604,7 @@ private:
     std::unique_ptr<RemoteMenu> remoteMenu_;  // the container a server opened (kept after it is closed, so that nothing points at a menu that is gone)
     std::string remoteMenuTitle_;
     BlockStorages storages_;                                // what the chests, furnaces ... of this world hold
+    std::map<std::array<int, 3>, int> hopperCooldowns_;     // ticks until each hopper may move an item again
     SimpleContainer enderChest_{27};                        // the player's own ender chest (the same behind every ender chest block)
     std::unique_ptr<CompoundContainer> openCompound_;       // the two halves of the double chest that is open
     std::optional<std::array<int, 3>> openStoragePos_;      // the block whose window is open (a furnace's numbers follow it)

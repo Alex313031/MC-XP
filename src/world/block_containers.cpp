@@ -116,7 +116,7 @@ NbtTag BlockStorages::toNbt() const {
             !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty())) &&
             !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
             !(storage->kind == StorageKind::Crafter && storage->crafter.disabled != 0) &&
-            !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty())) {
+            !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty()) && storage->kind != StorageKind::Hopper) {  // (an empty hopper still pulls)
             continue;
         }
         NbtTag t = NbtTag::compound();
