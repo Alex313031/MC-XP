@@ -120,6 +120,9 @@ public:
     [[nodiscard]] Block afterNeighborChange(Block block, int x, int y, int z, const Reader& at);
 
     void lightningCleansCopper(int x, int y, int z);  // (block_ageing.cpp)
+    // Block.onProjectileHit for bells, TNT, campfires, candles and chorus flowers; `face` is the side struck (world/redstone.hpp: kFaceName),
+    // `hitY` the height of the hit (projectile_hits.cpp).
+    void projectileHit(int x, int y, int z, int face, double hitY, bool burning);
     // Fire. canPlaceFireAt is BaseFireBlock.canBePlacedAt: the cell is empty and a fire could stand there.
     [[nodiscard]] bool canPlaceFireAt(int x, int y, int z) const;
     [[nodiscard]] Block fireStateAt(int x, int y, int z) const;  // BaseFireBlock.getState

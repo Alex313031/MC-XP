@@ -579,7 +579,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             };
             // TargetBlock.onProjectileHit: an arrow (or a fireball) of the world's own came to a block, and a target block among them answers
             // it with the signal its twenty (an arrow) or eight ticks hold.
-            mobHost.projectileHitBlock = [this](int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow) {
+            mobHost.projectileHitBlock = [this](int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow, bool burning) {
+                if (physics_) physics_->projectileHit(x, y, z, face, hitY, burning);
                 if (redstone_ && registry_ && registry_->type(renderer_.level().block(x, y, z)).name == "target") {
                     redstone_->projectileHit(x, y, z, hitX, hitY, hitZ, face, arrow);
                 }

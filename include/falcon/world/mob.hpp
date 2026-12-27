@@ -307,7 +307,7 @@ struct MobsHost {
     std::function<bool(int x, int y, int z, Block)> setBlock;
     // A shot of the world's own (an arrow, a fireball) came to a block: the block, the face it struck (the six directions, see
     // world/redstone.hpp), where it struck it, and whether it was an arrow. What a target block answers a hit with (TargetBlock.onProjectileHit).
-    std::function<void(int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow)> projectileHitBlock;
+    std::function<void(int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow, bool burning)> projectileHitBlock;
 };
 
 // What a tick knows about the world and the player.
