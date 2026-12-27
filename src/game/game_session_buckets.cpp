@@ -6,6 +6,8 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/world/cauldron.hpp"
+#include "falcon/world/components.hpp"
+#include "falcon/world/dye.hpp"
 #include "falcon/world/potions.hpp"
 
 #include <algorithm>
@@ -241,6 +243,35 @@ bool GameSession::useCauldron(const std::array<double, 3>& eye, const std::array
     const Block target = level.block(hit[0], hit[1], hit[2]);
     if (!cauldron::isCauldron(*registry_, target)) return false;
     const cauldron::Contents before = cauldron::contentsOf(*registry_, target);
+    // CauldronInteraction's DYED_ITEM and SHULKER_BOX: water washes a dye or a shulker box's colour out, a level of it at a time.
+    if (before.fill == cauldron::Fill::Water && before.level > 0) {
+        const std::string& name = held.type().name;
+        const bool dyed = dye::dyedColor(held.components) >= 0;
+        const bool box = name.ends_with("_shulker_box");
+        if (dyed || box) {
+            ItemStack clean = held.copyWithCount(1);
+            if (box) {
+                const auto plain = itemRegistry().find("shulker_box");
+                if (!plain) return false;
+                clean.item = *plain;
+            } else {
+                clean.components = withoutComponent(clean.components, "dyed_color");
+                clean.tintColor = -1;
+            }
+            const cauldron::Contents after = before.level > 1 ? cauldron::Contents{cauldron::Fill::Water, before.level - 1} : cauldron::Contents{};
+            const std::array<double, 3> at = {hit[0] + 0.5, hit[1] + 0.5, hit[2] + 0.5};
+            setBlock(hit[0], hit[1], hit[2], cauldron::stateOf(*registry_, after));
+            playWorldSound("item.bucket.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            if (held.count <= 1) {
+                held = clean;
+            } else {
+                held.shrink(1);
+                if (!inventory_.add(clean)) dropFromPlayer(clean);
+            }
+            swingArm(offhand);
+            return true;
+        }
+    }
     const cauldron::Interaction done = cauldron::interact(before, held.type().name);
     if (!done.handled) return false;
     const std::array<double, 3> where = {hit[0] + 0.5, hit[1] + 0.5, hit[2] + 0.5};
