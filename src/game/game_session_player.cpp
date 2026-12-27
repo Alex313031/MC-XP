@@ -843,6 +843,8 @@ void GameSession::die() {
     dead_ = true;
     deathRequested_ = true;
     composeDeathMessage();
+    // ServerPlayer.die: the pearls still in the air go with their thrower.
+    if (gameRuleOn("ender_pearls_vanish_on_death")) std::erase_if(potions_, [](const LocalPotion& shot) { return shot.throwable == "ender_pearl"; });
     playWorldSound("entity.player.death", SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     if (remote_) return;  // (on a server what the player carried is dropped by it)
     lastDeath_ = {true, dimension_, static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z))};
