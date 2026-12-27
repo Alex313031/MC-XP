@@ -1860,8 +1860,13 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     // it has grown up, and its box is the species' again.
     const bool monster = sp.kind != MobKind::Passive && animalRule(sp.id) == nullptr;  // (a baby monster never grows up)
     if (m.growingAge != 0 && !(monster && m.growingAge < 0)) {
-        m.growingAge += m.growingAge < 0 ? 1 : -1;
+        const bool young = m.growingAge < 0;
+        m.growingAge += young ? 1 : -1;
         if (m.growingAge == 0) applyAgeSize(m);
+        // Turtle.ageBoundaryReached: growing up sheds a scute.
+        if (m.growingAge == 0 && young && std::string_view(sp.id) == "turtle" && host_.dropItem) {
+            if (const auto scute = itemRegistry().find("turtle_scute")) host_.dropItem(ItemStack(*scute, 1), m.x, m.y + 0.1, m.z);
+        }
     }
     if (m.growingAge != 0) m.love = 0;  // (Animal.aiStep: hearts are only for a grown animal that is not in a cooldown)
     if (m.love > 0 && --m.love % 10 == 0) emitAround(m, "heart", 1);  // (Animal.aiStep)
