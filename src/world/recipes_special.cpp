@@ -53,12 +53,64 @@ bool dye(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
     return true;
 }
 
+// The text of a list of colours, as a firework's components write it.
+std::string colorList(const std::vector<std::uint32_t>& colors) {
+    std::string out = "[I;";
+    for (const std::uint32_t c : colors) {
+        if (out.back() != ';') out += ',';
+        out += std::to_string(c);
+    }
+    return out + "]";
+}
+
+// FireworkStarRecipe: gunpowder and at least one dye, with at most one of a shape (a fire charge, a feather, a gold nugget, a head), of
+// glowstone dust (twinkle) and of a diamond (trail). Slots: dye, fuel, large_ball, burst, star, creeper, trail, twinkle.
+bool star(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
+    static constexpr const char* kShapes[4] = {"large_ball", "burst", "star", "creeper"};
+    std::vector<std::uint32_t> colors;
+    const char* shape = nullptr;
+    bool fuel = false, trail = false, twinkle = false;
+    for (const int cell : filledCells(input)) {
+        const ItemStack& s = cellOf(input, cell);
+        if (r.slots[0].test(s.item)) {
+            const int color = dye::indexOfItem(s.type().name);
+            if (color < 0) return false;
+            colors.push_back(dye::kFireworkColor[color]);
+            continue;
+        }
+        if (r.slots[1].test(s.item)) {
+            if (fuel) return false;
+            fuel = true;
+        } else if (r.slots[6].test(s.item)) {
+            if (trail) return false;
+            trail = true;
+        } else if (r.slots[7].test(s.item)) {
+            if (twinkle) return false;
+            twinkle = true;
+        } else {
+            std::size_t which = 0;
+            while (which < 4 && !r.slots[2 + which].test(s.item)) ++which;
+            if (which == 4 || shape != nullptr) return false;
+            shape = kShapes[which];
+        }
+    }
+    if (!fuel || colors.empty()) return false;
+    std::string explosion = std::string("{shape:\"") + (shape != nullptr ? shape : "small_ball") + "\",colors:" + colorList(colors);
+    if (trail) explosion += ",has_trail:1b";
+    if (twinkle) explosion += ",has_twinkle:1b";
+    explosion += '}';
+    out = r.result;
+    out.components = withComponent({}, "firework_explosion", explosion);
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
     kept = -1;
     switch (kind) {
         case SpecialKind::Dye: return slots.size() == 2 && dye(*this, input, out);
+        case SpecialKind::Star: return slots.size() == 8 && star(*this, input, out);
     }
     return false;
 }

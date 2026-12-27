@@ -722,7 +722,11 @@ public:
         r.kind = kind;
         for (const char* key : keys) {
             Ingredient ing;
-            if (const auto node = doc.find(key); node != doc.end()) (void)ingredient(*node, ing);
+            if (const auto node = doc.find(key); node != doc.end()) {
+                (void)ingredient(*node, ing);
+            } else if (const auto shapes = doc.find("shapes"); shapes != doc.end()) {  // (a firework star's, one level down)
+                if (const auto shape = shapes->find(key); shape != shapes->end()) (void)ingredient(*shape, ing);
+            }
             r.slots.push_back(std::move(ing));
         }
         if (doc.contains("result")) (void)result(doc["result"], r.result);
@@ -834,6 +838,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.rocket(id, *doc);
         } else if (type == "crafting_dye") {
             builder.special(id, SpecialKind::Dye, *doc, {"target", "dye"});
+        } else if (type == "crafting_special_firework_star") {
+            builder.special(id, SpecialKind::Star, *doc, {"dye", "fuel", "large_ball", "burst", "star", "creeper", "trail", "twinkle"});
         } else if (type == "smelting") {
             builder.cooking(id, CookingKind::Smelting, *doc);
         } else if (type == "blasting") {
