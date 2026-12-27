@@ -579,6 +579,10 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     }
     m->health -= applied;
     const std::string_view kind = m->species->id;
+    // Guardian.hurtServer: its spines answer a blow struck by hand (knockback is what tells one from an arrow or the world's own harm).
+    if (byPlayer && knockback > 0.0f && (kind == "guardian" || kind == "elder_guardian") && std::abs(fromX - m->x) < 4.0 && std::abs(fromZ - m->z) < 4.0 && host_.hurtPlayer) {
+        host_.hurtPlayer(2.0f, m->x, m->z, 0.0f);
+    }
     knockback *= kind == "ravager" ? 0.25f : kind == "zoglin" ? 0.4f : 1.0f;  // (KNOCKBACK_RESISTANCE)
     if (knockback > 0.0f && !dragon) push(id, knockback, fromX - m->x, fromZ - m->z);  // (pushed away from where the blow came from; the dragon keeps its course)
     const bool hostile = m->species->kind != MobKind::Passive;
