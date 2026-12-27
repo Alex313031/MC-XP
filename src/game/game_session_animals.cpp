@@ -28,6 +28,23 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (held.isEmpty()) held = ItemStack();
         return true;
     }
+    // Armadillo.mobInteract: a brush takes a scute off a grown one, and wears by sixteen.
+    if (std::string_view(mob->species->id) == "armadillo" && !mob->baby() && !held.isEmpty() && held.type().name == "brush") {
+        if (const auto scute = itemRegistry().find("armadillo_scute")) {
+            itemEntities_.spawn(ItemStack(*scute, 1), mob->x, mob->y + 0.3, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        const std::array<double, 3> at = {mob->x, mob->y + 0.3, mob->z};
+        playWorldSound("entity.armadillo.brush", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        if (!creative()) damageHeldTool(16);
+        return true;
+    }
+    // Parrot.mobInteract: a cookie poisons a parrot, and it dies of it.
+    if (std::string_view(mob->species->id) == "parrot" && !held.isEmpty() && held.type().name == "cookie") {
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        mobSim_->hurt(mobId, 1000.0f, player_.x, player_.z, 0.0f, true, true);
+        return true;
+    }
     // Creeper.mobInteract: flint and steel or a fire charge lights the fuse, and nothing puts it out again.
     if (std::string_view(mob->species->id) == "creeper" && !held.isEmpty() && (held.type().name == "flint_and_steel" || held.type().name == "fire_charge")) {
         mob->ignited = true;
