@@ -181,6 +181,31 @@ bool shield(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) 
     return true;
 }
 
+// BookCloningRecipe: a written book and any number of blank books give that many copies of the next generation; a copy of a copy
+// cannot be copied. The original stays in the grid.
+bool cloneBook(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out, int& kept) {
+    const ItemStack* source = nullptr;
+    int blanks = 0, at = -1;
+    for (const int cell : filledCells(input)) {
+        const ItemStack& s = cellOf(input, cell);
+        if (r.slots[0].test(s.item) && s.book.written()) {
+            if (source != nullptr) return false;
+            source = &s;
+            at = cell;
+        } else if (r.slots[1].test(s.item)) {
+            ++blanks;
+        } else {
+            return false;
+        }
+    }
+    if (source == nullptr || blanks == 0 || source->book.generation >= BookGeneration::CopyOfCopy) return false;
+    out = *source;
+    out.count = blanks;
+    out.book.generation = source->book.generation == BookGeneration::Original ? BookGeneration::Copy : BookGeneration::CopyOfCopy;
+    kept = at;
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
@@ -191,6 +216,7 @@ bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& ke
         case SpecialKind::StarFade: return slots.size() == 2 && starFade(*this, input, out);
         case SpecialKind::Repair: return repair(input, out);
         case SpecialKind::Shield: return slots.size() == 2 && shield(*this, input, out);
+        case SpecialKind::BookCloning: return slots.size() == 2 && cloneBook(*this, input, out, kept);
     }
     return false;
 }

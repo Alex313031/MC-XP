@@ -386,10 +386,14 @@ void ResultSlot::onTake(const MenuPlayer& player, const ItemStack&) {
     std::vector<ItemStack> grid;
     for (int i = 0; i < gridWidth_ * gridHeight_; ++i) grid.push_back(craftSlots_.item(i));
     const CraftingInput input = CraftingInput::fromGrid(gridWidth_, gridHeight_, grid);
+    int kept = -1;  // (a copied book's original is not used up)
+    if (const auto recipes = currentRecipeManager()) {
+        if (const auto match = recipes->find(input)) kept = match->kept;
+    }
     for (int row = 0; row < input.height; ++row) {
         for (int col = 0; col < input.width; ++col) {
             const int cell = (col + input.left) + (row + input.top) * gridWidth_;
-            if (craftSlots_.item(cell).isEmpty()) continue;
+            if (craftSlots_.item(cell).isEmpty() || row * input.width + col == kept) continue;
             const Item left = craftingRemainder(craftSlots_.item(cell).item);
             craftSlots_.removeItem(cell, 1);
             if (left == Item::Air) continue;

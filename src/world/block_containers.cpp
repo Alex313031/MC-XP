@@ -435,13 +435,15 @@ CrafterCraft craftFromGrid(BlockStorage& storage, const RecipeManager* recipes) 
     for (int i = 0; i < 9; ++i) {
         if (crafterSlotEnabled(storage.crafter, i)) grid[static_cast<std::size_t>(i)] = storage.items.item(i);
     }
-    const std::optional<CraftingMatch> match = recipes->find(CraftingInput::fromGrid(3, 3, grid));
+    const CraftingInput input = CraftingInput::fromGrid(3, 3, grid);
+    const std::optional<CraftingMatch> match = recipes->find(input);
     if (!match || match->result.isEmpty()) return out;
+    const int keptSlot = match->kept < 0 ? -1 : (match->kept / input.width + input.top) * 3 + match->kept % input.width + input.left;
     int used = 0;
     for (int i = 0; i < 9; ++i) {
         if (!crafterSlotEnabled(storage.crafter, i)) continue;
         ItemStack& stack = storage.items.item(i);
-        if (stack.isEmpty()) continue;
+        if (stack.isEmpty() || i == keptSlot) continue;
         const Item left = craftingRemainder(stack.item);
         if (left != Item::Air) out.remainders.emplace_back(left, 1);
         stack.shrink(1);
