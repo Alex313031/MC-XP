@@ -860,7 +860,8 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
         double dx, dy, dz;
         float impact;
         if (!affect(item.x, item.y, item.z, item.y + 0.125, 1.0f, dx, dy, dz, impact)) continue;
-        if (static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f) >= 5) {
+        // (ItemEntity.hurtServer: a nether star takes no harm from a blast, it is only thrown)
+        if (static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f) >= 5 && (item.stack.isEmpty() || item.stack.type().name != "nether_star")) {
             item.stack = ItemStack();
         } else {
             item.vx += dx * impact;
