@@ -129,6 +129,15 @@ public:
     void render(const Matrix4f& view, float fovDegrees, float aspect, double camX, double camY, double camZ, int nearChunks, const std::array<float, 3>& fogColor,
                 const std::array<float, 2>& envFog, gl::GLuint lightmapTexture, int fogNearChunks = -1, int holeChunkX = 0, int holeChunkZ = 0, int holeRadius2 = -1);
 
+    // Drawn through a shader pack's program instead of the LODs' own: the caller has set the program and the state, `viewProj` is what that
+    // program projects with (for the frustum test) and `tile` is told where each tile is (from the camera) and how wide its cells are.
+    struct PackDraw {
+        const Matrix4f* viewProj;
+        std::function<void(float x, float y, float z, float cell)> tile;
+    };
+    void setPackDraw(const PackDraw* pack) { pack_ = pack; }
+    [[nodiscard]] float floorLayer() const { return static_cast<float>(textures_.gravel); }
+
     [[nodiscard]] LodStats stats() const { return stats_; }
 
     // ---- real chunk summaries (worldgen/lod_real.hpp) ---------------------------------------------------------------------------------------------------------
@@ -258,6 +267,7 @@ private:
         Tile* partner = nullptr;  // set: this is a coarser tile dissolving out, pixel for pixel as `partner` dissolves in over it
         bool hidden = false;       // behind nearer ground this frame (see cullHidden)
     };
+    const PackDraw* pack_ = nullptr;
     LodHorizon horizon_;
     bool hiddenValid_ = false;  // the draw list's `hidden` flags hold for a camera within a block of these
     double hiddenX_ = 0.0, hiddenY_ = 0.0, hiddenZ_ = 0.0;

@@ -289,6 +289,8 @@ public:
     [[nodiscard]] const Matrix4f& viewProjection() const { return lastViewProj_; }
     // The far plane the last frame was drawn with (a shader pack's depth reconstruction needs it).
     [[nodiscard]] float farPlane() const { return lastFarPlane_; }
+    // How far the LODs reach (blocks) while a shader pack draws them, else 0: the pack's `far` and every projection reach out to it.
+    [[nodiscard]] float packLodBlocks() const { return packLodBlocks_; }
     // A shader pack whose gbuffers and shadow programs draw the chunks instead of the game's own
     // world shader (nullptr: the game's).
     void setIris(IrisPipeline* pipeline);
@@ -321,6 +323,8 @@ public:
     // The far plane of the chunks' pictures: across, the render distance (and a bit more); up and down, the farthest the world goes from the eyes. A camera at y 430 looks at chunks
     // 360 blocks below it, which a far plane of the render distance alone cut off (with LODs on, a hole in the ground under the player).
     [[nodiscard]] static float farPlaneFor(int radiusChunks, double cameraY);
+    // The same, out to the LODs when a shader pack draws them: they share the chunks' depth then, so everything must be projected alike.
+    [[nodiscard]] float sharedFarPlane(int radiusChunks, double cameraY) const;
     // 0..1: how much of the area within `radius` chunks is generated and meshed. 1 means everything is on screen.
     [[nodiscard]] float loadProgress(int radius) const;
     // How far one chunk is, for the loading screen's chunk map (main thread).
@@ -783,6 +787,7 @@ private:
     }
     Matrix4f lastViewProj_ = Matrix4f::identity();
     float lastFarPlane_ = 512.0f;
+    float packLodBlocks_ = 0.0f;
     IrisPipeline* iris_ = nullptr;
     // The game's own pictures of the sun and of the moon's phase, for a pack's gbuffers_skytextured
     // (its `texture`): cut from the atlas the sky draws from, made only when a pack asks for them.

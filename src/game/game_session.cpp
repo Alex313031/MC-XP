@@ -879,7 +879,8 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.projection = falcon::perspective(cam.fov, static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight)), 0.05f, renderer_.farPlane());
     frame.camera = {static_cast<float>(cam.x), static_cast<float>(cam.y), static_cast<float>(cam.z)};
     frame.nearPlane = 0.05f;
-    frame.farPlane = static_cast<float>(renderDistance() * 16);  // (Iris's `far` is the render distance in blocks: packs put their fog by it)
+    // (Iris's `far` is the render distance in blocks: packs put their fog by it. With the LODs in the pack's picture it is theirs, or the fog would hide them.)
+    frame.farPlane = std::max(static_cast<float>(renderDistance() * 16), renderer_.packLodBlocks());
     frame.time = seconds;
     frame.frameTime = 1.0f / 60.0f;
     frame.frameCounter = frameCounter;

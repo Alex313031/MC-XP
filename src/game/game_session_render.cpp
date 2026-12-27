@@ -218,7 +218,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     itemIcons_.setUseState(itemUseState());
     if (ready_) {  // start culling the entities and particles on the workers while the terrain is prepared and drawn
         const float aspect = framebufferWidth > 0 && framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : lastAspect_;
-        const float farPlane = WorldRenderer::farPlaneFor(renderer_.drawRadius(renderDistance()), cam.y);
+        const float farPlane = renderer_.sharedFarPlane(renderer_.drawRadius(renderDistance()), cam.y);
         const float nearPlane = cam.y > 256.0 ? std::clamp(farPlane / 4096.0f, 0.05f, 0.25f) : 0.05f;
         const Matrix4f frameViewProj = falcon::perspective(cam.fov, aspect, nearPlane, farPlane) * cameraView(cam);
         const std::array<double, 3> frameCamPos = {cam.x, cam.y, cam.z};

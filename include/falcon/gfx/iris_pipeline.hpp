@@ -225,6 +225,11 @@ public:
     // Binds the program the chunks are drawn with next (gbuffers_terrain, or gbuffers_water for the
     // translucent layer; the shadow program in the shadow pass).
     bool useTerrain(bool translucent);
+    // The far terrain through the pack's own terrain and water programs (LodRenderer::render hands each tile over). useLod: the ground (with a
+    // floor under the sea) or the sea; holeX/holeZ/holeRadius2: the circle of chunks to leave out, as LodRenderer::render takes it.
+    [[nodiscard]] bool lodActive() const { return terrain_.program != 0 && lodTerrain_.program != 0; }
+    bool useLod(bool water, float floorLayer, float holeX, float holeZ, float holeRadius2);
+    void setLodTile(float x, float y, float z, float cell);
     bool useShadow(bool translucent);
     // Where the section being drawn is, relative to the camera (the pack's chunkOffset).
     void setChunkOffset(float x, float y, float z);
@@ -295,7 +300,7 @@ private:
     unsigned int statsFbo_ = 0;
     void runSetupPasses();
     void runBeginPasses();
-    bool buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite = false);
+    bool buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite = false, bool lod = false);
     void bindTextures(Pass& pass);
     // The samplers a pack named itself (customTexture.<name>, image.<name>), from texture unit `unit` on.
     void bindNamedTextures(Pass& pass, int unit);
@@ -377,6 +382,9 @@ private:
     Pass skytextured_;   // gbuffers_skytextured: the sun and the moon as two quads
     Pass terrain_;       // gbuffers_terrain: the solid and cutout blocks
     Pass water_;         // gbuffers_water: the translucent blocks
+    Pass lodTerrain_;    // the same two programs over the far terrain's vertices
+    Pass lodWater_;
+    gl::GLuint lodAtlas_ = 0;  // one texel a layer: the picture's average colour
     Pass clouds_;        // gbuffers_clouds: the clouds the game's own cloud quads are drawn through
     Pass shadow_;        // shadow: the shadow map
     Pass shadowWater_;   // shadow_water, when the pack has one

@@ -2615,7 +2615,7 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     // Its own depth range: the nearest LOD is about where the chunks end, so the near plane can be far from the eyes, and the ratio stays small.
     const float nearPlane = std::max(2.0f, static_cast<float>(nearBlocks * 0.4));
     const float farPlane = static_cast<float>(maxBlocks * 1.5 + 4096.0);
-    const Matrix4f viewProj = perspective(fovDegrees, aspect, nearPlane, farPlane) * view;
+    const Matrix4f viewProj = pack_ != nullptr ? *pack_->viewProj : perspective(fovDegrees, aspect, nearPlane, farPlane) * view;
     const Frustum frustum = extractFrustum(viewProj);
 
     std::vector<Draw>& draws = draws_;  // (kept between frames: the draw list is filled without allocating)
@@ -2795,6 +2795,14 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         }
     }
 
+    int bound = -1;
+    if (pack_ != nullptr) {
+        gl::Enable(gl::DEPTH_TEST);
+        gl::DepthFunc(gl::LEQUAL);
+        gl::DepthMask(1);
+        gl::Disable(gl::CULL_FACE);
+        gl::BindVertexArray(vao_);
+    } else {
     program_.use();
     models_.bindTextures(0);  // the block pictures on unit 0, the light map on unit 2 (as the chunks' shader has them)
     gl::Uniform1i(uTex_, 0);
@@ -2815,10 +2823,10 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     gl::Disable(gl::CULL_FACE);  // (the edge walls and the far sides of valleys are seen from either side)
     gl::Disable(gl::BLEND);
     gl::BindVertexArray(vao_);
-    int bound = -1;
+    gl::Uniform1f(uTileFade_, 1.0f);
+    }
     int levelsSeen = 0;
     float currentFade = 1.0f;
-    gl::Uniform1f(uTileFade_, 1.0f);
     const auto drawOne = [&](const Draw& d, float fade) {
         // (Also the finer tiles that stand in for a leaf this frame, which are not in the wanted list: they are on the
         // screen, so they must not be let go while the list is only rebuilt when something changes.)
@@ -2837,6 +2845,9 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
             gl::VertexAttribPointer(1, 4, gl::UNSIGNED_BYTE, 1, sizeof(Vertex), reinterpret_cast<const void*>(8));
             gl::VertexAttribPointer(2, 4, gl::UNSIGNED_BYTE, 1, sizeof(Vertex), reinterpret_cast<const void*>(12));
         }
+        if (pack_ != nullptr) {
+            pack_->tile(rx, ry, rz, static_cast<float>(cellOf(d.key.level)));
+        } else {
         gl::Uniform3f(uOffset_, rx, ry, rz);
         gl::Uniform1f(uCell_, static_cast<float>(cellOf(d.key.level)));
         const auto grain = [](int t) { return static_cast<float>((static_cast<std::int64_t>(t) * 32) & 4095); };  // (32 cells a tile)
@@ -2844,6 +2855,7 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         if (fade != currentFade) {
             currentFade = fade;
             gl::Uniform1f(uTileFade_, fade);
+        }
         }
         // A wall is seen only from the side it looks to: a north wall from further north (-z) than it stands, and every wall of this tile stands between its edges.
         // So a tile wholly to one side of the camera needs one of the two ways along that axis, not both. (kFaceTop, North, South, West, East.)
@@ -2897,7 +2909,7 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
     for (const Draw& d : draws) {
         if (d.partner == nullptr) {
             drawOne(d, fadeOf(*d.tile));
-        } else if (const float in = fadeOf(*d.partner); in < 1.0f) {
+        } else if (const float in = fadeOf(*d.partner); in < 1.0f && pack_ == nullptr) {  // (a pack's programs have no dissolve: the new tile is there at once)
             drawOne(d, -std::max(in, 0.001f));
         }
     }
