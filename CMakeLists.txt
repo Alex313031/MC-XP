@@ -700,6 +700,7 @@ add_library(falcon_core
     src/game/item_render.cpp
     src/game/container_screen.cpp
     src/game/inventory_screen.cpp
+    src/game/horse_screen.cpp
     src/game/recipe_book.cpp
     src/game/recipe_book_panel.cpp
     src/game/create_world_screen.cpp

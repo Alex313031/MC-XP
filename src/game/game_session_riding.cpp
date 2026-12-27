@@ -1,6 +1,7 @@
 // GameSession: the player on an animal's back. AbstractHorse.mobInteract and doPlayerRide put them there, Entity.positionRider keeps them there, and
 // sneaking gets them off again. What the animal does under them is the mob's own (world/mount.hpp).
 #include "falcon/game/game_session.hpp"
+#include "falcon/game/screen_services.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +41,10 @@ bool GameSession::interactMount(int mobId, bool offhand) {
     if (!isHorseKind(mob->species->id)) {  // Pig.mobInteract, Strider.mobInteract: a saddled one carries whoever does not sneak
         if (!mob->mount.saddled || player_.sneaking) return false;
         boardMob(mobId);
+        return true;
+    }
+    if (mob->tamed && player_.sneaking) {
+        openHorseInventory(mobId);
         return true;
     }
     if (saddleMob(mobId, offhand)) return true;
@@ -82,6 +87,18 @@ bool GameSession::saddleMob(int mobId, bool offhand) {
             if (held.isEmpty()) held = ItemStack();
         }
         playWorldSound("entity.horse.armor", SoundSource::Neutral, 0.5f, 1.0f, &where);
+        return true;
+    }
+    // AbstractChestedHorse.equipChest: a chest on a tamed, grown donkey, mule or llama.
+    if (item == "chest" && takesChest(mob->species->id) && mob->tamed && !mob->baby() && !mob->mount.chested) {
+        mob->mount.chested = true;
+        mob->mount.chest.assign(15, ItemStack());
+        mob->persistent = true;
+        if (!creative()) {
+            held.shrink(1);
+            if (held.isEmpty()) held = ItemStack();
+        }
+        playWorldSound("entity.donkey.chest", SoundSource::Neutral, 1.0f, 1.0f, &where);
         return true;
     }
     if (item == "shears" && !mob->mount.bodyArmor.isEmpty()) {  // (the armour comes off before the saddle)
@@ -198,6 +215,54 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
         }
     }
     jumpRidingHeld_ = input.jump;
+}
+
+void GameSession::openHorseInventory(int mobId) {
+    Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
+    if (mob == nullptr || mob->dead() || mob->baby() || !mob->tamed || !isHorseKind(mob->species->id)) return;
+    const std::string species = mob->species->id;
+    stopUsingItem();
+    horseMenu_ = std::make_unique<HorseMenu>(inventoryMenu_->player(), takesSaddle(species), species == "horse", mountColumns(*mob));
+    if (mob->mount.saddled) {
+        if (const auto saddle = itemRegistry().find("saddle")) horseMenu_->gear().item(0) = ItemStack(*saddle, 1);
+    }
+    horseMenu_->gear().item(1) = mob->mount.bodyArmor;
+    for (int i = 0; i < horseMenu_->chest().size() && i < static_cast<int>(mob->mount.chest.size()); ++i) horseMenu_->chest().item(i) = mob->mount.chest[static_cast<std::size_t>(i)];
+    horseMenu_->onClicked = [this](int, int, ClickType, const std::vector<std::pair<int, ItemStack>>&, const ItemStack&) { syncHorseMenu(); };
+    horseMenu_->onRemoved = [this] {
+        syncHorseMenu();
+        horseMenuMobId_ = -1;
+    };
+    horseMenuMobId_ = mobId;
+    horseMenuTitle_ = services_.language.get("entity.minecraft." + species);
+    horseOpenRequested_ = true;
+}
+
+bool GameSession::openRiddenInventory() {
+    const Mob* mob = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    if (mob == nullptr || !mob->tamed || !isHorseKind(mob->species->id)) return false;
+    openHorseInventory(ridingMobId_);
+    return true;
+}
+
+void GameSession::syncHorseMenu() {
+    Mob* mob = horseMenuMobId_ >= 0 && mobSim_ ? mobSim_->find(horseMenuMobId_) : nullptr;
+    if (horseMenu_ == nullptr || mob == nullptr || mob->dead()) return;
+    mob->mount.saddled = !horseMenu_->gear().item(0).isEmpty();
+    mob->mount.bodyArmor = horseMenu_->gear().item(1);
+    for (int i = 0; i < horseMenu_->chest().size() && i < static_cast<int>(mob->mount.chest.size()); ++i) mob->mount.chest[static_cast<std::size_t>(i)] = horseMenu_->chest().item(i);
+    if (mob->mount.saddled) mob->persistent = true;
+}
+
+void GameSession::tickHorseMenu() {
+    const Mob* mob = mobSim_ ? mobSim_->find(horseMenuMobId_) : nullptr;
+    if (mob != nullptr && !mob->dead()) {
+        const double dx = mob->x - player_.x, dy = mob->y - player_.y, dz = mob->z - player_.z;
+        if (dx * dx + dy * dy + dz * dz <= 64.0) return;
+        syncHorseMenu();
+    }
+    horseMenuMobId_ = -1;
+    containerCloseRequested_ = true;
 }
 
 bool GameSession::boostMount(bool offhand) {

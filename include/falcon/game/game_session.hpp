@@ -9,6 +9,7 @@
 #include "falcon/game/command_tree.hpp"
 #include "falcon/game/effect_rules.hpp"
 #include "falcon/game/frame_stats.hpp"
+#include "falcon/game/horse_screen.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/game/screen_services.hpp"
 #include "falcon/game/hotbar_hud.hpp"
@@ -611,6 +612,18 @@ private:
     // ---- riding an animal (game_session_riding.cpp) ----
     bool interactMount(int mobId, bool offhand);  // a hand on a horse, a donkey, a mule or a llama: gets on it
     bool saddleMob(int mobId, bool offhand);      // a saddle put on an animal, or shorn off it
+    // The window of a horse, a donkey, a mule or a llama (HorseInventoryMenu).
+    void openHorseInventory(int mobId);
+    bool openRiddenInventory();  // the inventory key on a tamed mount opens its window instead of the player's own
+    [[nodiscard]] bool consumeHorseOpen() { return std::exchange(horseOpenRequested_, false); }
+    [[nodiscard]] HorseMenu* horseMenu() { return horseMenu_.get(); }
+    [[nodiscard]] const std::string& horseMenuTitle() const { return horseMenuTitle_; }
+    void syncHorseMenu();   // what was moved in the window goes onto the animal
+    void tickHorseMenu();   // the window shuts when the animal dies or is too far
+    std::unique_ptr<HorseMenu> horseMenu_;
+    std::string horseMenuTitle_;
+    int horseMenuMobId_ = -1;  // the animal whose window is open, or -1
+    bool horseOpenRequested_ = false;
     bool boostMount(bool offhand);                // FoodOnAStickItem.use: a ridden pig or strider is urged on
     void boardMob(int mobId);
     void dismountMob();

@@ -8,6 +8,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace falcon {
 
@@ -27,6 +28,9 @@ struct MountState {
     bool cold = false;          // Strider.isSuffocating: out of its lava it shivers and slows
     int boostTime = 0, boostTotal = 0;  // ItemBasedSteering: a pig's or a strider's burst of speed; no boost while the total is 0
     ItemStack bodyArmor;        // a horse's armour (the body equipment slot)
+    bool chested = false;       // a donkey, a mule or a llama with a chest strapped on
+    int strength = 0;           // a llama's (1..5): how many columns its chest has
+    std::vector<ItemStack> chest;  // what the chest holds, three rows of its width
     float landedFall = 0.0f;    // how far the fall that has just ended was, for the rider to take their share of; 0 when none
 };
 
@@ -52,6 +56,9 @@ bool startBoost(MountState& mount, float draw);
 [[nodiscard]] float boostFactor(const MountState& mount);
 // The folder name of a horse armour's picture (entity/equipment/horse_body): "gold" for golden_horse_armor, "" for anything that is no horse armour.
 [[nodiscard]] std::string horseArmorMaterial(std::string_view item);
+// AbstractChestedHorse: the animals a chest goes on, and the width of the chest it has now (getInventoryColumns: five, or a llama's strength).
+[[nodiscard]] bool takesChest(std::string_view species);
+[[nodiscard]] int mountColumns(const Mob& m);
 // Strider.floatStrider and canStandOnFluid: whether it stands on a lava surface this tick (so it walks there as on ground), and after it has
 // moved, keeping it on top of the lava (or rising through it).
 [[nodiscard]] bool striderStands(const Level& level, const Mob& m);

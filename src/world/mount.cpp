@@ -52,6 +52,13 @@ bool canSaddle(const Mob& m) {
     return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() && (!isHorseKind(m.species->id) || m.tamed);
 }
 
+bool takesChest(std::string_view species) { return species == "donkey" || species == "mule" || species == "llama"; }
+
+int mountColumns(const Mob& m) {
+    if (!m.mount.chested) return 0;
+    return std::string_view(m.species->id) == "llama" ? std::max(1, m.mount.strength) : 5;
+}
+
 std::string horseArmorMaterial(std::string_view item) {
     constexpr std::string_view kSuffix = "_horse_armor";
     if (item.size() <= kSuffix.size() || item.substr(item.size() - kSuffix.size()) != kSuffix) return {};
@@ -170,6 +177,10 @@ void rollMountAttributes(Mob& m, const std::function<float()>& random) {
     const float first = below(8), second = below(9);
     m.baseHealth = 15.0f + first + second;
     m.health = m.baseHealth;
+    if (std::string_view(m.species->id) == "llama") {  // Llama.setRandomStrength: 1 to 3, now and then up to 5
+        const int most = random() < 0.04f ? 5 : 3;
+        m.mount.strength = 1 + std::min(most - 1, static_cast<int>(random() * static_cast<float>(most)));
+    }
     if (std::string_view(m.species->id) != "horse") {
         m.baseSpeed = kChestedSpeed;
         m.mount.jumpStrength = kChestedJump;

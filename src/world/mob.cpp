@@ -590,6 +590,12 @@ void Mobs::die(Mob& m) {
         if (const auto saddle = itemRegistry().find("saddle")) host_.dropItem(ItemStack(*saddle, 1), m.x, m.y + 0.3, m.z);
     }
     if (!m.mount.bodyArmor.isEmpty() && host_.dropItem) host_.dropItem(m.mount.bodyArmor, m.x, m.y + 0.3, m.z);
+    if (m.mount.chested && host_.dropItem) {  // AbstractChestedHorse.dropEquipment: the chest and everything in it
+        if (const auto chest = itemRegistry().find("chest")) host_.dropItem(ItemStack(*chest, 1), m.x, m.y + 0.3, m.z);
+        for (const ItemStack& stack : m.mount.chest) {
+            if (!stack.isEmpty()) host_.dropItem(stack, m.x, m.y + 0.3, m.z);
+        }
+    }
     // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
     if (m.baby()) return;
     if (host_.dropItem) {
@@ -2256,6 +2262,18 @@ NbtTag Mobs::toNbt() const {
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
         t.put("Sheared", NbtTag::ofBool(m.sheared));
         if (m.mount.saddled) t.put("Saddle", NbtTag::ofBool(true));
+        if (m.mount.strength > 0) t.put("Strength", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.strength));
+        if (m.mount.chested) {
+            t.put("ChestedHorse", NbtTag::ofBool(true));
+            std::vector<NbtTag> items;
+            for (std::size_t slot = 0; slot < m.mount.chest.size(); ++slot) {
+                if (m.mount.chest[slot].isEmpty()) continue;
+                NbtTag entry = NbtTag::compound();
+                entry.put("Slot", NbtTag::ofInteger(NbtTag::Type::Int, static_cast<int>(slot))).put("item", stackToNbt(m.mount.chest[slot]));
+                items.push_back(std::move(entry));
+            }
+            if (!items.empty()) t.put("Items", NbtTag::ofList(std::move(items)));
+        }
         if (!m.mount.bodyArmor.isEmpty()) t.put("body_armor", stackToNbt(m.mount.bodyArmor));
         if (m.mount.temper > 0) t.put("Temper", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.temper));
         if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
@@ -2338,6 +2356,18 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->sheared = t.getBool("Sheared");
             m->mount.saddled = t.getBool("Saddle");
+            m->mount.strength = std::clamp(static_cast<int>(t.getInt("Strength", m->mount.strength)), 0, 5);
+            m->mount.chested = t.getBool("ChestedHorse");
+            m->mount.chest.clear();
+            if (m->mount.chested) {
+                m->mount.chest.resize(15);
+                if (const NbtTag* items = t.get("Items"); items != nullptr) {
+                    for (const NbtTag& entry : items->items) {
+                        const int slot = static_cast<int>(entry.getInt("Slot"));
+                        if (const NbtTag* stack = entry.get("item"); stack != nullptr && slot >= 0 && slot < 15) m->mount.chest[static_cast<std::size_t>(slot)] = stackFromNbt(*stack);
+                    }
+                }
+            }
             m->mount.bodyArmor = ItemStack();
             if (const NbtTag* armor = t.get("body_armor"); armor != nullptr) m->mount.bodyArmor = stackFromNbt(*armor);
             m->mount.temper = std::clamp(static_cast<int>(t.getInt("Temper")), 0, 100);
