@@ -179,7 +179,7 @@ random per chunk and per feature, the game's `FeatureSorter` order, and the plac
 ## Particles and small interactions
 
 * Effect swirls on the player, creatures and other players; biome spores and ash in the Nether; explosions; the sweep arc, damage hearts and critical arrow trails; bits while digging and when a tool breaks; spawner flames; rain splashes; the server's numbered level events.
-* By hand or tool: shovel paths and putting out campfires, hoe tilling, waxing and scraping copper, cake, flower pots, berries, carving pumpkins, snuffing candles, bone meal and the composter (a full one is ready at once, not a second later).
+* By hand or tool: shovel paths and putting out campfires, hoe tilling, waxing and scraping copper, cake, flower pots, berries, carving pumpkins, snuffing candles, bone meal and the composter.
 * Not checked by eye: most of the above. The counts and colours are from the classes or close to them.
 
 ## Buckets, lava and /tp
@@ -260,8 +260,13 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
 `world/random_ticks.cpp`: grass spreads to dirt and dies under a roof, leaves rot away when no log is within six blocks, wheat, carrots, potatoes, beetroots and nether wart ripen (the game's
 speed rule for farmland and neighbours), sugar cane and cactus grow, farmland drinks and dries, saplings become a plain tree.
 `world/plant_ticks.cpp`: pumpkin and melon stems ripen and bear (and are free again when the fruit goes), vines creep over walls and hang down (`spread_vines`), bamboo and its shoot grow,
-kelp and the twisting, weeping and cave vines lengthen, mushrooms spread. Bone meal works on stems, bamboo, kelp and the Nether's vines. Not done: moss, huge mushrooms from bone meal,
-and a plant whose support is taken away stays where it is.
+kelp and the twisting, weeping and cave vines lengthen, mushrooms spread. Bone meal works on stems, bamboo, kelp and the Nether's vines.
+`world/block_growth.cpp`: bone meal on grass, moss, mushrooms (the huge ones), azaleas, mangrove propagules and leaves, dripleaf, cocoa, sweet berries, cave vines, the torchflower and pitcher
+crops, tufts, ferns, tall flowers, petals, bushes, rooted dirt, netherrack and nylium; cocoa, berries, propagules and those two crops also grow by themselves.
+`world/block_ageing.cpp`: copper weathers, ice melts and freezes (frosted ice too), coral dies out of water, sponges soak, budding amethyst and pointed dripstone grow (the dripstone fills
+cauldrons), chorus grows, turtle eggs hatch, farmland is trampled. What loses its support falls and drops (plants, torches, ladders, signs, rails, carpets and the rest).
+Not done: frogspawn and sniffer eggs (there is no tadpole or sniffer), the large shapes are approximations (azalea and mangrove trees, the moss patch), stalactites break rather than
+fall as entities, mobs do not trample, and a sponge does not dry in the Nether.
 
 ## Paintings and item frames
 
