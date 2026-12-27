@@ -191,6 +191,10 @@ random per chunk and per feature, the game's `FeatureSorter` order, and the plac
 
 * Effect swirls on the player, creatures and other players; biome spores and ash in the Nether; explosions; the sweep arc, damage hearts and critical arrow trails; bits while digging and when a tool breaks; spawner flames; rain splashes; the server's numbered level events.
 * By hand or tool: shovel paths and putting out campfires, hoe tilling, waxing and scraping copper, cake, flower pots, berries, carving pumpkins, snuffing candles, bone meal and the composter.
+* Blocks with rules of their own (`game_session_blockuse.cpp`, `world/block_stacking.cpp`, `world/block_support.cpp`): candles, pickles, eggs, petals and snow stack; stairs, fences, panes,
+  walls and gates connect; scaffolding; chiseled bookshelves, decorated pots, jukeboxes and campfire cooking; bells, respawn anchors, beds exploding outside the Overworld; bubble columns;
+  cactus, magma, campfire and berry damage; ore experience. **Not done**: climbing inside scaffolding was not touched here, pot sherds are not kept, food on a campfire is not drawn, a
+  respawn anchor keeps its charge when it is respawned at, and signs cannot be written on.
 * Not checked by eye: most of the above. The counts and colours are from the classes or close to them.
 
 ## Buckets, lava and /tp
@@ -230,9 +234,9 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
   water into a bottle of water. The rain fills a water cauldron a level at a time and a snowfall fills a powder snow one (and turns an empty cauldron
   the snow lands on into a powder snow cauldron), through the same precipitation pass, which is what the data's own `precipitationType` says (`RAIN` for
   the water cauldron, `SNOW` for the powder one). A **lava cauldron sets whatever stands in it alight** for fifteen seconds (`LavaCauldronBlock
-  .entityInside` calls `Entity.lavaHurt`), without the four points a tick of actual lava. In creative nothing is used up. **Not done**: a potion or a
-  water bottle poured into a cauldron (they were taken out of the game's cauldrons long ago and are not in the interaction table here either), dyeing
-  water, washing the dye off a leather tunic, and a mob being hurt by a lava cauldron.
+  .entityInside` calls `Entity.lavaHurt`), without the four points a tick of actual lava. In creative nothing is used up. A water bottle fills a level,
+  the water washes banners and shulker boxes, and puts a burning player out. **Not done**: washing the dye off leather armour, and a mob being hurt by a
+  lava cauldron.
 * **Powder snow** (`powder_snow`, `world/powder_snow.hpp`) is not a solid cube — its collision shape is the game's own empty one, so a body that walks
   into it **sinks** — and inside it a player **freezes**: `Entity.freezeTime` climbs a tick at a time, and at **140 ticks (seven seconds)** the body is
   frozen and takes **1 point of damage every 40 ticks (two seconds)** from then on, while the game rule **`freeze_damage`** is on (a hit's armor
