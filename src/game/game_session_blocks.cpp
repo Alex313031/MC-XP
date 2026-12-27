@@ -393,6 +393,7 @@ void GameSession::digSurvival(double dt, bool fresh) {
         if (digDelay_ > 0 && !fresh) return;
         digFace_ = target_->face;
         if (teleportDragonEgg(pos[0], pos[1], pos[2])) return;  // (DragonEggBlock.attack: it is gone before the blow lands)
+        if (registry_->type(block).name == "note_block") playNoteBlock(pos[0], pos[1], pos[2]);  // (NoteBlock.attack)
         if (remote_) remote_->sendDig(net::kActionStartDestroy, pos[0], pos[1], pos[2], digFace_);  // (also for a block that goes at once)
         if (perTick(block) >= 1.0f) {
             breakBlockAt(pos[0], pos[1], pos[2], true);
@@ -1023,10 +1024,7 @@ void GameSession::interact(double dt, bool active) {
                 int note = std::atoi(noteStr.c_str());
                 note = (note + 1) % 25;
                 setBlock(target_->x, target_->y, target_->z, registry_->with(clicked, "note", std::to_string(note)));
-                const float pitch = static_cast<float>(std::pow(2.0, (note - 12.0) / 12.0));
-                const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
-                playWorldSound("block.note_block.harp", SoundSource::Blocks, 1.0f, pitch, &where);
-                particles_.spawnNamed("note", target_->x + 0.5, target_->y + 1.2, target_->z + 0.5, note / 24.0, 0.0, 0.0);
+                playNoteBlock(target_->x, target_->y, target_->z);
                 swingArm(useOffHand);
                 return;
             }

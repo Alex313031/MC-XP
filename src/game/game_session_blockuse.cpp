@@ -306,4 +306,19 @@ bool GameSession::teleportDragonEgg(int x, int y, int z) {
     return false;
 }
 
+// NoteBlock.triggerEvent: the instrument of its state at the pitch of its note; a block on top muffles it, a mob head above does not.
+void GameSession::playNoteBlock(int x, int y, int z) {
+    const Block block = renderer_.level().block(x, y, z);
+    const std::string instrument(registry_->get(block, "instrument"));
+    const bool head = instrument == "zombie" || instrument == "skeleton" || instrument == "creeper" || instrument == "dragon" || instrument == "wither_skeleton" ||
+                      instrument == "piglin";
+    if (!head && !registry_->isAir(renderer_.level().block(x, y + 1, z))) return;
+    const int note = std::atoi(std::string(registry_->get(block, "note")).c_str());
+    const float pitch = head ? 1.0f : static_cast<float>(std::pow(2.0, (note - 12.0) / 12.0));
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    const std::string event = head ? "block.note_block.imitate." + instrument : "block.note_block." + (instrument.empty() ? std::string("harp") : instrument);
+    playWorldSound(event, SoundSource::Records, 3.0f, pitch, &where);
+    if (!head) particles_.spawnNamed("note", x + 0.5, y + 1.2, z + 0.5, note / 24.0, 0.0, 0.0);
+}
+
 }  // namespace falcon
