@@ -503,14 +503,15 @@ std::vector<std::string> GameSession::debugLines() const {
     const int bx = static_cast<int>(std::floor(player_.x));
     const int by = static_cast<int>(std::floor(player_.y));
     const int bz = static_cast<int>(std::floor(player_.z));
-    if (services_.options.reducedDebugInfo) {  // "Reduced Debug Info": no position, direction or biome, only where in its chunk the player is
+    const bool reducedInfo = services_.options.reducedDebugInfo || gameRuleOn("reduced_debug_info");
+    if (reducedInfo) {  // "Reduced Debug Info": no position, direction or biome, only where in its chunk the player is
         lines.push_back(format("Chunk-relative: %d %d %d", bx & 15, by & 15, bz & 15));
     } else {
         lines.push_back(format("XYZ: %.3f / %.3f / %.3f", player_.x, player_.y, player_.z));
         lines.push_back(format("Block: %d %d %d   Chunk: %d %d in %d %d", bx, by, bz, bx & 15, bz & 15, chunkOf(bx), chunkOf(bz)));
         lines.push_back(format("Facing: %s (%.1f / %.1f)", facing(player_.yaw), static_cast<double>(player_.yaw), static_cast<double>(player_.pitch)));
     }
-    if (activeGenerator() && !services_.options.reducedDebugInfo) {
+    if (activeGenerator() && !reducedInfo) {
         const std::string_view biome = activeGenerator()->biomeNameAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
         lines.push_back("Biome: " + std::string(biome));
     }
@@ -569,7 +570,7 @@ std::vector<std::string> GameSession::debugLinesRight() const {
     lines.push_back("");
     lines.push_back(format("Display: %dx%d (%s)", framebufferWidth_, framebufferHeight_, gpuVendor_.c_str()));
     lines.insert(lines.end(), gpuLines_.begin(), gpuLines_.end());
-    if (target_ && !services_.options.reducedDebugInfo) {
+    if (target_ && !services_.options.reducedDebugInfo && !gameRuleOn("reduced_debug_info")) {
         const Block b = renderer_.level().block(target_->x, target_->y, target_->z);
         lines.push_back("");
         lines.push_back(format("Targeted Block: %d, %d, %d", target_->x, target_->y, target_->z));
