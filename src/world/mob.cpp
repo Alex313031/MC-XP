@@ -2509,7 +2509,7 @@ void Mobs::tickShots(const MobTick& in) {
         if (p.ownerId <= 0 || mobArrow) {
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
             for (Mob& m : mobs_) {
-                if (m.dead() || m.id == p.ownerId || !point.intersects(m.box())) continue;
+                if (m.dead() || m.id == p.ownerId || !point.intersects(m.box()) || std::find(p.pierced.begin(), p.pierced.end(), m.id) != p.pierced.end()) continue;
                 if (p.kind == Projectile::Kind::Arrow && std::string_view(m.species->id) == "breeze") {  // (Breeze.deflection: arrows bounce off its wind)
                     p.vx *= -0.5;
                     p.vy *= -0.5;
@@ -2538,6 +2538,7 @@ void Mobs::tickShots(const MobTick& in) {
                 if (host_.sound) host_.sound("entity.arrow.hit_player", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
                 if (p.pierce > 0) {
                     --p.pierce;
+                    p.pierced.push_back(m.id);
                     continue;  // (through it, to the next body)
                 }
                 p.age = 100000;  // (gone)
