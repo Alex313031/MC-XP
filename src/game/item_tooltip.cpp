@@ -122,6 +122,9 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         if (potion.isEmpty() && name == "tipped_arrow") potion = stack.potion.isEmpty() ? makePotionContents(potionFromComponents(stack.components)) : stack.potion;
         if (!potion.isEmpty()) addPotionLines(lines, potion.effects, scale, language);
     }
+    // JukeboxPlayable.addToTooltip: the song of a disc ("C418 - cat"); DiscFragmentItem: which disc the piece is of.
+    if (name.starts_with("music_disc_")) lines.push_back({language.get("jukebox_song.minecraft." + name.substr(11)), kTooltipGray});
+    if (name == "disc_fragment_5") lines.push_back({language.get("item.minecraft.disc_fragment_5.desc"), kTooltipGray});
 }
 
 }  // namespace falcon
