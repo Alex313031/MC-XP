@@ -8,6 +8,7 @@
 #include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -212,6 +213,18 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
                                         : format(language.get("item.minecraft.firework_rocket.multiple_stars"), std::to_string(count), shape),
                              kTooltipGray});
             addExplosionDetails(lines, explosions[i], "  ", language);
+        }
+    }
+    // PotDecorations.addToTooltip: what is on the back, left, right and front of a pot.
+    if (name == "decorated_pot") {
+        std::string_view list = componentValue(stack.components, "pot_decorations");
+        if (!list.empty()) {
+            lines.push_back({"", kTooltipGray});
+            for (std::size_t at = list.find("minecraft:"); at != std::string_view::npos; at = list.find("minecraft:", at + 10)) {
+                std::size_t end = at + 10;
+                while (end < list.size() && (std::isalnum(static_cast<unsigned char>(list[end])) != 0 || list[end] == '_')) ++end;
+                lines.push_back({language.get("item.minecraft." + std::string(list.substr(at + 10, end - at - 10))), kTooltipGray});
+            }
         }
     }
     // FireworkExplosion.addToTooltip: a star's own burst.
