@@ -1522,6 +1522,7 @@ private:
     int lightningTestTicks_ = 0;  // FALCON_TEST_LIGHTNING: counts to the next bolt a test run strikes near the player
     // ---- what the commands keep (game_commands.cpp) ----
     std::set<std::string> tags_;                 // /tag: the tags on the player (the game's scoreboard tags; not saved yet)
+    std::map<std::string, std::chrono::steady_clock::time_point> stopwatches_;  // /stopwatch: when each was started (not saved)
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)

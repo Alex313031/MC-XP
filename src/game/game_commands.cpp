@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -140,7 +141,7 @@ struct CommandRunner {
         const char* needs = "a part of the game Falcon does not have";
         if (name == "scoreboard" || name == "team" || name == "teammsg" || name == "trigger" || name == "execute") needs = "the scoreboard";
         else if (name == "datapack" || name == "function" || name == "reload" || name == "schedule" || name == "return" || name == "debug" || name == "jfr" ||
-                 name == "perf" || name == "stopwatch" || name == "test") needs = "data packs and functions";
+                 name == "perf" || name == "test") needs = "data packs and functions";
         else if (name == "worldborder") needs = "a world border";
         else if (name == "bossbar" || name == "dialog") needs = "the bars and windows a server keeps";
         else if (name == "whitelist" || name == "ban" || name == "ban-ip" || name == "banlist" || name == "pardon" || name == "pardon-ip" || name == "kick" ||
@@ -402,6 +403,7 @@ struct CommandRunner {
     bool askedRotation(const Target& t, double x, double y, double z, float& yaw, float& pitch);
     void teleport();
     void rotateCommand();
+    void stopwatchCommand();
     void spreadPlayersCommand();
     void setblock();
     void fillBlocks();
@@ -445,6 +447,7 @@ void CommandRunner::run() {
     }
     if (command == "teleport") return teleport();
     if (command == "rotate") return rotateCommand();
+    if (command == "stopwatch") return stopwatchCommand();
     if (command == "spreadplayers") return spreadPlayersCommand();
     if (command == "setblock") return setblock();
     if (command == "fill") return fillBlocks();
@@ -757,6 +760,30 @@ void CommandRunner::spreadPlayersCommand() {
     if (spots.size() < picked.size()) return fail(tr("commands.spreadplayers.failed.entities", {count, decimals(cx), decimals(cz), decimals(spread)}));
     for (std::size_t i = 0; i < picked.size(); ++i) moveTarget(picked[i], spots[i][0], spots[i][1], spots[i][2]);
     say(tr("commands.spreadplayers.success.entities", {count, decimals(cx), decimals(cz), decimals(spread)}));
+}
+
+// stopwatch create|query|restart|remove <id> (StopwatchCommand): a clock of real seconds under a name.
+void CommandRunner::stopwatchCommand() {
+    std::string id = arg("id");
+    if (id.find(':') == std::string::npos) id = "minecraft:" + id;
+    const auto now = std::chrono::steady_clock::now();
+    const auto found = s.stopwatches_.find(id);
+    if (has("create")) {
+        if (found != s.stopwatches_.end()) return fail(tr("commands.stopwatch.already_exists", {id}));
+        s.stopwatches_[id] = now;
+        return say(tr("commands.stopwatch.create.success", {id}));
+    }
+    if (found == s.stopwatches_.end()) return fail(tr("commands.stopwatch.does_not_exist", {id}));
+    if (has("query")) {
+        const double seconds = std::chrono::duration<double>(now - found->second).count();
+        return say(tr("commands.stopwatch.query", {id, decimals(seconds)}));
+    }
+    if (has("restart")) {
+        found->second = now;
+        return say(tr("commands.stopwatch.restart.success", {id}));
+    }
+    s.stopwatches_.erase(found);
+    say(tr("commands.stopwatch.remove.success", {id}));
 }
 
 void CommandRunner::setblock() {
