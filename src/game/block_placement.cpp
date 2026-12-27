@@ -125,6 +125,13 @@ Block blockStateForPlacement(const PlacementContext& context) {
         return state;
     }
 
+    // VineBlock and MultifaceBlock (glow lichen, sculk veins, resin clumps): the face that is filled is the one against the block clicked.
+    if (name == "vine" || name == "glow_lichen" || name == "sculk_vein" || name == "resin_clump") {
+        const int against = opposite(clicked);
+        if (hasProperty(type, kFaceName[against])) set(kFaceName[against], "true");
+        return state;
+    }
+
     if (hasProperty(type, "axis") && !endsWith(name, "portal")) {  // logs, pillars, chains, hay: along the face that was clicked
         set("axis", clicked == kEast || clicked == kWest ? "x" : clicked == kUp || clicked == kDown ? "y" : "z");
         return state;
