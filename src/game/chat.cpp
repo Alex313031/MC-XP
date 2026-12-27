@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 
 namespace falcon {
 namespace {
@@ -612,6 +613,24 @@ void ChatComponent::remember(const std::string& sent) {
     if (!sentHistory_.empty() && sentHistory_.back() == sent) return;
     sentHistory_.push_back(sent);
     if (sentHistory_.size() > kMaxSentHistory) sentHistory_.erase(sentHistory_.begin());
+    if (historyFile_.empty() || sent[0] != '/' || sent.find('\n') != std::string::npos) return;
+    commands_.push_back(sent);
+    if (commands_.size() > kMaxSavedCommands) commands_.erase(commands_.begin());
+    std::ofstream out(historyFile_, std::ios::binary | std::ios::trunc);
+    for (const std::string& command : commands_) out << command << '\n';
+}
+
+void ChatComponent::useHistoryFile(const std::filesystem::path& file) {
+    historyFile_ = file;
+    commands_.clear();
+    std::ifstream in(file, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] != '/') continue;
+        commands_.push_back(line);
+        if (commands_.size() > kMaxSavedCommands) commands_.erase(commands_.begin());
+    }
+    sentHistory_.insert(sentHistory_.begin(), commands_.begin(), commands_.end());
 }
 
 }  // namespace falcon

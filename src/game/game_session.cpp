@@ -688,6 +688,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     player_.flying = player_.spectator;
     // The world's own save: what the player changed comes back as the chunks are made, and the player stands where they left off.
     savePath_ = services.gameDir / "saves" / info.folder / "falcon_save.dat";
+    chat_.useHistoryFile(services.gameDir / "command_history.txt");
     // The LOD columns made for this world (the "Real Terrain Distance" fill) are kept beside the save, so a place is
     // generated once: `<world>/lod`. Reading is always allowed; writing follows the save switch (see setSavingEnabled).
     renderer_.setLodStore(savePath_.parent_path());

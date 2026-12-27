@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -91,6 +92,9 @@ public:
     // The sent-message history (Up/Down in the chat screen), newest last.
     void remember(const std::string& sent);
     [[nodiscard]] const std::vector<std::string>& history() const { return sentHistory_; }
+    // CommandHistory: the commands of earlier sessions, kept in command_history.txt (the newest fifty).
+    void useHistoryFile(const std::filesystem::path& file);
+    static constexpr std::size_t kMaxSavedCommands = 50;
 
     void clear();
 
@@ -147,6 +151,8 @@ private:
     std::deque<Message> messages_;       // oldest first, the newest at the back
     std::deque<Recent> recent_;          // the texts of the last minute, for the repeat counter
     std::vector<std::string> sentHistory_;
+    std::filesystem::path historyFile_;   // empty: the history is not kept
+    std::vector<std::string> commands_;   // what is in it
     std::string draftText_;              // what was typed and not sent (empty: no draft)
     bool draftCommand_ = false;
     int clock_ = 0;
