@@ -256,6 +256,7 @@ struct Projectile {
     bool crit = false;       // a full draw: the damage gains a random half again (AbstractArrow's own crit roll)
     bool spectral = false;   // drawn with the spectral arrow's own texture
     std::vector<MobEffectSpec> effects;  // what a tipped or spectral arrow gives the body it hits
+    ItemStack pickup;                    // what the player gets back by walking into it once it is stuck (empty: nothing)
 };
 
 // What the world gives and takes: the session sets it up once.

@@ -89,6 +89,7 @@ void GameSession::dispenseFrom(int x, int y, int z) {
                     Projectile& shot = mobSim_->projectiles().back();
                     shot.spectral = plan.stack.type().name == "spectral_arrow";
                     shot.effects = arrowHitEffects(plan.stack);
+                    shot.pickup = plan.stack;  // (DispenseItemBehavior's arrows are Pickup.ALLOWED)
                 }
             }
             held.shrink(1);

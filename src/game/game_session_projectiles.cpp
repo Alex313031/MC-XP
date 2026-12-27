@@ -119,6 +119,10 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
     const bool crit = power >= 1.0f;  // (BowItem.releaseUsing: `if (f == 1.0F) arrow.setCritArrow(true)`)
     shootArrowFromPlayer(arrow, projectiles::bowArrowSpeed(power), projectiles::kArrowBaseDamage + hooks.damageBonus,
                          static_cast<float>(projectiles::kArrowInaccuracy), hooks, crit);
+    // AbstractArrow.Pickup: only an arrow that was really used up can be had back.
+    if (!creative() && !(hooks.infinity && !arrow.isEmpty() && arrow.type().name == "arrow") && !mobSim_->projectiles().empty()) {
+        mobSim_->projectiles().back().pickup = arrow;
+    }
     playWorldSound("item.bow.shoot", SoundSource::Players, 1.0f, 1.0f / (power * 0.4f + 1.2f) + power * 0.5f);  // (the game's own pitch)
     if (!creative()) {  // (not in creative, which uses nothing up)
         const int wear = wearSkipped(bow) ? 0 : 1;
@@ -160,6 +164,7 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
         const float aside = i == 0 ? 0.0f : (i == 1 ? projectiles::kMultishotAngle : -projectiles::kMultishotAngle);
         shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
                              static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside);
+        if (i == 0 && !creative() && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot's extras are not real)
     }
     crossbow.charged = false;
     crossbow.loadedItem = Item::Air;
@@ -330,6 +335,25 @@ void GameSession::disableShield() {
     if (usingItem_ && !inventory_.item(usedSlot_).isEmpty() && inventory_.item(usedSlot_).type().name == "shield") stopUsingItem();
     playWorldSound("item.shield.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
     log::line("shield: an axe took it out for %d ticks\n", projectiles::kShieldDisableTicks);  // (a test aid)
+}
+
+// AbstractArrow.playerTouch: an arrow lying in a block (its seven ticks of shaking over) goes back into the inventory of the player
+// whose box, a block wider and half a block taller, meets it.
+void GameSession::pickUpArrows() {
+    if (mobSim_ == nullptr || dead_ || info_.gameType == 3) return;
+    const Aabb body = player_.boundingBox();
+    for (Projectile& shot : mobSim_->projectiles()) {
+        if (shot.kind != Projectile::Kind::Arrow || shot.stuck <= 7 || shot.pickup.isEmpty()) continue;
+        if (shot.x < body.minX - 1.0 || shot.x > body.maxX + 1.0 || shot.y < body.minY - 0.5 || shot.y > body.maxY + 0.5 || shot.z < body.minZ - 1.0 ||
+            shot.z > body.maxZ + 1.0) {
+            continue;
+        }
+        ItemStack got = shot.pickup;
+        if (!inventory_.add(got)) continue;  // (no room: it stays where it is)
+        shot.pickup = ItemStack();
+        shot.age = 100000;  // (gone at the mobs' next tick)
+        playWorldSound("entity.item.pickup", SoundSource::Players, 0.2f, (randomFloat() - randomFloat()) * 1.4f + 2.0f);
+    }
 }
 
 // The thrown tridents of this computer (ThrownTrident): the flight, what they meet, and then either loyalty's return or the trident left
