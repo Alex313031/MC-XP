@@ -404,6 +404,21 @@ void Player::applyEffectsFromBlocks() {
                     resetFallDistance();
                     stuck_ = {0.8999999761581421, 1.5, 0.8999999761581421};
                 }
+                if ((t & kHoney) != 0 && !onGround && y <= static_cast<double>(by) + 0.9375 - 1.0E-7) {
+                    // HoneyBlock.isSlidingDown / doSlideMovement: against the side of honey, a fall is slowed to a crawl and forgotten.
+                    const double fell = vy / 0.9800000190734863 + 0.08;
+                    const double edge = 0.4375 + kWidth / 2.0;
+                    if (fell < -0.08 && (std::abs(bx + 0.5 - x) + 1.0E-7 > edge || std::abs(bz + 0.5 - z) + 1.0E-7 > edge)) {
+                        const double slid = (-0.05 - 0.08) * 0.9800000190734863;
+                        if (fell < -0.13) {
+                            const double kept = -0.05 / fell;
+                            vx *= kept;
+                            vz *= kept;
+                        }
+                        vy = slid;
+                        resetFallDistance();
+                    }
+                }
             }
         }
     }
