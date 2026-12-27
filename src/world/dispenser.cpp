@@ -61,6 +61,7 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"potion", DispenseKind::WaterBottle},
     {"honeycomb", DispenseKind::Wax},
     {"glowstone", DispenseKind::ChargeAnchor},
+    {"armor_stand", DispenseKind::SpawnMob},
 };
 
 // The velocity of a shot from a dispenser facing `face`: the facing, a tenth of a block up, normalised, scattered and
@@ -145,6 +146,7 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
     DispenseKind kind = dropper ? DispenseKind::Drop : dispenseKindOf(name);
     // DispenserBlock.getDispenseMethod: an item with no behaviour of its own that can be worn is put on whoever is in front.
     const EquipSlot slot = stack.type().armorSlot;
+    if (!dropper && kind == DispenseKind::Drop && !stack.type().spawnEntityOrDerived().empty()) kind = DispenseKind::SpawnMob;
     if (!dropper && kind == DispenseKind::Drop && (slot == EquipSlot::Head || slot == EquipSlot::Chest || slot == EquipSlot::Legs || slot == EquipSlot::Feet)) {
         kind = DispenseKind::Equip;
     }
@@ -291,6 +293,9 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             if (world.registry.type(front).name != "respawn_anchor" || world.registry.get(front, "charges") == "4") break;
             plan.kind = DispenseKind::ChargeAnchor;
             return plan;
+        case DispenseKind::SpawnMob:
+            plan.kind = DispenseKind::SpawnMob;
+            return plan;
         case DispenseKind::Equip:
             plan.kind = DispenseKind::Equip;  // (who is there is the caller's to see)
             return plan;
@@ -329,6 +334,7 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Boat: return "set a boat down";
         case DispenseKind::Minecart: return "set a minecart down";
         case DispenseKind::Equip: return "equipped armour";
+        case DispenseKind::SpawnMob: return "spawned a creature";
         case DispenseKind::Wax: return "waxed copper";
         case DispenseKind::ChargeAnchor: return "charged a respawn anchor";
         case DispenseKind::Bottle: return "filled a glass bottle";

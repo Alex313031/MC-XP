@@ -36,6 +36,7 @@ enum class DispenseKind : std::uint8_t {
     WaterBottle,  // a potion: a bottle of water turns the dirt in front to mud; any other is thrown out
     Wax,          // honeycomb: the copper in front is waxed; thrown out otherwise
     ChargeAnchor, // glowstone: a charge into the respawn anchor in front; thrown out otherwise
+    SpawnMob,     // a spawn egg or an armour stand: what it holds appears in the cell in front (SpawnEggItemBehavior)
     Equip,        // armour put on the player or a mob in front (EquipmentDispenseItemBehavior); thrown out with nobody there
 };
 

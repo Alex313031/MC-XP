@@ -279,6 +279,13 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::SpawnMob: {
+            const std::string egg = plan.stack.type().spawnEntityOrDerived();
+            const std::string what = egg.empty() ? plan.stack.type().name : egg;
+            if (mobSim_ == nullptr || mobSim_->spawn(what, plan.cell[0] + 0.5, plan.cell[1], plan.cell[2] + 0.5) == nullptr) throwOut();
+            held.shrink(1);
+            break;
+        }
         case DispenseKind::Equip:
             // EquipmentDispenseItemBehavior: the first body in the cell in front with that slot free wears it.
             if (!equipFromDispenser(plan.stack, plan.cell)) throwOut();
