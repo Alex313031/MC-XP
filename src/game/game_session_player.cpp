@@ -1073,7 +1073,13 @@ void GameSession::tickFreezing() {
         burnTicks_ = 0;
         playWorldSound("entity.generic.extinguish_fire", SoundSource::Players, 0.7f, 1.6f + (randomFloat() - randomFloat()) * 0.4f);
     }
-    const bool canFreeze = !boots && info_.gameType != 3;  // (a spectator is not in a body that freezes)
+    // LivingEntity.canFreeze: any piece of leather (#minecraft:freeze_immune_wearables) keeps the cold off, though only the boots walk on the snow.
+    bool leather = false;
+    for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+        const ItemStack& worn = inventory_.item(slot);
+        leather = leather || (!worn.isEmpty() && worn.type().name.starts_with("leather_"));
+    }
+    const bool canFreeze = !leather && info_.gameType != 3;  // (a spectator is not in a body that freezes)
     player_.freezeTime = powdersnow::freezeStep(player_.freezeTime, inPowderSnow, canFreeze);
     if (powdersnow::freezeHurts(player_.freezeTime, gameTime_) && gameRuleOn("freeze_damage") && survivalBars()) hurt(1.0f, false, false, DamageKind::Generic, "freeze");
 }
