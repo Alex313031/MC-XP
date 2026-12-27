@@ -1289,6 +1289,11 @@ struct MobBrain final : MobActs {
             }
             return false;
         }
+        // PolarBear's PolarBearAttackPlayersGoal: a grown one with a cub beside it goes for a player who comes within eight blocks.
+        if (std::string_view(sp().id) == "polar_bear" && !m.baby() && distSq < 64.0 &&
+            std::any_of(mobs.mobs_.begin(), mobs.mobs_.end(), [&](const Mob& o) { return o.species == m.species && o.baby() && std::abs(o.x - m.x) < 8.0 && std::abs(o.z - m.z) < 8.0; })) {
+            return true;
+        }
         if (has(kMobAngryWhenHurt)) return false;
         if (has(kMobNeutralInDaylight)) {  // a spider only hunts where it is dim (or once it was hit)
             int sky = 0, block = 0;
