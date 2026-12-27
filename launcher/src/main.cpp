@@ -368,7 +368,7 @@ int launcherMain(Instance instance, const Args& args) {
     }
 #endif
 
-#ifdef _WIN32
+#ifdef _WIN64
     // Before the drawing library loads: Windows 7 lacks two functions it imports.
     if (GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "WaitOnAddress") == nullptr) {
         const Blob shim = embeddedResource(L"FALCON_SYNCH");

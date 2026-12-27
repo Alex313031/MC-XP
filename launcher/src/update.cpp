@@ -38,6 +38,8 @@ namespace {
 constexpr const char* kLatestReleaseUrl = "https://api.github.com/repos/itarqos5/Falcon/releases/latest";
 #if defined(__linux__) && defined(__x86_64__)
 constexpr const char* kLauncherAssetName = "FalconLauncher-linux-x86_64";
+#elif defined(_WIN32) && !defined(_WIN64)
+constexpr const char* kLauncherAssetName = "FalconLauncher-win32.exe";  // (it must never update itself to the 64-bit one)
 #else
 constexpr const char* kLauncherAssetName = "FalconLauncher.exe";
 #endif

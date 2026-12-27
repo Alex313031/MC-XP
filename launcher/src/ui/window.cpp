@@ -128,7 +128,7 @@ Window::~Window() {
 
 std::unique_ptr<Window> Window::create(HWND hwnd, Blob skia, Blob harfbuzz, const std::filesystem::path& bin, const std::string& startPage,
                                        std::function<std::string(const std::string&)> send, bool frozen) {
-    sk::legacy = xp::wanted();
+    sk::legacy = sizeof(void*) == 4 || xp::wanted();  // (32-bit carries only the old library)
     std::filesystem::path skiaDll = unpack(sk::legacy ? carried(L"FALCON_SKIA_XP") : skia, bin, sk::legacy ? "libSkiaSharp-old" : "libSkiaSharp");
     std::filesystem::path harfbuzzDll = unpack(harfbuzz, bin, "libHarfBuzzSharp");
     if (skiaDll.empty() || harfbuzzDll.empty()) return nullptr;

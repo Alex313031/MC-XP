@@ -30,7 +30,13 @@ if(WIN32)
     )
     FetchContent_MakeAvailable(webview2)
     set(WV2_INCLUDE "${webview2_SOURCE_DIR}/build/native/include")
-    set(WV2_LOADER  "${webview2_SOURCE_DIR}/build/native/x64/WebView2Loader.dll")
+    # The 32-bit launcher is the one for Windows 2000 and 32-bit XP (there is no 64-bit Windows 2000).
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(FALCON_NATIVE_ARCH x86)
+    else()
+        set(FALCON_NATIVE_ARCH x64)
+    endif()
+    set(WV2_LOADER  "${webview2_SOURCE_DIR}/build/native/${FALCON_NATIVE_ARCH}/WebView2Loader.dll")
 
     # The native UI draws with Skia and shapes text with HarfBuzz: SkiaSharp's builds of them (MIT; the libraries themselves BSD and MIT), Skia
     # milestone 159, which is what the Chromium of today's WebView2 draws with. Carried zipped in the exe and unpacked on the player's PC.
@@ -42,10 +48,12 @@ if(WIN32)
         FetchContent_MakeAvailable(${name})
         set(zip "${CMAKE_CURRENT_BINARY_DIR}/${dll}.zip")
         if(NOT EXISTS "${zip}")
-            execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${zip}" --format=zip ${dll} WORKING_DIRECTORY "${${name}_SOURCE_DIR}/runtimes/win-x64/native" COMMAND_ERROR_IS_FATAL ANY)
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${zip}" --format=zip ${dll} WORKING_DIRECTORY "${${name}_SOURCE_DIR}/runtimes/win-${FALCON_NATIVE_ARCH}/native" COMMAND_ERROR_IS_FATAL ANY)
         endif()
     endfunction()
+    if(FALCON_NATIVE_ARCH STREQUAL "x64")  # (32-bit always draws with the 2019 release below)
     falcon_fetch_native(skiasharp skiasharp.nativeassets.win32 4.159.0 a0cdf3230afccac5200eb4a982c9dfb203b599606e07a307f5554f98cc876b74 libSkiaSharp.dll)
+    endif()
     falcon_fetch_native(harfbuzzsharp harfbuzzsharp.nativeassets.win32 15.0.0.100 e50fc6fba69db07dcea3ae33939a03709a0a0c7f4693184c3d4ad9071a6c8027 libHarfBuzzSharp.dll)
     # Windows XP draws with the 2019 release (src/ui/xp.hpp): the current one needs Vista.
     FetchContent_Declare(skiasharp_xp
@@ -55,7 +63,7 @@ if(WIN32)
     FetchContent_MakeAvailable(skiasharp_xp)
     if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip")
         execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip" --format=zip libSkiaSharp.dll
-                        WORKING_DIRECTORY "${skiasharp_xp_SOURCE_DIR}/runtimes/win-x64/native" COMMAND_ERROR_IS_FATAL ANY)
+                        WORKING_DIRECTORY "${skiasharp_xp_SOURCE_DIR}/runtimes/win-${FALCON_NATIVE_ARCH}/native" COMMAND_ERROR_IS_FATAL ANY)
     endif()
 endif()
 
@@ -140,13 +148,19 @@ if(WIN32)
     # The executable. Its resources: the drawing libraries, the game client (always bundled, extracted by the first-run setup) and the WebView2 loader.
     # -----------------------------------------------------------------------
     set(LAUNCHER_RC "${CMAKE_CURRENT_BINARY_DIR}/falcon_launcher.rc")
+    set(LAUNCHER_X64_RC "")
+    set(LAUNCHER_X64_DEPENDS "")
+    if(FALCON_NATIVE_ARCH STREQUAL "x64")
+        set(LAUNCHER_X64_RC "FALCON_SYNCH RCDATA \"$<TARGET_FILE:falcon_synch_shim>\"
+FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"")
+        set(LAUNCHER_X64_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/api-ms-win-core-synch-l1-2-0.dll")
+    endif()
     file(GENERATE OUTPUT "${LAUNCHER_RC}" CONTENT
 "1 ICON \"${FALCON_ICO}\"
 1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/src/launcher.manifest\"
 FALCON_CLIENT RCDATA \"$<TARGET_FILE:falcon_client_licensed>\"
 WEBVIEW2_LOADER RCDATA \"${WV2_LOADER}\"
-FALCON_SYNCH RCDATA \"$<TARGET_FILE:falcon_synch_shim>\"
-FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"
+${LAUNCHER_X64_RC}
 FALCON_HARFBUZZ RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip\"
 FALCON_SKIA_XP RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip\"
 FALCON_XPSHIM RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/fxkrnl32.dll\"
@@ -177,7 +191,7 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 }
 ")
     set_source_files_properties("${LAUNCHER_RC}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO};${CMAKE_CURRENT_BINARY_DIR}/api-ms-win-core-synch-l1-2-0.dll;${CMAKE_CURRENT_BINARY_DIR}/fxkrnl32.dll;${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip")
+        OBJECT_DEPENDS "${LAUNCHER_X64_DEPENDS};${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO};${CMAKE_CURRENT_BINARY_DIR}/fxkrnl32.dll;${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip")
     # (Its own target so windres gets no -I flags, as with the game's resource file.)
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
     add_dependencies(falcon_launcher_rc falcon_client_licensed falcon_icon)
@@ -188,13 +202,23 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     if(MINGW)
         target_link_options(falcon_synch_shim PRIVATE -static)
     endif()
-    add_dependencies(falcon_launcher_rc falcon_synch_shim)
+    if(FALCON_NATIVE_ARCH STREQUAL "x64")
+        add_dependencies(falcon_launcher_rc falcon_synch_shim)
+    endif()
 
-    # Windows XP: what the drawing libraries need that XP lacks (src/compat/xp_shim.c).
-    add_library(falcon_xp_shim SHARED EXCLUDE_FROM_ALL src/compat/xp_shim.c src/compat/xp_shim.def)
+    # Windows XP and 2000: what the drawing libraries need that those lack (src/compat/xp_shim.c).
+    if(FALCON_NATIVE_ARCH STREQUAL "x86")
+        set(XP_SHIM_DEF src/compat/xp_shim_x86.def)
+    else()
+        set(XP_SHIM_DEF src/compat/xp_shim.def)
+    endif()
+    add_library(falcon_xp_shim SHARED EXCLUDE_FROM_ALL src/compat/xp_shim.c ${XP_SHIM_DEF})
     set_target_properties(falcon_xp_shim PROPERTIES PREFIX "" OUTPUT_NAME "fxkrnl32")
     if(MINGW)
         target_link_options(falcon_xp_shim PRIVATE -static)
+    endif()
+    if(FALCON_WIN2000 AND MINGW AND TARGET falcon_win2k)  # (the shim's own C runtime imports)
+        target_sources(falcon_xp_shim PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
     endif()
     add_dependencies(falcon_launcher_rc falcon_xp_shim)
 
@@ -235,6 +259,9 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     endif()
     if(COMMAND falcon_windows_link_options)
         falcon_windows_link_options(falcon_launcher)  # (Windows header versions, fixed timestamp: see the root CMakeLists.txt)
+    endif()
+    if(FALCON_WIN2000 AND MINGW AND TARGET falcon_win2k)
+        target_sources(falcon_launcher PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
     endif()
     if(NOT MSVC AND FALCON_STRIP)
         # Same switch as the game's exe: -DFALCON_STRIP=OFF keeps a launcher whose symbols a debugger (and the release process) can read.

@@ -60,15 +60,25 @@ void setUpThreadStorage(HMODULE library) {
     auto** list = static_cast<void**>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, kSlots * sizeof(void*)));
     if (block == nullptr || list == nullptr) return;
     std::memcpy(block, reinterpret_cast<const void*>(tls->StartAddressOfRawData), initial);
-    constexpr unsigned long kThreadStorage = 0x58;  // TEB.ThreadLocalStoragePointer on x64
-    if (auto** old = reinterpret_cast<void**>(__readgsqword(kThreadStorage))) list[0] = old[0];
+#ifdef _WIN64
+    constexpr unsigned long kThreadStorage = 0x58;  // TEB.ThreadLocalStoragePointer
+    auto** old = reinterpret_cast<void**>(__readgsqword(kThreadStorage));
+#else
+    constexpr unsigned long kThreadStorage = 0x2C;
+    auto** old = reinterpret_cast<void**>(__readfsdword(kThreadStorage));
+#endif
+    if (old != nullptr) list[0] = old[0];
     list[kSlot] = block;
     auto* index = reinterpret_cast<DWORD*>(tls->AddressOfIndex);
     DWORD protection = 0;
     VirtualProtect(index, sizeof(DWORD), PAGE_READWRITE, &protection);
     *index = kSlot;
     VirtualProtect(index, sizeof(DWORD), protection, &protection);
+#ifdef _WIN64
     __writegsqword(kThreadStorage, reinterpret_cast<unsigned long long>(list));
+#else
+    __writefsdword(kThreadStorage, reinterpret_cast<unsigned long>(list));
+#endif
 }
 
 }  // namespace launcher::ui::xp
