@@ -841,6 +841,7 @@ private:
     // Powder snow (world/powder_snow.hpp): the cold a body takes inside it (Entity.freezeTime), the boots that keep it off, and the flames it puts
     // out. Runs with the other health ticks.
     void tickFreezing();
+    void tickBlockHarm();  // cactus, magma, lit campfires and berry bushes hurt what touches them
     void tickMobs();
     // ---- buckets and what the fluids do to each other (game_session_buckets.cpp)
     bool useBucket(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand = false);

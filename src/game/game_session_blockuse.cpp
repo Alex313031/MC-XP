@@ -334,4 +334,36 @@ void GameSession::playNoteBlock(int x, int y, int z) {
     if (!head) particles_.spawnNamed("note", x + 0.5, y + 1.2, z + 0.5, note / 24.0, 0.0, 0.0);
 }
 
+// The entityInside and stepOn overrides that hurt: CactusBlock (a point for touching it), CampfireBlock (a point inside a lit one, two
+// in a soul one), SweetBerryBushBlock (a grown bush scratches whoever moves in it) and MagmaBlock (standing on it, unless sneaking).
+void GameSession::tickBlockHarm() {
+    if (remote_ || !survivalBars() || dead_) return;
+    const Aabb box = player_.boundingBox();
+    const bool fireproof = hasEffect("fire_resistance") || !gameRuleOn("fire_damage");
+    const auto cellOf = [](double v) { return static_cast<int>(std::floor(v)); };
+    const double reach = 1.0e-4;  // (a cactus is a sixteenth in from its cell, and it is touched from outside its collision box)
+    for (int y = cellOf(box.minY - reach); y <= cellOf(box.maxY); ++y) {
+        for (int x = cellOf(box.minX - reach); x <= cellOf(box.maxX + reach); ++x) {
+            for (int z = cellOf(box.minZ - reach); z <= cellOf(box.maxZ + reach); ++z) {
+                const Block block = renderer_.level().block(x, y, z);
+                const std::string& name = registry_->type(block).name;
+                if (name == "cactus") {
+                    const double inset = 0.0625 - reach;
+                    const Aabb spines{x + inset, static_cast<double>(y), z + inset, x + 1.0 - inset, y + 1.0 - inset, z + 1.0 - inset};
+                    if (spines.intersects(box)) hurt(1.0f, false, false, DamageKind::Generic, "cactus");
+                } else if ((name == "campfire" || name == "soul_campfire") && registry_->get(block, "lit") == "true") {
+                    const Aabb flames{static_cast<double>(x), static_cast<double>(y), static_cast<double>(z), x + 1.0, y + 0.4375 + reach, z + 1.0};
+                    if (!fireproof && flames.intersects(box)) hurt(name == "soul_campfire" ? 2.0f : 1.0f, false, false, DamageKind::Fire, "inFire");
+                } else if (name == "sweet_berry_bush" && registry_->get(block, "age") != "0") {
+                    if (std::abs(player_.x - player_.xo) >= 0.003 || std::abs(player_.z - player_.zo) >= 0.003) hurt(1.0f, false, false, DamageKind::Generic, "sweetBerryBush");
+                }
+            }
+        }
+    }
+    if (player_.onGround && !player_.sneaking && !fireproof &&
+        registry_->type(renderer_.level().block(cellOf(player_.x), cellOf(player_.y - 0.2), cellOf(player_.z))).name == "magma_block") {
+        hurt(1.0f, false, false, DamageKind::Fire, "hotFloor");
+    }
+}
+
 }  // namespace falcon
