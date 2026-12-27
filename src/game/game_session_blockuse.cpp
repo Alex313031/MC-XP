@@ -1,6 +1,7 @@
 // What a right click does beyond a tool on a block: things put on water, and the blocks with rules of their own (26.3).
 
 #include "falcon/game/game_session.hpp"
+#include "falcon/audio/sound_system.hpp"
 
 #include "falcon/render/camera.hpp"
 
@@ -205,6 +206,33 @@ bool GameSession::usePot(ItemStack& stack, const BlockHit& hit) {
     playWorldSound("block.decorated_pot.insert", SoundSource::Blocks, 1.0f, 0.7f + 0.5f * fill, &where);
     particles_.spawnNamed("dust_plume", hit.x + 0.5, hit.y + 1.2, hit.z + 0.5, 0.0, 0.0, 0.0);
     if (redstone_) redstone_->blockChanged(hit.x, hit.y, hit.z);  // (a comparator reads how full it is)
+    return true;
+}
+
+// JukeboxBlock.useItemOn / useWithoutItem: a disc goes in and plays; a click on a full box throws it out and the song stops.
+bool GameSession::useJukebox(ItemStack& stack, int x, int y, int z) {
+    const Block box = renderer_.level().block(x, y, z);
+    if (registry_->type(box).name != "jukebox") return false;
+    static constexpr std::string_view kDisc = "music_disc_";
+    BlockStorage& storage = storages_.ensure({x, y, z}, StorageKind::Jukebox);
+    ItemStack& inside = storage.items.item(0);
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    if (registry_->get(box, "has_record") == "true") {
+        if (!inside.isEmpty()) {  // JukeboxBlockEntity.popOutTheItem: just above the top
+            services_.sounds.stopWhere("music_disc." + inside.type().name.substr(kDisc.size()), "");
+            itemEntities_.spawn(inside, x + 0.5, y + 1.01, z + 0.5, randomFloat() * 0.2 - 0.1, 0.2, randomFloat() * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
+            inside = ItemStack();
+        }
+        setBlock(x, y, z, registry_->with(box, "has_record", "false"));
+        return true;
+    }
+    if (stack.isEmpty() || !std::string_view(stack.type().name).starts_with(kDisc)) return false;
+    inside = stack.copyWithCount(1);
+    const std::string song = "music_disc." + inside.type().name.substr(kDisc.size());
+    useUpOne(stack);
+    setBlock(x, y, z, registry_->with(box, "has_record", "true"));
+    playWorldSound(song, SoundSource::Records, 4.0f, 1.0f, &where);
+    particles_.spawnNamed("note", x + 0.5, y + 1.2, z + 0.5, randomFloat(), 0.0, 0.0);
     return true;
 }
 

@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/audio/sound_system.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/world/block_render.hpp"
@@ -123,6 +124,8 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
         }
     }
     const auto storage = storages_.take({x, y, z});
+    // JukeboxBlockEntity.preRemoveSideEffects: the song stops with the box.
+    if (storage && kind == StorageKind::Jukebox && !storage->items.item(0).isEmpty()) services_.sounds.stopWhere("music_disc." + storage->items.item(0).type().name.substr(11), "");
     if (openStoragePos_ && *openStoragePos_ == std::array<int, 3>{x, y, z}) containerCloseRequested_ = true;
     if (!storage) return;
     for (int i = 0; i < storage->items.size(); ++i) {
@@ -334,6 +337,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Spawner:  // (a spawner opens no window)
         case StorageKind::ChiseledBookshelf:  // (books go in and out by hand: GameSession::useShelf)
         case StorageKind::DecoratedPot:       // (and a pot's one stack: GameSession::usePot)
+        case StorageKind::Jukebox:            // (and a jukebox's disc: GameSession::useJukebox)
             break;
         case StorageKind::None: break;
     }

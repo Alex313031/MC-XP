@@ -33,6 +33,7 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "spawner") return StorageKind::Spawner;
     if (name == "chiseled_bookshelf") return StorageKind::ChiseledBookshelf;
     if (name == "decorated_pot") return StorageKind::DecoratedPot;
+    if (name == "jukebox") return StorageKind::Jukebox;
     return StorageKind::None;
 }
 
@@ -65,6 +66,7 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::Spawner: return 0;       // (a spawner keeps no slots)
         case StorageKind::ChiseledBookshelf: return 6;
         case StorageKind::DecoratedPot: return 1;
+        case StorageKind::Jukebox: return 1;
         case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
@@ -164,7 +166,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::DecoratedPot)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Jukebox)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.

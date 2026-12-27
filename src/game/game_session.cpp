@@ -460,6 +460,20 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     // CopperBulbBlock.getAnalogOutputSignal: fifteen while the bulb is lit, and it has no block entity of its own.
                     if (registry_->type(block).name.find("copper_bulb") != std::string::npos) return registry_->get(block, "lit") == "true" ? 15 : 0;
                     if (storage == nullptr || storage->kind == StorageKind::EnderChest || storage->kind == StorageKind::Beacon || storage->kind == StorageKind::Spawner) return -1;
+                    // JukeboxSong's comparator_output: each disc has a number of its own.
+                    if (storage->kind == StorageKind::Jukebox) {
+                        const ItemStack& disc = const_cast<SimpleContainer&>(storage->items).item(0);
+                        if (disc.isEmpty()) return 0;
+                        static constexpr std::pair<const char*, int> kDiscs[] = {{"13", 1},       {"cat", 2},        {"blocks", 3}, {"chirp", 4},      {"far", 5},      {"mall", 6},
+                                                                                 {"mellohi", 7},  {"stal", 8},       {"strad", 9},  {"ward", 10},      {"11", 11},      {"creator_music_box", 11},
+                                                                                 {"wait", 12},    {"creator", 12},   {"pigstep", 13}, {"precipice", 13}, {"otherside", 14}, {"relic", 14},
+                                                                                 {"5", 15}};
+                        const std::string song = disc.type().name.substr(11);
+                        for (const auto& [name, signal] : kDiscs) {
+                            if (song == name) return signal;
+                        }
+                        return 15;
+                    }
                     // ChiseledBookShelfBlock.getAnalogOutputSignal: the place last touched, counted from one.
                     if (storage->kind == StorageKind::ChiseledBookshelf) return std::clamp(storage->lastShelfSlot + 1, 0, 15);
                     // (the items of a storage are only reachable through SimpleContainer's non-const item(): nothing is written here)

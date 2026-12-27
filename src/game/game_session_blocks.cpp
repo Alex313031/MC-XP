@@ -1029,12 +1029,8 @@ void GameSession::interact(double dt, bool active) {
                 swingArm(useOffHand);
                 return;
             }
-            // A jukebox: right-click inserts or ejects a record and plays or stops the music.
-            if (isBlockNamed(clicked, "jukebox")) {
-                const bool hasRecord = registry_->get(clicked, "has_record") == "true";
-                setBlock(target_->x, target_->y, target_->z, registry_->with(clicked, "has_record", hasRecord ? "false" : "true"));
-                const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
-                playWorldSound(hasRecord ? "block.jukebox.stop" : "block.jukebox.play", SoundSource::Blocks, 1.0f, 1.0f, &where);
+            // A jukebox: a disc goes in, or the one that is in comes out.
+            if (!remote_ && useJukebox(useStack, target_->x, target_->y, target_->z)) {
                 swingArm(useOffHand);
                 return;
             }
