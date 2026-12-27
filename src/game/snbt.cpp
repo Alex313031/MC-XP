@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace falcon {
 
@@ -164,7 +165,9 @@ std::string number(double v, bool single) {
     for (int digits = 1; digits <= 17; ++digits) {
         std::snprintf(buf, sizeof buf, "%.*g", digits, v);
         const double back = std::strtod(buf, nullptr);
-        if (single ? static_cast<float>(back) == static_cast<float>(v) : back == v) break;
+        // (Java only turns to an exponent from ten million up and below a thousandth, so 20 is "20.0" and not "2e+01")
+        const bool exponent = std::strchr(buf, 'e') != nullptr && std::abs(v) < 1.0E7 && std::abs(v) >= 1.0E-3;
+        if (!exponent && (single ? static_cast<float>(back) == static_cast<float>(v) : back == v)) break;
     }
     std::string out = buf;
     if (out.find_first_of(".eEn") == std::string::npos) out += ".0";
