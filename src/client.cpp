@@ -1477,7 +1477,10 @@ int Client::run() {
             // expects a tick). Only singleplayer stops for the screens that do not ask to keep going.
             const bool keepTicking = !activeSteering && (screens.back()->keepsWorldTicking() || session->isRemote());
             session->update(static_cast<double>(deltaTicks) * 0.05, activeSteering, fbW, fbH, keepTicking);
-            if (session->consumeDeathRequest()) navigator.push(std::make_unique<DeathScreen>(navigator, services));  // "You Died!"
+            if (session->consumeDeathRequest()) {
+                if (session->immediateRespawn()) session->respawn();
+                else navigator.push(std::make_unique<DeathScreen>(navigator, services));  // "You Died!"
+            }
             if (session->consumeWinRequest()) navigator.push(std::make_unique<WinScreen>(navigator, services));  // the end credits
             if (session->ready() && !testWinShown && std::getenv("FALCON_TEST_WIN") != nullptr) {  // (a test aid: open the end credits at once)
                 testWinShown = true;

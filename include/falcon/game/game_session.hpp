@@ -428,6 +428,8 @@ public:
         deathRequested_ = false;
         return asked;
     }
+    // The game rule immediate_respawn: the client respawns at once instead of showing the death screen.
+    [[nodiscard]] bool immediateRespawn() const { return !remote_ && gameRuleOn("immediate_respawn"); }
     // True once when the player goes through the End exit portal: the game shows the end credits.
     [[nodiscard]] bool consumeWinRequest() {
         const bool asked = winRequested_;
