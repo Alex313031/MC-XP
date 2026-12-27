@@ -231,6 +231,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (nameEnds(blockName, "_stairs")) out->joins_[i] = Join::Stairs;
         if (nameEnds(blockName, "_fence")) out->joins_[i] = Join::Fence;
         if (nameEnds(blockName, "_fence_gate")) out->joins_[i] = Join::Gate;
+        if (nameEnds(blockName, "_wall")) out->joins_[i] = Join::Wall;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
@@ -412,6 +413,7 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     }
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
+    if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
     if (snowLayer_[index] != 0) {
         // SnowLayerBlock.canSurvive: the cell below must not be in cannot_support_snow_layer, and must be in support_override_snow_layer, have a
         // full collision face on top (a full block), or be a snow layer at its full eight layers. Removing the block under a snow layer drops the layer.
@@ -457,19 +459,54 @@ bool BlockSupport::reaches(Join self, Block selfBlock, Block other, int dx, int 
     if (self == Join::Fence && theirs == Join::Fence) {
         return (registry_->type(selfBlock).name == "nether_brick_fence") == (name == "nether_brick_fence");
     }
-    if (self == Join::Bars && theirs == Join::Bars) return true;
+    // IronBarsBlock.attachsTo takes a wall too, and WallBlock.connectsTo takes walls and bars.
+    if ((self == Join::Bars || self == Join::Wall) && (theirs == Join::Bars || theirs == Join::Wall)) return true;
     // Block.isExceptionForConnection: these are solid but nothing reaches for them.
     // FenceGateBlock.connectsToDirection: a fence meets a gate's end posts, which lie across the way the gate faces.
     if (theirs == Join::Gate) {
         const std::string_view facing = registry_->get(other, "facing");
         const bool gateAlongZ = facing == "north" || facing == "south";
-        return self == Join::Fence && (dx != 0 ? gateAlongZ : dz != 0 && !gateAlongZ);
+        return (self == Join::Fence || self == Join::Wall) && (dx != 0 ? gateAlongZ : dz != 0 && !gateAlongZ);
     }
     if (nameEnds(name, "_leaves") || nameEnds(name, "shulker_box") || name == "barrier" || name == "melon" || name == "pumpkin" || name == "carved_pumpkin" ||
         name == "jack_o_lantern") {
         return false;
     }
     return isSupport(other);
+}
+
+Block BlockSupport::wallShaped(Block block, int x, int y, int z, const Reader& at) const {
+    static constexpr const char* kName[4] = {"north", "east", "south", "west"};
+    static constexpr int kStepX[4] = {0, 1, 0, -1};
+    static constexpr int kStepZ[4] = {-1, 0, 1, 0};
+    const Block above = at(x, y + 1, z);
+    const std::size_t a = static_cast<std::size_t>(registry_->state(above).block);
+    const Join top = a < joins_.size() ? joins_[a] : Join::None;
+    const bool covered = registry_->state(above).has(kStateFullCollision);
+    Block out = block;
+    bool joined[4] = {};
+    bool tall[4] = {};
+    for (int i = 0; i < 4; ++i) {
+        joined[i] = reaches(Join::Wall, block, at(x + kStepX[i], y, z + kStepZ[i]), kStepX[i], kStepZ[i]);
+        // A side is tall where what stands above covers it: a full block, or a wall or a pane reaching the same way.
+        bool over = covered;
+        if (top == Join::Wall) over = over || registry_->get(above, kName[i]) != "none";
+        if (top == Join::Bars) over = over || registry_->get(above, kName[i]) == "true";
+        tall[i] = joined[i] && over;
+        out = registry_->with(out, kName[i], !joined[i] ? "none" : tall[i] ? "tall" : "low");
+    }
+    // WallBlock.shouldRaisePost: a straight run has no post, unless something above wants one under it.
+    bool post = true;
+    const bool none = !joined[0] && !joined[1] && !joined[2] && !joined[3];
+    const bool straight = joined[0] == joined[2] && joined[1] == joined[3] && !none;
+    if (top == Join::Wall && registry_->get(above, "up") == "true") {
+        post = true;
+    } else if (straight) {
+        const std::string& over = registry_->type(static_cast<int>(a)).name;
+        const bool wants = over.find("torch") != std::string::npos || nameEnds(over, "_sign") || nameEnds(over, "_banner") || nameEnds(over, "_pressure_plate");
+        post = !((tall[0] && tall[2]) || (tall[1] && tall[3])) && (wants || covered);
+    }
+    return registry_->with(out, "up", post ? "true" : "false");
 }
 
 Block BlockSupport::stairsShaped(Block block, int x, int y, int z, const Reader& at) const {
