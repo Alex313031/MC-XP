@@ -82,7 +82,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
     out->halfProperty_.assign(n, 0);
     out->partProperty_.assign(n, 0);
     out->torchKind_.assign(n, 0);
-    out->bars_.assign(n, 0);
+    out->joins_.assign(n, Join::None);
     out->snowLayer_.assign(n, 0);
 
     // Every block tag the rules read, loaded once at the end.
@@ -227,7 +227,8 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
     for (std::size_t i = 0; i < n; ++i) {
         const std::string& blockName = registry.blocks()[i].name;
         if (blockName.size() >= 5 && blockName.compare(blockName.size() - 5, 5, "torch") == 0) out->torchKind_[i] = blockName.find("wall_torch") != std::string::npos ? 2 : 1;
-        if (blockName.find("_bars") != std::string::npos) out->bars_[i] = 1;  // iron and copper bars: their four sides follow what they meet
+        if (blockName.find("_bars") != std::string::npos) out->joins_[i] = Join::Bars;  // iron and copper bars: their four sides follow what they meet
+        if (nameEnds(blockName, "_stairs")) out->joins_[i] = Join::Stairs;
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
             if (p.name == "part" && std::find(p.values.begin(), p.values.end(), "head") != p.values.end()) out->partProperty_[i] = 1;
@@ -406,7 +407,8 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
         if (lower && rule_[index] != Rule::None && !canSurvive(block, x, y, z, at, light)) return commonBlocks().air;
         return block;
     }
-    if (bars_[index] != 0) return connectedState(block, x, y, z, at);  // a bar's sides follow what is beside it now
+    if (joins_[index] == Join::Bars) return connectedState(block, x, y, z, at);  // a bar's sides follow what is beside it now
+    if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (snowLayer_[index] != 0) {
         // SnowLayerBlock.canSurvive: the cell below must not be in cannot_support_snow_layer, and must be in support_override_snow_layer, have a
         // full collision face on top (a full block), or be a snow layer at its full eight layers. Removing the block under a snow layer drops the layer.
@@ -444,12 +446,50 @@ bool BlockSupport::isSupport(Block block) const {
     return registry_->state(block).has(kStateFullCollision);
 }
 
+Block BlockSupport::stairsShaped(Block block, int x, int y, int z, const Reader& at) const {
+    // The four horizontal ways, clockwise: north, east, south, west.
+    static constexpr const char* kName[4] = {"north", "east", "south", "west"};
+    static constexpr int kStepX[4] = {0, 1, 0, -1};
+    static constexpr int kStepZ[4] = {-1, 0, 1, 0};
+    const auto wayOf = [&](Block b) {
+        const std::string_view facing = registry_->get(b, "facing");
+        for (int i = 0; i < 4; ++i) {
+            if (facing == kName[i]) return i;
+        }
+        return 0;
+    };
+    const auto isStairs = [&](Block b) {
+        const std::size_t i = static_cast<std::size_t>(registry_->state(b).block);
+        return i < joins_.size() && joins_[i] == Join::Stairs;
+    };
+    const int facing = wayOf(block);
+    const std::string_view half = registry_->get(block, "half");
+    const auto sameHalf = [&](Block b) { return isStairs(b) && registry_->get(b, "half") == half; };
+    // canTakeShape: not when the block on that side is a stair of the very same turn, which already makes the straight run.
+    const auto canTake = [&](int side) {
+        const Block other = at(x + kStepX[side], y, z + kStepZ[side]);
+        return !sameHalf(other) || wayOf(other) != facing;
+    };
+    const int left = (facing + 3) % 4;
+    const Block behind = at(x + kStepX[facing], y, z + kStepZ[facing]);
+    if (sameHalf(behind)) {
+        const int turn = wayOf(behind);
+        if (turn % 2 != facing % 2 && canTake((turn + 2) % 4)) return registry_->with(block, "shape", turn == left ? "outer_left" : "outer_right");
+    }
+    const Block front = at(x - kStepX[facing], y, z - kStepZ[facing]);
+    if (sameHalf(front)) {
+        const int turn = wayOf(front);
+        if (turn % 2 != facing % 2 && canTake(turn)) return registry_->with(block, "shape", turn == left ? "inner_left" : "inner_right");
+    }
+    return registry_->with(block, "shape", "straight");
+}
+
 // A bar reaches for the block beside it when that is another bar or has a solid face there, so a run of them draws joined and a bar
 // put against stone meets it; nothing beside it leaves that side open. (Walls are in the same family in the game; Falcon follows the
 // bars, whose model is exactly these four sides.)
 Block BlockSupport::connectedState(Block block, int x, int y, int z, const Reader& at) const {
     const std::size_t index = static_cast<std::size_t>(registry_->state(block).block);
-    if (index >= bars_.size() || bars_[index] == 0) return block;
+    if (index >= joins_.size() || joins_[index] != Join::Bars) return block;
     static constexpr struct {
         const char* name;
         int dx, dz;
@@ -458,7 +498,7 @@ Block BlockSupport::connectedState(Block block, int x, int y, int z, const Reade
     for (const auto& side : kSides) {
         const StateInfo& neighbour = registry_->state(at(x + side.dx, y, z + side.dz));
         const auto other = static_cast<std::size_t>(neighbour.block);
-        const bool joined = other < bars_.size() && bars_[other] != 0;  // (a block id is unsigned: there is no negative one to test for)
+        const bool joined = other < joins_.size() && joins_[other] == Join::Bars;  // (a block id is unsigned: there is no negative one to test for)
         out = registry_->with(out, side.name, (joined || isSupport(at(x + side.dx, y, z + side.dz))) ? "true" : "false");
     }
     return out;

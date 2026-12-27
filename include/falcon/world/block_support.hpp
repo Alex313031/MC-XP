@@ -61,8 +61,12 @@ public:
     // A bar block (iron and copper bars): `block` with its north/south/east/west sides set to what they meet — another bar or a
     // block with a solid face — so a run of them draws joined and one beside stone reaches it. Any other block comes back as it is.
     [[nodiscard]] Block connectedState(Block block, int x, int y, int z, const Reader& at) const;
+    // StairBlock.getStairsShape: `block` (stairs) turned into the corner its neighbours make of it.
+    [[nodiscard]] Block stairsShaped(Block block, int x, int y, int z, const Reader& at) const;
 
 private:
+    // The blocks whose state follows what stands beside them.
+    enum class Join : std::uint8_t { None, Bars, Stairs };
     enum class Rule : std::uint8_t {
         None,            // not a plant rule (left alone)
         Tag,             // the block below must be in tags_[supportTag_]
@@ -99,7 +103,7 @@ private:
     std::vector<std::uint8_t> halfProperty_;  // per block index: 1 if it has a half = lower/upper
     std::vector<std::uint8_t> partProperty_;  // per block index: 1 if it has a part = head/foot (a bed, whose two halves stand beside each other)
     std::vector<std::uint8_t> torchKind_;     // per block index: 1 a torch standing on the block below, 2 a wall torch hanging on the block behind it
-    std::vector<std::uint8_t> bars_;          // per block index: 1 if it is a bars block (its four sides follow its neighbours)
+    std::vector<Join> joins_;                 // per block index: how it follows its neighbours
     std::vector<std::uint8_t> snowLayer_;     // per block index: 1 if it is SnowLayerBlock (the snow layer, its layers 1..8)
 };
 
