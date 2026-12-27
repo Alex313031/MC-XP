@@ -85,6 +85,11 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             if (mobSim_ != nullptr) {
                 mobSim_->shoot(Projectile::Kind::Arrow, plan.position[0], plan.position[1], plan.position[2], plan.velocity[0], plan.velocity[1],
                                plan.velocity[2], kArrowDamage, 0);
+                if (!mobSim_->projectiles().empty()) {
+                    Projectile& shot = mobSim_->projectiles().back();
+                    shot.spectral = plan.stack.type().name == "spectral_arrow";
+                    shot.effects = arrowHitEffects(plan.stack);
+                }
             }
             held.shrink(1);
             break;

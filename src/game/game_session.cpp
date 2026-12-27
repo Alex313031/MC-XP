@@ -554,6 +554,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.explode = [this](double x, double y, double z, float power) {
                 if (physics_) physics_->explode(x, y, z, power);
             };
+            mobHost.arrowEffects = [this](const std::vector<MobEffectSpec>& effects) {
+                if (blockingWithShield()) return;  // (an arrow the shield turned gives nothing)
+                for (const MobEffectSpec& spec : effects) addEffect(spec.id, spec.duration, spec.amplifier, spec.showIcon);
+            };
             // TargetBlock.onProjectileHit: an arrow (or a fireball) of the world's own came to a block, and a target block among them answers
             // it with the signal its twenty (an arrow) or eight ticks hold.
             mobHost.projectileHitBlock = [this](int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow) {

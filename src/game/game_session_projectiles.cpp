@@ -3,6 +3,7 @@
 
 #include "falcon/util/log.hpp"
 #include "falcon/world/fluids.hpp"
+#include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
@@ -57,25 +58,31 @@ GameSession::ArrowHooks GameSession::arrowHooks(const ItemStack& weapon) {
 
 // Player.getProjectile (through Inventory): one arrow out of the first slot of the 36 that holds any, used up unless the shot is free —
 // creative mode hands one out without taking it, and so does an infinity bow (EnchantmentHelper's INFINITY check).
-bool GameSession::takeArrow(bool freeShot) {
-    if (freeShot || creative()) return true;
+// `taken` is left the arrow that was found (empty when the free shot needed none). Infinity spares only the plain arrow
+// (EnchantmentHelper.processAmmoUse): a tipped or spectral one is used up.
+bool GameSession::takeArrow(bool freeShot, ItemStack& taken) {
+    taken = ItemStack();
     for (int slot = 0; slot < Inventory::kMainSize; ++slot) {
         ItemStack& stack = inventory_.item(slot);
         if (stack.isEmpty()) continue;
         const std::string& name = stack.type().name;
         if (name != "arrow" && name != "spectral_arrow" && name != "tipped_arrow") continue;
-        stack.shrink(1);
-        if (stack.isEmpty()) stack = ItemStack();
+        taken = stack.copyWithCount(1);
+        if (!creative() && !(freeShot && name == "arrow")) {
+            stack.shrink(1);
+            if (stack.isEmpty()) stack = ItemStack();
+        }
         return true;
     }
-    return false;
+    return freeShot || creative();
 }
 
 // Projectile.shootFromRotation, for an arrow of the player's: from the eye, along the look (`yawOffsetDegrees` aside for a multishot),
 // scattered a triangle of the inaccuracy on each axis, then brought to `speed` blocks a tick. The shot goes into the world's own list as
 // the player's (a negative owner id), which is what makes it hit mobs, and the enchantments it carries beyond its damage (punch,
 // piercing, flame, a critical full draw) are filled into the shot itself.
-void GameSession::shootArrowFromPlayer(double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit, float yawOffsetDegrees) {
+void GameSession::shootArrowFromPlayer(const ItemStack& arrow, double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit,
+                                       float yawOffsetDegrees) {
     if (mobSim_ == nullptr) return;
     const std::array<double, 3> look = Look{player_.yaw + yawOffsetDegrees, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
@@ -94,6 +101,8 @@ void GameSession::shootArrowFromPlayer(double speed, float baseDamage, float ina
     shot.pierce = hooks.pierce;
     shot.flame = hooks.flame;
     shot.crit = crit;
+    shot.spectral = !arrow.isEmpty() && arrow.type().name == "spectral_arrow";
+    shot.effects = arrowHitEffects(arrow);
 }
 
 // BowItem.releaseUsing: the arrow leaves at the power the draw reached (3 blocks a tick for a full draw, and nothing under a tenth of
@@ -105,9 +114,10 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
     const ArrowHooks hooks = arrowHooks(bow);
     const float power = projectiles::bowPower(useDuration_ - useTicksLeft_);
     if (power < projectiles::kBowMinPower) return false;
-    if (!takeArrow(hooks.infinity)) return false;
+    ItemStack arrow;
+    if (!takeArrow(hooks.infinity, arrow)) return false;
     const bool crit = power >= 1.0f;  // (BowItem.releaseUsing: `if (f == 1.0F) arrow.setCritArrow(true)`)
-    shootArrowFromPlayer(projectiles::bowArrowSpeed(power), projectiles::kArrowBaseDamage + hooks.damageBonus,
+    shootArrowFromPlayer(arrow, projectiles::bowArrowSpeed(power), projectiles::kArrowBaseDamage + hooks.damageBonus,
                          static_cast<float>(projectiles::kArrowInaccuracy), hooks, crit);
     playWorldSound("item.bow.shoot", SoundSource::Players, 1.0f, 1.0f / (power * 0.4f + 1.2f) + power * 0.5f);  // (the game's own pitch)
     if (!creative()) {  // (not in creative, which uses nothing up)
@@ -127,8 +137,11 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
 // loaded_projectiles component). It is used up like an arrow nocked by hand, and the crossbow is ready to fire.
 bool GameSession::loadCrossbow(ItemStack& crossbow) {
     if (remote_ || crossbow.isEmpty() || crossbow.type().name != "crossbow" || crossbow.charged) return false;
-    if (!takeArrow(false)) return false;
+    ItemStack arrow;
+    if (!takeArrow(false, arrow)) return false;
     crossbow.charged = true;
+    crossbow.loadedItem = arrow.item;
+    crossbow.loadedPotion = arrow.potion.isEmpty() ? potionFromComponents(arrow.components) : arrow.potion.type;
     playWorldSound("item.crossbow.loading_end", SoundSource::Players, 1.0f, 1.0f);
     return true;
 }
@@ -141,12 +154,16 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
     if (remote_ || mobSim_ == nullptr || crossbow.isEmpty() || !crossbow.charged) return false;
     const ArrowHooks hooks = arrowHooks(crossbow);
     const int arrows = hooks.multishot > 0 ? 3 : 1;
+    ItemStack arrow(crossbow.loadedItem, crossbow.loadedItem == Item::Air ? 0 : 1);
+    arrow.potion = makePotionContents(crossbow.loadedPotion);
     for (int i = 0; i < arrows; ++i) {
         const float aside = i == 0 ? 0.0f : (i == 1 ? projectiles::kMultishotAngle : -projectiles::kMultishotAngle);
-        shootArrowFromPlayer(projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
+        shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
                              static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside);
     }
     crossbow.charged = false;
+    crossbow.loadedItem = Item::Air;
+    crossbow.loadedPotion.clear();
     playWorldSound("item.crossbow.shoot", SoundSource::Players, 1.0f, 1.0f);
     if (!creative()) {
         if (!wearSkipped(crossbow) && crossbow.isDamageable()) {

@@ -186,7 +186,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1])), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
-            if (p.stuck == 0) mobs_->render(viewProj, camPos, "arrow", pose, mobFogColor, mobFogRange, envFog);
+            if (p.stuck == 0) mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind == Projectile::Kind::Fangs) {  // an evoker's fang, standing where it was raised (it does not move)
             MobPose pose;
             pose.position = {p.x, p.y, p.z};

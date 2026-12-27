@@ -230,6 +230,22 @@ PotionContents potionOfStack(const ItemStack& stack) {
 
 // ---------------------------------------------------------------------------------------------------------------
 
+std::vector<MobEffectSpec> arrowHitEffects(const ItemStack& arrow) {
+    std::vector<MobEffectSpec> out;
+    if (arrow.isEmpty()) return out;
+    const std::string& name = arrow.type().name;
+    if (name == "spectral_arrow") {
+        out.push_back({"glowing", 200, 0, true, 1.0f});
+    } else if (name == "tipped_arrow") {
+        PotionContents potion = arrow.potion.isEmpty() ? makePotionContents(potionFromComponents(arrow.components)) : arrow.potion;
+        for (MobEffectSpec spec : potion.effects) {
+            spec.duration = std::max(spec.duration / 8, 1);
+            out.push_back(std::move(spec));
+        }
+    }
+    return out;
+}
+
 const BrewingRecipe* findBrewing(const std::vector<BrewingRecipe>& recipes, Item bottle, std::string_view potion, Item reagent) {
     if (bottle == Item::Air || reagent == Item::Air) return nullptr;
     for (const BrewingRecipe& r : recipes) {

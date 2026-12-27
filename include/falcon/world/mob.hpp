@@ -254,6 +254,8 @@ struct Projectile {
     int pierce = 0;          // piercing: how many more bodies it goes through
     bool flame = false;      // flame: what it hits is set alight
     bool crit = false;       // a full draw: the damage gains a random half again (AbstractArrow's own crit roll)
+    bool spectral = false;   // drawn with the spectral arrow's own texture
+    std::vector<MobEffectSpec> effects;  // what a tipped or spectral arrow gives the body it hits
 };
 
 // What the world gives and takes: the session sets it up once.
@@ -268,6 +270,7 @@ struct MobsHost {
     // A particle a creature puts out (Level.addParticle): hearts, smoke, the puff of a death.
     std::function<void(const char* name, double x, double y, double z, double vx, double vy, double vz)> particle;
     std::function<void(int ticks)> burnPlayer;
+    std::function<void(const std::vector<MobEffectSpec>& effects)> arrowEffects;  // a tipped or spectral arrow met the player
     std::function<void(int x, int y, int z)> lightFire;  // a fire where one can stand, at that cell (a small fireball that hit a block)
     std::function<int(int x, int z)> surfaceY;                                  // the highest block of a column that is not air
     std::function<void(int x, int y, int z, int& sky, int& block)> light;      // the light stored at a cell (the sky light as it is by day)

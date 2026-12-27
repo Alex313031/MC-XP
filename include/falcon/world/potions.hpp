@@ -51,6 +51,9 @@ struct PotionType {
 // What a stack's bottle holds: its own potion, or — for a stack a server or the creative inventory handed out, which carries the
 // component in text only — the potion its components name. Empty for a stack that is not a bottle, or holds no potion.
 [[nodiscard]] PotionContents potionOfStack(const ItemStack& stack);
+// What an arrow of this stack does to the body it hits besides the blow: a tipped arrow its potion's effects at an eighth of their
+// length (the item's potion_duration_scale), a spectral one ten seconds of glowing (SpectralArrow.doPostHurtEffects). Nothing otherwise.
+[[nodiscard]] std::vector<MobEffectSpec> arrowHitEffects(const ItemStack& arrow);
 
 // ---------------------------------------------------------------------------------------------------------------
 // Brewing

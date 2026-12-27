@@ -971,12 +971,12 @@ private:
         int quickCharge = 0;       // quick charge: ticks off the crossbow's wind-up
     };
     [[nodiscard]] ArrowHooks arrowHooks(const ItemStack& weapon);
-    // Player.getProjectile: one arrow out of the inventory, used up unless `freeShot` (creative, or an infinity bow). False when the
-    // inventory holds none.
-    bool takeArrow(bool freeShot);
+    // Player.getProjectile: one arrow out of the inventory (copied into `taken`), used up unless the shot is free (creative, or an
+    // infinity bow with a plain arrow). False when the inventory holds none and the shot is not free.
+    bool takeArrow(bool freeShot, ItemStack& taken);
     // The shot itself: an arrow from the eye along the look (turned `yawOffsetDegrees` aside for a multishot) at `speed` blocks a tick,
     // scattered the way Projectile.shoot scatters, owned by the player. It goes into the world's own shots (Mobs::shoot).
-    void shootArrowFromPlayer(double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit, float yawOffsetDegrees = 0.0f);
+    void shootArrowFromPlayer(const ItemStack& arrow, double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit, float yawOffsetDegrees = 0.0f);
     // A thrown trident's flight, its return (loyalty) or where it lies when it has none, and the trident itself drawn in the air.
     void tickPlayerTridents();
     // ThrownEnderpearl: the pearl takes the player where it broke, at the price of Player's five points of damage.

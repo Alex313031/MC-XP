@@ -453,6 +453,10 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (!stack.variantName.empty()) t.put("variant", NbtTag::ofString(stack.variantName));
     // A bottle keeps what is in it: the potion's name, which gives its effects and its colour back (world/potions.hpp).
     if (!stack.potion.isEmpty()) t.put("potion", NbtTag::ofString(stack.potion.type));
+    if (stack.charged && stack.loadedItem != Item::Air) {  // (a wound crossbow keeps its arrow)
+        t.put("loaded", NbtTag::ofString(itemRegistry().item(stack.loadedItem).name));
+        if (!stack.loadedPotion.empty()) t.put("loadedPotion", NbtTag::ofString(stack.loadedPotion));
+    }
     // What an enchanting table put on the item: the game's own shape, a compound of id -> level.
     if (!stack.enchantments.empty()) {
         NbtTag list = NbtTag::compound();
@@ -481,6 +485,13 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     if (const std::string potion = tag.getString("potion"); !potion.empty()) {
         stack.potion = makePotionContents(potion);
         if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+    }
+    if (const std::string loaded = tag.getString("loaded"); !loaded.empty()) {
+        if (const auto arrow = itemRegistry().find(loaded)) {
+            stack.charged = true;
+            stack.loadedItem = *arrow;
+            stack.loadedPotion = tag.getString("loadedPotion");
+        }
     }
     if (const NbtTag* enchantments = tag.get("enchantments"); enchantments != nullptr && enchantments->type == NbtTag::Type::Compound) {
         for (const auto& [id, level] : enchantments->fields) {

@@ -38,6 +38,8 @@ struct ItemStack {
     std::string variantName;  // the name those components give it ("Potion of Healing"); not part of what makes stacks alike
     bool charged = false;     // a crossbow with something loaded (the charged_projectiles component is there and not empty); not part of what makes stacks alike
     int tintColor = -1;       // 0xRRGGBB from the stack's own components (dyed leather, a potion with a colour of its own), or -1: the item model's own colour then
+    Item loadedItem = Item::Air;  // the arrow a charged crossbow holds, and its potion's name ("" for none)
+    std::string loadedPotion;
     PotionContents potion;    // a potion, splash potion or lingering potion: what the bottle holds, named and coloured; not part of what makes stacks alike
     // What an enchanting table (or a book) put on the item: "minecraft:sharpness" at level III and so on, in the order they were
     // added (the tooltip sorts them). Their effects are worked out where they act (see world/enchantments.hpp); not part of what

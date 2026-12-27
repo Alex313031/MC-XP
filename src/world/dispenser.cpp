@@ -140,8 +140,7 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
     const StateInfo& frontInfo = world.registry.state(front);
     switch (kind) {
         case DispenseKind::Arrow:
-            // AbstractProjectileDispenseBehavior: an arrow shot along the facing. (The projectile this client has carries no
-            // potion of its own, so a tipped arrow's effect stays behind in the item that is used up.)
+            // AbstractProjectileDispenseBehavior: an arrow shot along the facing; a tipped or spectral one keeps what it does.
             plan.kind = DispenseKind::Arrow;
             plan.velocity = shotVelocity(face, world);
             return plan;
