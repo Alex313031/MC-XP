@@ -41,7 +41,9 @@
 #endif
 
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <thread>
 
 // (the publisher a launcher may require of its client: app.cpp reads it the same way, and an empty one accepts any valid signature)
 #ifndef FALCON_LAUNCHER_PUBLISHER
@@ -332,6 +334,15 @@ int launcherMain(Instance instance, const Args& args) {
     }
 #endif
 
+    // What is left of looking after the launcher's own copy, run beside the window once it is up. Declared first so that leaving waits for it.
+    std::function<void()> installOwnCopy;
+    struct Joined {
+        std::thread thread;
+        ~Joined() {
+            if (thread.joinable()) thread.join();
+        }
+    } installer;
+
     std::unique_ptr<HttpClient> http = makeSystemHttpClient(std::string("FalconLauncher/") + FALCON_LAUNCHER_VERSION);
 
 #if defined(_WIN32) || (defined(__linux__) && defined(__x86_64__))
@@ -353,7 +364,7 @@ int launcherMain(Instance instance, const Args& args) {
                 if (single >= 0) ::close(single);
                 single = -1;
 #endif
-            });
+            }, &installOwnCopy);
         } catch (const std::exception& e) {
             logLine(std::string("the launcher's self check failed: ") + e.what() + ": carrying on");
         } catch (...) {
@@ -441,6 +452,15 @@ int launcherMain(Instance instance, const Args& args) {
         return 1;
     }
     logLine("window shown after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
+    if (installOwnCopy) {
+        installer.thread = std::thread([install = std::move(installOwnCopy)] {
+            try {
+                install();
+            } catch (...) {
+                logLine("installing the launcher's own copy failed");
+            }
+        });
+    }
 
     if (!args.screenshot.empty()) {
         // For checking the UI without anybody looking: wait for the page and for the state to settle, save a picture, leave.

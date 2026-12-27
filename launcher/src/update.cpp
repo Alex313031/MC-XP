@@ -443,7 +443,7 @@ std::optional<Result<LatestRelease>> checkForRelease(int milliseconds) {
 
 }  // namespace
 
-SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver) {
+SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver, std::function<void()>* later) {
 #ifdef _WIN32
     const fs::path self = runningExecutable();
     if (self.empty()) {
@@ -503,29 +503,34 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
             logLine("the installed launcher could not be started: carrying on from this copy");
             return SelfAction::Continue;
         }
-        if (currentNewer) {
-            fs::create_directories(canonical.parent_path(), ec);
-            fs::path staged = canonical;
-            staged += ".new";
-            fs::remove(staged, ec);
-            ec.clear();
-            // (a copy, not a rename: the two are on different volumes when this was started from another drive)
-            fs::copy_file(self, staged, fs::copy_options::overwrite_existing, ec);
-            if (!ec) {
-                ec.clear();
-                fs::rename(staged, canonical, ec);
-            }
-            if (ec) {
-                std::error_code removeError;
-                fs::remove(staged, removeError);
-                logLine("this launcher could not be installed at " + narrow(canonical.wstring()) + " (" + ec.message() + "): carrying on from " + narrow(self.wstring()));
+        const auto install = [self, canonical, currentNewer] {
+            std::error_code failed;
+            if (currentNewer) {
+                fs::create_directories(canonical.parent_path(), failed);
+                fs::path staged = canonical;
+                staged += ".new";
+                fs::remove(staged, failed);
+                failed.clear();
+                // (a copy, not a rename: the two are on different volumes when this was started from another drive)
+                fs::copy_file(self, staged, fs::copy_options::overwrite_existing, failed);
+                if (!failed) {
+                    failed.clear();
+                    fs::rename(staged, canonical, failed);
+                }
+                if (failed) {
+                    std::error_code removeError;
+                    fs::remove(staged, removeError);
+                    logLine("this launcher could not be installed at " + narrow(canonical.wstring()) + " (" + failed.message() + "): carrying on from " + narrow(self.wstring()));
+                } else {
+                    logLine("installed this launcher at " + narrow(canonical.wstring()));
+                }
             } else {
-                logLine("installed this launcher at " + narrow(canonical.wstring()));
+                logLine("the installed launcher is already up to date: carrying on from this copy");
             }
-        } else {
-            logLine("the installed launcher is already up to date: carrying on from this copy");
-        }
-        ensureStartMenuShortcut(canonical);
+            ensureStartMenuShortcut(canonical);
+        };
+        if (later != nullptr) *later = install;
+        else install();
         return SelfAction::Continue;
     }
 
@@ -536,6 +541,7 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
 #else
     // Only the standalone release, never a package, a development build or a privileged process.
     (void)beforeHandOver;
+    (void)later;
     if (!autoUpdate || geteuid() == 0 || geteuid() != getuid()) return SelfAction::Continue;
     std::error_code ec;
     const fs::path canonical = fs::read_symlink("/proc/self/exe", ec);
@@ -621,7 +627,7 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
 }
 
 #else
-SelfAction maintainSelf(HttpClient&, bool, const std::function<void()>&) { return SelfAction::Continue; }
+SelfAction maintainSelf(HttpClient&, bool, const std::function<void()>&, std::function<void()>*) { return SelfAction::Continue; }
 #endif
 
 }  // namespace launcher

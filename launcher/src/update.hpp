@@ -127,6 +127,8 @@ enum class SelfAction {
 // that one. Linux only updates the user-owned portable release in place, for the next launch.
 // `beforeHandOver` runs just before another copy is started, so the caller can let go of the single-instance mutex (the copy
 // that starts next makes its own). Never throws: everything that goes wrong is logged and the current copy carries on.
-[[nodiscard]] SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver);
+// With `later`, installing this copy (Windows: the file and its Start menu entry) is not done here but left in *later for the
+// caller to run once its window is up, on any thread: a virus scanner can hold that copy for half a minute.
+[[nodiscard]] SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver, std::function<void()>* later = nullptr);
 
 }  // namespace launcher
