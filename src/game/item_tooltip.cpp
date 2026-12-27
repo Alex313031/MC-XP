@@ -290,6 +290,11 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
                                    : format(language.get("item.minecraft.crossbow.projectile.single"), shown),
                          0xFFFFFFFFu});
     }
+    // OminousBottleAmplifier.addToTooltip
+    if (name == "ominous_bottle") {
+        const std::string amplifier(componentValue(stack.components, "ominous_bottle_amplifier"));
+        addPotionLines(lines, {{"bad_omen", 120000, static_cast<int>(std::clamp(std::strtol(amplifier.c_str(), nullptr, 10), 0L, 4L)), true, 1.0f}}, 1.0f, language);
+    }
     // JukeboxPlayable.addToTooltip: the song of a disc ("C418 - cat"); DiscFragmentItem: which disc the piece is of.
     if (name.starts_with("music_disc_")) lines.push_back({language.get("jukebox_song.minecraft." + name.substr(11)), kTooltipGray});
     if (name == "disc_fragment_5") lines.push_back({language.get("item.minecraft.disc_fragment_5.desc"), kTooltipGray});

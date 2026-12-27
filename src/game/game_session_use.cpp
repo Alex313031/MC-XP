@@ -211,6 +211,11 @@ void GameSession::completeUsingItem() {
         playWorldSound("entity.player.burp", SoundSource::Players, 0.5f, 0.9f + randomFloat() * 0.1f);
     }
     consumeEffectsOf(type);
+    // OminousBottleAmplifier.onConsume: Bad Omen for an hour and forty minutes, as strong as the bottle says.
+    if (type.name == "ominous_bottle") {
+        const std::string amplifier(componentValue(before.components, "ominous_bottle_amplifier"));
+        addEffect("bad_omen", 120000, static_cast<int>(std::clamp(std::strtol(amplifier.c_str(), nullptr, 10), 0L, 4L)), true);
+    }
     // SuspiciousStewEffects.onConsume: what the flower in the pot put in it.
     for (const std::string_view effect : compoundsOf(componentValue(before.components, "suspicious_stew_effects"))) {
         std::string_view id = compoundField(effect, "id");
