@@ -66,6 +66,8 @@ bool GameSession::useRespawnAnchor(ItemStack& stack, const BlockHit& hit) {
     }
     spawn_ = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5};
     spawnDimension_ = 1;
+    spawnSet_ = personalSpawn_ = true;  // (kept with the world, as the player's own)
+    spawnYaw_ = player_.yaw;
     playWorldSound("block.respawn_anchor.set_spawn", SoundSource::Blocks, 1.0f, 1.0f, &where);
     addChatMessage(services_.language.get("block.minecraft.set_spawn"));
     return true;
