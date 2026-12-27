@@ -1,5 +1,7 @@
 #include "falcon/world/menu.hpp"
 
+#include "falcon/world/bundle.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -186,6 +188,42 @@ void ContainerMenu::removed() {
     carried_ = ItemStack();
 }
 
+// BundleItem.overrideStackedOnOther and overrideOtherStackedOnMe: what a click does when a bundle is carried or clicked. Left puts
+// into the bundle, right takes its top stack out. False: an ordinary click.
+bool ContainerMenu::bundleClick(Slot& slot, bool primary) {
+    const bool carriedBundle = bundle::isBundle(carried_);
+    const bool slotBundle = slot.hasItem() && bundle::isBundle(slot.getItem());
+    if (!slot.mayPickup(player_)) return false;
+    if (carriedBundle && primary && slot.hasItem()) {
+        ItemStack in = slot.getItem();
+        if (!slot.allowModification(player_) || bundle::insert(carried_, in) == 0) return false;
+        const ItemStack taken = slot.getItem();
+        slot.setByPlayer(in);
+        if (in.isEmpty()) slot.onTake(player_, taken);
+    } else if (carriedBundle && !primary && !slot.hasItem()) {
+        ItemStack out = bundle::takeOne(carried_);
+        if (out.isEmpty()) return false;
+        const int all = out.count;
+        ItemStack left = slot.safeInsert(std::move(out), all);
+        if (!left.isEmpty()) (void)bundle::insert(carried_, left);  // (what the slot would not take goes back)
+    } else if (slotBundle && primary && !carried_.isEmpty()) {
+        ItemStack held = slot.getItem();
+        if (!slot.allowModification(player_) || bundle::insert(held, carried_) == 0) return false;
+        slot.setByPlayer(std::move(held));
+    } else if (slotBundle && !primary && carried_.isEmpty()) {
+        ItemStack held = slot.getItem();
+        if (!slot.allowModification(player_)) return false;
+        ItemStack out = bundle::takeOne(held);
+        if (out.isEmpty()) return false;
+        slot.setByPlayer(std::move(held));
+        setCarried(std::move(out));
+    } else {
+        return false;
+    }
+    slot.setChanged();
+    return true;
+}
+
 // AbstractContainerMenu.doClick, step by step.
 void ContainerMenu::doClick(int slotIndex, int button, ClickType type) {
     Inventory* inventory = player_.inventory;
@@ -270,6 +308,7 @@ void ContainerMenu::doClick(int slotIndex, int button, ClickType type) {
         } else {
             if (slotIndex < 0) return;
             Slot& slot = *slots_[static_cast<std::size_t>(slotIndex)];
+            if (bundleClick(slot, primary)) return;
             const ItemStack stack = slot.getItem();
             if (stack.isEmpty()) {
                 if (!carried_.isEmpty()) {

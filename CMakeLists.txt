@@ -475,6 +475,7 @@ add_library(falcon_core
     src/world/inventory.cpp
     src/world/recipes.cpp
     src/world/components.cpp
+    src/world/bundle.cpp
     src/world/recipes_special.cpp
     src/world/menu.cpp
     src/world/chunk.cpp
