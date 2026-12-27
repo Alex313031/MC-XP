@@ -414,6 +414,17 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // FenceGateBlock.updateShape: a gate between walls sits three sixteenths lower.
+    if (joins_[index] == Join::Gate) {
+        const std::string_view facing = registry_->get(block, "facing");
+        const bool alongZ = facing == "north" || facing == "south";
+        const auto isWall = [&](int bx, int bz) {
+            const std::size_t o = static_cast<std::size_t>(registry_->state(at(bx, y, bz)).block);
+            return o < joins_.size() && joins_[o] == Join::Wall;
+        };
+        const bool inWall = alongZ ? isWall(x - 1, z) || isWall(x + 1, z) : isWall(x, z - 1) || isWall(x, z + 1);
+        return registry_->with(block, "in_wall", inWall ? "true" : "false");
+    }
     if (snowLayer_[index] != 0) {
         // SnowLayerBlock.canSurvive: the cell below must not be in cannot_support_snow_layer, and must be in support_override_snow_layer, have a
         // full collision face on top (a full block), or be a snow layer at its full eight layers. Removing the block under a snow layer drops the layer.
