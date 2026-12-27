@@ -457,6 +457,7 @@ struct CommandRunner {
     void tagCommand();
     void teamCommand();
     void teamMessage();
+    void triggerCommand();
     void locateCommand();
     void titleCommand();
     void advancementCommand();

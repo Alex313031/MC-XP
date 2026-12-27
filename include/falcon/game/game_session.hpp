@@ -1600,6 +1600,7 @@ private:
     struct Objective {  // /scoreboard (Scoreboard, Objective): a criterion and each holder's score; not saved
         std::string criteria, display;
         std::map<std::string, int> scores;
+        std::set<std::string> enabled;  // a "trigger" objective: who may /trigger it once
     };
     std::map<std::string, Objective> objectives_;
     std::string sidebarObjective_;  // /scoreboard objectives setdisplay sidebar

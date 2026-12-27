@@ -117,6 +117,7 @@ void CommandRunner::run() {
     if (command == "random") return randomCommand();
     if (command == "tag") return tagCommand();
     if (command == "team") return teamCommand();
+    if (command == "trigger") return triggerCommand();
     if (command == "teammsg" || command == "tm") return teamMessage();
     if (command == "locate") return locateCommand();
     if (command == "title") return titleCommand();
@@ -665,6 +666,16 @@ void CommandRunner::scoreboardCommand() {
     }
     GameSession::Objective* o = objectiveNamed(arg("objective"));
     if (o == nullptr) return;
+    if (has("enable")) {
+        if (o->criteria != "trigger") return fail(tr("commands.scoreboard.players.enable.invalid"));
+        int enabled = 0;
+        for (const std::string& n : names) {
+            o->scores[n];  // (an enabled holder has a score, zero if it had none)
+            if (o->enabled.insert(n).second) ++enabled;
+        }
+        if (enabled == 0) return fail(tr("commands.scoreboard.players.enable.failed"));
+        return say(tr(one ? "commands.scoreboard.players.enable.success.single" : "commands.scoreboard.players.enable.success.multiple", {shown(*o), who}));
+    }
     const int amount = std::atoi(arg("score").c_str());
     int last = 0;
     if (has("set")) {
@@ -680,6 +691,30 @@ void CommandRunner::scoreboardCommand() {
     }
     const std::string key = std::string("commands.scoreboard.players.") + (add ? "add" : "remove") + (one ? ".success.single" : ".success.multiple");
     say(tr(key, {std::to_string(amount), shown(*o), who, std::to_string(last)}));
+}
+
+// trigger <objective> [add|set <value>] (TriggerCommand): the one score a player may change without being allowed to run commands.
+void CommandRunner::triggerCommand() {
+    const std::string name = arg("objective");
+    const auto found = s.objectives_.find(name);
+    if (found == s.objectives_.end()) return fail(tr("arguments.objective.notFound", {name}));
+    GameSession::Objective& o = found->second;
+    if (o.criteria != "trigger") return fail(tr("commands.trigger.failed.invalid"));
+    const std::string holder = s.services_.playerName;
+    if (o.enabled.erase(holder) == 0) return fail(tr("commands.trigger.failed.unprimed"));  // (using it disables it again)
+    const std::string shown = "[" + o.display + "]";
+    int& score = o.scores[holder];
+    const std::string value = arg("value");
+    if (has("set")) {
+        score = std::atoi(value.c_str());
+        return say(tr("commands.trigger.set.success", {shown, value}));
+    }
+    if (has("add")) {
+        score = static_cast<int>(static_cast<long long>(score) + std::atoi(value.c_str()));
+        return say(tr("commands.trigger.add.success", {shown, value}));
+    }
+    ++score;
+    say(tr("commands.trigger.simple.success", {shown}));
 }
 
 void CommandRunner::setblock() {
