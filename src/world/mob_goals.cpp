@@ -2,6 +2,7 @@
 // short form of one of the game's goals, tried before the species' ordinary brain (world/mob.cpp).
 #include "mob_brain.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 
@@ -111,6 +112,24 @@ bool tickGoals(MobActs& a) {
             if (cooldown <= 1 && m.attackCooldown == 20) {
                 if (Mob* thrown = a.mobs.find(victim)) thrown->vy += 0.4;
                 a.sound("entity.iron_golem.attack", 1.0f, 1.0f);
+            }
+            return true;
+        }
+    }
+    // SnowGolem.registerGoals: a snowball a second at any monster within ten blocks (RangedAttackGoal, 1.6 fast and twelve astray).
+    if (id == "snow_golem") {
+        if (m.shootCooldown > 0) --m.shootCooldown;
+        if (const Mob* foe = nearest(a, 10.0, [](const Mob& o) { return o.species->kind == MobKind::Hostile && (o.species->traits & (kMobDragon | kMobCrystal)) == 0; })) {
+            a.stop();
+            a.turnBody(static_cast<float>(std::atan2(-(foe->x - m.x), foe->z - m.z) * 57.29577951308232), 30.0f);
+            a.lookAt(foe->x, foe->eyeY(), foe->z);
+            if (m.shootCooldown <= 0) {
+                m.shootCooldown = 20;
+                const double x = foe->x - m.x, z = foe->z - m.z, y = foe->eyeY() - 1.1 - m.eyeY() + std::sqrt(x * x + z * z) * 0.2;
+                const double length = std::max(1.0e-6, std::sqrt(x * x + y * y + z * z));
+                const auto spread = [&] { return static_cast<double>(a.random() - a.random()) * 0.0172275 * 12.0; };
+                a.mobs.shoot(Projectile::Kind::Snowball, m.x, m.eyeY() - 0.1, m.z, (x / length + spread()) * 1.6, (y / length + spread()) * 1.6, (z / length + spread()) * 1.6, 3.0f, m.id);
+                a.sound("entity.snow_golem.shoot", 1.0f, 0.4f / (a.random() * 0.4f + 0.8f));
             }
             return true;
         }
