@@ -2069,6 +2069,23 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 hurt(m.id, 2.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             }
         }
+        // LivingEntity.baseTick: a head inside a solid block suffocates, a point every half second (Entity.isInWall).
+        if ((sp.traits & (kMobNoClip | kMobDragon | kMobRooted)) == 0 && m.age % 10 == 0 && registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateOpaqueCube)) {
+            hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+        }
+        // LivingEntity.baseTick's air: what breathes drowns after fifteen seconds with its head under. The undead, the golems and what lives in the
+        // water do not.
+        if ((sp.traits & (kMobWaterBound | kMobSwims)) == 0) {
+            const std::string_view id = m.species->id;
+            const bool breathless = id.find("zombi") != std::string_view::npos || id.find("skeleton") != std::string_view::npos || id.find("golem") != std::string_view::npos ||
+                                    id == "husk" || id == "drowned" || id == "stray" || id == "bogged" || id == "phantom" || id == "wither" || id == "zoglin" || id == "warden" || id == "turtle";
+            if (breathless || !registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
+                m.air = 300;
+            } else if (--m.air <= -20) {
+                m.air = 0;
+                hurt(m.id, 2.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+            }
+        }
         if (m.y < static_cast<double>(kMinY) - 64.0) {
             m.invulnerable = 0;
             hurt(m.id, 4.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
