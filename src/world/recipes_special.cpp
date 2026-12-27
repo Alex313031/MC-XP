@@ -104,6 +104,35 @@ bool star(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
     return true;
 }
 
+// FireworkStarFadeRecipe: one star and at least one dye give the star the colours it fades to.
+bool starFade(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
+    const ItemStack* target = nullptr;
+    std::vector<std::uint32_t> colors;
+    for (const int cell : filledCells(input)) {
+        const ItemStack& s = cellOf(input, cell);
+        if (r.slots[1].test(s.item)) {
+            const int color = dye::indexOfItem(s.type().name);
+            if (color < 0) return false;
+            colors.push_back(dye::kFireworkColor[color]);
+        } else if (r.slots[0].test(s.item) && target == nullptr) {
+            target = &s;
+        } else {
+            return false;
+        }
+    }
+    if (target == nullptr || colors.empty()) return false;
+    const std::string_view explosion = componentValue(target->components, "firework_explosion");
+    if (explosion.empty()) return false;
+    out = *target;
+    out.count = 1;
+    // (the explosion's own fields, with the fade colours put in or replaced)
+    std::string faded = withoutComponent(explosion, "fade_colors");
+    if (faded.empty()) return false;
+    faded.insert(faded.size() - 1, ",fade_colors:" + colorList(colors));
+    out.components = withComponent(target->components, "firework_explosion", faded);
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
@@ -111,6 +140,7 @@ bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& ke
     switch (kind) {
         case SpecialKind::Dye: return slots.size() == 2 && dye(*this, input, out);
         case SpecialKind::Star: return slots.size() == 8 && star(*this, input, out);
+        case SpecialKind::StarFade: return slots.size() == 2 && starFade(*this, input, out);
     }
     return false;
 }

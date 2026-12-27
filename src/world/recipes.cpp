@@ -838,6 +838,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.rocket(id, *doc);
         } else if (type == "crafting_dye") {
             builder.special(id, SpecialKind::Dye, *doc, {"target", "dye"});
+        } else if (type == "crafting_special_firework_star_fade") {
+            builder.special(id, SpecialKind::StarFade, *doc, {"target", "dye"});
         } else if (type == "crafting_special_firework_star") {
             builder.special(id, SpecialKind::Star, *doc, {"dye", "fuel", "large_ball", "burst", "star", "creeper", "trail", "twinkle"});
         } else if (type == "smelting") {

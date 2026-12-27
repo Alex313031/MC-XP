@@ -90,8 +90,8 @@ struct RocketRecipe {
 
 // The recipes that work on what a stack carries rather than on its item alone (the game's crafting_dye and crafting_special_*):
 // recipes_special.cpp makes their results. `slots` are the ingredients the kind reads, in the order named there.
-enum class SpecialKind : std::uint8_t { Dye, Star };
-inline constexpr int kSpecialKinds = 2;
+enum class SpecialKind : std::uint8_t { Dye, Star, StarFade };
+inline constexpr int kSpecialKinds = 3;
 struct SpecialRecipe {
     std::string id;
     SpecialKind kind = SpecialKind::Dye;
