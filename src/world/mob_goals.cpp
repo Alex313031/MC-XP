@@ -79,6 +79,17 @@ bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
     if (id == "snow_golem") snowGolem(a);
+    // PiglinAi.admireGoldItem: it stands over the ingot for six seconds, then throws something back for it.
+    if (id == "piglin" && m.stateTicks > 0) {
+        if (m.hurtTime > 0 || m.angry > 0) {
+            m.stateTicks = 0;
+        } else {
+            a.stop();
+            m.headPitch = 30.0f;
+            if (--m.stateTicks == 0) a.barter();
+            return true;
+        }
+    }
     // Creeper.registerGoals: AvoidEntityGoal for ocelots and cats, at six blocks.
     if (id == "creeper") {
         if (const Mob* cat = nearest(a, 6.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "cat" || s == "ocelot"; })) {

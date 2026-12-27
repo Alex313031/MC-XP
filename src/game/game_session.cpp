@@ -608,6 +608,10 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };
             mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) { particles_.spawnNamed(name, x, y, z, vx, vy, vz); };
             mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, ticks); };
+            mobHost.barter = [this](double x, double y, double z) {  // (data/minecraft/loot_table/gameplay/piglin_bartering)
+                if (!loot_) return;
+                for (ItemStack& stack : loot_->roll("gameplay/piglin_bartering", rng_)) itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
+            };
             mobHost.effectPlayer = [this](const char* effect, int ticks, int amplifier) { addEffect(effect, ticks, amplifier); };
             mobHost.surfaceY = [this](int x, int z) { return renderer_.surfaceHeight(x, z); };
             mobHost.light = [this](int x, int y, int z, int& sky, int& block) { renderer_.lightAt(x, y, z, sky, block); };

@@ -291,6 +291,7 @@ struct MobsHost {
     // A particle a creature puts out (Level.addParticle): hearts, smoke, the puff of a death.
     std::function<void(const char* name, double x, double y, double z, double vx, double vy, double vz)> particle;
     std::function<void(int ticks)> burnPlayer;
+    std::function<void(double x, double y, double z)> barter;  // a piglin pays for its gold: one roll of the game's bartering table
     std::function<void(const std::vector<MobEffectSpec>& effects)> arrowEffects;  // a tipped or spectral arrow met the player
     // A status effect a creature gives the player (a shulker's levitation, a dolphin's grace).
     std::function<void(const char* effect, int ticks, int amplifier)> effectPlayer;

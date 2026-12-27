@@ -733,6 +733,19 @@ void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
                 }
             }
         }
+        // Piglin.wantsToPickUp: a grown one takes a thrown ingot and barters for it.
+        if (std::string_view(m.species->id) == "piglin" && !m.dead() && !m.baby() && m.stateTicks == 0 && m.angry == 0) {
+            const Aabb at = m.box();
+            for (ItemEntity& item : items) {
+                if (item.pickupDelay > 0 || item.stack.isEmpty() || item.stack.type().name != "gold_ingot") continue;
+                if (!item.box().intersects({at.minX - 1.0, at.minY - 0.5, at.minZ - 1.0, at.maxX + 1.0, at.maxY + 0.5, at.maxZ + 1.0})) continue;
+                item.stack.shrink(1);
+                if (item.stack.isEmpty()) item.stack = ItemStack();
+                m.stateTicks = 120;
+                if (host_.sound) host_.sound("entity.piglin.admiring_item", m.x, m.y, m.z, 1.0f, 1.0f, false);
+                break;
+            }
+        }
         if ((!m.canPickUpLoot && !m.trader) || m.dead()) continue;
         const Aabb box = m.box();
         const Aabb reach{box.minX - 1.0, box.minY - 0.5, box.minZ - 1.0, box.maxX + 1.0, box.maxY + 0.5, box.maxZ + 1.0};
@@ -939,6 +952,9 @@ struct MobBrain final : MobActs {
         if (mobs.host_.particle) mobs.host_.particle(name, x, y, z, 0.0, 0.0, 0.0);
     }
     bool setBlock(int x, int y, int z, Block b) override { return mobs.host_.setBlock && mobs.host_.setBlock(x, y, z, b); }
+    void barter() override {
+        if (mobs.host_.barter) mobs.host_.barter(m.x, m.y + static_cast<double>(m.height) * 0.7, m.z);
+    }
     void explode(float power) override {
         if (mobs.host_.explode && in.mobGriefing) mobs.host_.explode(m.x, m.y + static_cast<double>(m.height) * 0.5, m.z, power);
     }

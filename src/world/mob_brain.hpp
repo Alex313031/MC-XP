@@ -39,6 +39,7 @@ struct MobActs {
     virtual void particle(const char* name, double x, double y, double z) = 0;
     virtual bool teleportRandom() = 0;
     virtual bool setBlock(int x, int y, int z, Block b) = 0;
+    virtual void barter() = 0;            // a piglin's side of a trade, where it stands
     virtual void explode(float power) = 0;  // where it stands (nothing when mobs may not change the world)
 
 protected:

@@ -28,6 +28,16 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (held.isEmpty()) held = ItemStack();
         return true;
     }
+    // Piglin.mobInteract: an ingot handed to a grown piglin that is not already looking at one, or angry.
+    if (std::string_view(mob->species->id) == "piglin" && !held.isEmpty() && held.type().name == "gold_ingot") {
+        if (mob->baby() || mob->stateTicks > 0 || mob->angry > 0) return false;
+        mob->stateTicks = 120;
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        playWorldSound("entity.piglin.admiring_item", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        return true;
+    }
     // ZombieVillager.mobInteract: a golden apple given to a weakened one starts the cure, which takes three to five minutes.
     if (std::string_view(mob->species->id) == "zombie_villager" && !held.isEmpty() && held.type().name == "golden_apple") {
         const bool weak = std::any_of(mob->effects.begin(), mob->effects.end(), [](const Mob::Effect& e) { return e.id == "weakness"; });
