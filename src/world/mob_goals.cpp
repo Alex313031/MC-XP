@@ -312,6 +312,15 @@ bool tickGoals(MobActs& a) {
         if (ate && m.baby()) m.growingAge = std::min(0, m.growingAge + 1200);
         if (ate && m.growingAge == 0) a.mobs.setAge(m.id, 0);
     }
+    // Enderman.registerGoals: with nothing else to do it goes for endermites.
+    if (id == "enderman" && m.target == 0) {
+        if (Mob* mite = nearest(a, 16.0, [](const Mob& o) { return std::string_view(o.species->id) == "endermite"; })) {
+            strike(a, *mite, m.species->attack);
+            return true;
+        }
+    }
+    // Endermite.aiStep: two minutes and it is gone.
+    if (id == "endermite" && !m.persistent && m.age > 2400) a.mobs.hurt(m.id, 1000.0f, m.x, m.z, 0.0f, false, true);
     return false;
 }
 
