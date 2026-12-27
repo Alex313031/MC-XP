@@ -402,4 +402,21 @@ void GameSession::breakExtras(Block broken, int x, int y, int z) {
     if (points > 0) awardExperienceOrbs(points, x + 0.5, y + 0.5, z + 0.5);
 }
 
+// BubbleColumnBlock.entityInside (Entity.onInsideBubbleColumn and onAboveBubbleColumn): soul sand's columns throw upward, magma's pull
+// down, faster at the open surface; inside one the fall is forgotten and the lungs fill.
+void GameSession::tickBubbleColumn() {
+    if (remote_ || dead_ || player_.flying || player_.spectator) return;
+    const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y)), z = static_cast<int>(std::floor(player_.z));
+    const Block block = renderer_.level().block(x, y, z);
+    if (registry_->type(block).name != "bubble_column") return;
+    const bool down = registry_->get(block, "drag") == "true";
+    if (registry_->isAir(renderer_.level().block(x, y + 1, z))) {
+        player_.vy = down ? std::max(-0.9, player_.vy - 0.03) : std::min(1.8, player_.vy + 0.1);
+    } else {
+        player_.vy = down ? std::max(-0.3, player_.vy - 0.03) : std::min(0.7, player_.vy + 0.06);
+        airSupply_ = std::min(airSupply_ + 4, 300);
+    }
+    player_.fallDistance = 0.0;
+}
+
 }  // namespace falcon

@@ -842,6 +842,7 @@ private:
     // out. Runs with the other health ticks.
     void tickFreezing();
     void tickBlockHarm();  // cactus, magma, lit campfires and berry bushes hurt what touches them
+    void tickBubbleColumn();  // a bubble column lifts or drags the player, and gives breath
     void lightRedstoneOre(int x, int y, int z);  // a touched or trodden redstone ore glows
     void breakExtras(Block broken, int x, int y, int z);  // what mining a block gives besides its loot: experience, silverfish
     void tickMobs();
