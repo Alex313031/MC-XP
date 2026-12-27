@@ -762,7 +762,9 @@ void LodRenderer::split(const TileKey& key, double camX, double camZ, double nea
         const double half = viewHalf_ + 0.06;  // (what the zoomed view shows, and a little over)
         if (length <= reach || std::acos(std::clamp((mx * lookX_ + mz * lookZ_) / length, -1.0, 1.0)) - std::asin(reach / length) < half) zoom = splitZoom_;
     }
-    if (key.level > 0 && static_cast<double>(cellOf(key.level)) * zoom > static_cast<double>(detail_.k) * splitScale_ * distance * hysteresis && wanted_.size() < 40000) {  // (the last: only a guard, select() keeps under its budget)
+    // Past 2048 chunks hills are under a pixel tall and the ground is seen nearly edge on, so the cells may grow faster than the distance does.
+    const double farEase = std::max(1.0, std::sqrt(distance / 32768.0));
+    if (key.level > 0 && static_cast<double>(cellOf(key.level)) * zoom > static_cast<double>(detail_.k) * splitScale_ * distance * hysteresis * farEase && wanted_.size() < 40000) {  // (the last: only a guard, select() keeps under its budget)
         splitNow_.insert(key);
         for (int b = 0; b < 2; ++b) {
             for (int a = 0; a < 2; ++a) split({key.level - 1, key.tx * 2 + a, key.tz * 2 + b}, camX, camZ, nearBlocks, maxBlocks);
