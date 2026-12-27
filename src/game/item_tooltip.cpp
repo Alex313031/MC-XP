@@ -139,6 +139,14 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
     } else if (name.ends_with("_armor_trim_smithing_template")) {
         addTemplateLines(lines, "armor_trim", language);
     }
+    // InstrumentComponent.addToTooltip: the call a goat horn blows (ponder unless its components say another).
+    if (name == "goat_horn") {
+        std::string call = "ponder";
+        for (const char* other : {"sing", "seek", "feel", "admire", "call", "yearn", "dream"}) {
+            if (stack.components.find(std::string(other) + "_goat_horn") != std::string::npos) call = other;
+        }
+        lines.push_back({language.get("instrument.minecraft." + call + "_goat_horn"), kTooltipGray});
+    }
     // WrittenBookContent.addToTooltip: "by <author>" and which copy it is.
     if (name == "written_book") {
         const BookContent& book = bookOf(stack);
