@@ -682,6 +682,12 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     chatFont_ = &g.font();  // so a sent message can be word-wrapped
     if (!ready_) return;  // the loading screen (renderLoading) takes the place of the HUD until the world is ready
 
+    // Gui.extractCameraOverlays: a carved pumpkin worn on the head (its equippable camera_overlay, misc/pumpkinblur) covers the first person view.
+    if (perspective_ == 0 && info_.gameType != 3 && !inventory_.item(Inventory::kHead).isEmpty() && inventory_.item(Inventory::kHead).type().name == "carved_pumpkin" &&
+        resources_.readBytes(TextureManager::locationOf("misc/pumpkinblur.png"))) {
+        const Texture2D& blur = g.textures().get("misc/pumpkinblur.png");
+        g.blit(blur, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, blur.width(), blur.height(), blur.width(), blur.height());
+    }
     drawFireOverlay(g, guiWidth, guiHeight);
     drawPortalOverlay(g, guiWidth, guiHeight);
     drawSpyglassOverlay(g, guiWidth, guiHeight);
