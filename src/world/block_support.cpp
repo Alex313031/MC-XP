@@ -230,6 +230,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName.find("_bars") != std::string::npos) out->joins_[i] = Join::Bars;  // iron and copper bars: their four sides follow what they meet
         if (nameEnds(blockName, "_stairs")) out->joins_[i] = Join::Stairs;
         if (nameEnds(blockName, "_fence")) out->joins_[i] = Join::Fence;
+        if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
             if (p.name == "part" && std::find(p.values.begin(), p.values.end(), "head") != p.values.end()) out->partProperty_[i] = 1;
