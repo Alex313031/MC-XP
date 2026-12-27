@@ -85,6 +85,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"zombie_horse", MobKind::Passive, 25.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"rotten_flesh", 2, 3, 1.0f}}}},
         {"ravager", MobKind::Hostile, 100.0f, 0.3f, 12.0f, 32.0f, 0, 20, {{{"saddle", 1, 1, 1.0f}}}},
         {"zoglin", MobKind::Hostile, 40.0f, 0.3f, 6.0f, 16.0f, kMobFireImmune, 5, {{{"rotten_flesh", 1, 3, 1.0f}}}},
+        {"camel", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1, {{}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},

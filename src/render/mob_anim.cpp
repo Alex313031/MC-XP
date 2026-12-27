@@ -50,6 +50,15 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("center_head", 0, pose.headPitch * 0.017453293f);
         turn("left_head", 0, std::sin(age * 0.05f) * 0.2f);
         turn("right_head", 0, std::cos(age * 0.05f) * 0.2f);
+    } else if (type == "camel") {  // CamelAnimation's sit: the body comes down and the legs fold under it
+        const float t = pose.action;
+        if (EntityPart* body = model.find("body")) body->offset[1] += 17.0f * t;
+        for (const char* leg : {"right_front_leg", "left_front_leg", "right_hind_leg", "left_hind_leg"}) {
+            if (EntityPart* part = model.find(leg)) {
+                part->offset[1] += 17.0f * t;
+                part->rotation[0] = part->rotation[0] * (1.0f - t) - 1.5707964f * t;
+            }
+        }
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }

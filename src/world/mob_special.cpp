@@ -432,6 +432,28 @@ void brute(MobActs& a) {
     }
 }
 
+// Camel: now and then it lies down for a while (CamelAi's RandomSitting) and gets up when it is hit. False while it stands, for the shared stroll.
+bool camel(MobActs& a) {
+    Mob& m = a.m;
+    if (m.hurtTime > 0 || m.inWater) m.stateTicks = -200;
+    if (m.stateTicks > 0) {  // sitting
+        --m.stateTicks;
+        a.stop();
+        a.lookAhead();
+        if (m.stateTicks == 0) {
+            m.stateTicks = -200;
+            a.sound("entity.camel.stand", 1.0f, 1.0f);
+        }
+    } else if (m.stateTicks < 0) {
+        ++m.stateTicks;
+    } else if (m.onGround && m.panic == 0 && a.randomInt(600) == 0) {
+        m.stateTicks = 600 + a.randomInt(600);
+        a.sound("entity.camel.sit", 1.0f, 1.0f);
+    }
+    m.action = std::clamp(m.action + (m.stateTicks > 0 ? 0.05f : -0.05f), 0.0f, 1.0f);
+    return m.stateTicks > 0;
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -457,6 +479,7 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "camel") return camel(a);
     if (const std::string_view id = a.m.species->id; id == "ravager" || id == "zoglin") {
         brute(a);
         return true;
