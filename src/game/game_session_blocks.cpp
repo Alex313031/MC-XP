@@ -647,7 +647,8 @@ void GameSession::interact(double dt, bool active) {
             const double villagerReach = target_ ? std::min(entityReach, target_->distance) : entityReach;
             const int id = mobSim_->pick(eye, look, villagerReach);
             const Mob* hit = id >= 0 ? mobSim_->find(id) : nullptr;
-            if (hit != nullptr && hit->species != nullptr && std::string(hit->species->id) == "villager" && interactVillager(id)) {
+            if (hit != nullptr && hit->species != nullptr && std::string(hit->species->id) == "villager" &&
+                (useOffHand ? inventory_.offhand() : inventory_.selectedItem()).type().name != "name_tag" && interactVillager(id)) {
                 placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;

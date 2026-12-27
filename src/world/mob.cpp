@@ -2480,6 +2480,7 @@ NbtTag Mobs::toNbt() const {
         t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
         t.put("Tame", NbtTag::ofBool(m.tamed));
         t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
+        if (!m.customName.empty()) t.put("CustomName", NbtTag::ofString(m.customName));
         t.put("Sitting", NbtTag::ofBool(m.sitting));
         t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
@@ -2580,6 +2581,8 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->tamed = t.getBool("Tame");
             m->playerCreated = t.getBool("PlayerCreated");
+            m->customName = t.getString("CustomName");
+            if (!m->customName.empty()) m->persistent = true;
             m->sitting = t.getBool("Sitting");
             m->collarColor = std::clamp(static_cast<int>(t.getInt("CollarColor", kWolfCollarRed)), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);

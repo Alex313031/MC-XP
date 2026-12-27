@@ -2,6 +2,7 @@
 // the shears and the dye of a Sheep, the bone, cod or seeds that tame a wolf, a cat or a parrot (TamableAnimal), the hand that sits one down. The rest
 // of the animals (the love, the partner, the baby, the follow) lives in world/mob.cpp; milking a cow is the bucket's own (game_session_buckets.cpp).
 #include "falcon/game/game_session.hpp"
+#include "falcon/text/styled_text.hpp"
 
 #include "falcon/util/log.hpp"
 
@@ -19,6 +20,14 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
     Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
     if (mob == nullptr || mob->species == nullptr || mob->dead()) return false;
     ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    // NameTagItem.interactLivingEntity: a tag named at an anvil names any mob, which then never despawns. An unnamed tag does nothing.
+    if (!held.isEmpty() && held.type().name == "name_tag" && !held.customName.empty()) {
+        mob->customName = plainText(held.customName);
+        mob->persistent = true;
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        return true;
+    }
     // Allay.mobInteract: an item given to it is what it goes gathering; an empty hand takes it back.
     if (std::string_view(mob->species->id) == "allay") {
         ItemStack& kept = mob->equipment[kMobHand];
