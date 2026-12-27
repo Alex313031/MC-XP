@@ -14,10 +14,25 @@ struct MountState {
     float jumpStrength = 0.0f;  // the jump_strength attribute; 0 for an animal that has none
     int temper = 0;             // AbstractHorse.temper: how close an untamed one is to giving in, 0..mountMaxTemper
     bool ridden = false;        // the player is on its back (not saved: the game puts its rider down on leaving)
+    bool saddled = false;       // the saddle slot has a saddle in it
+    bool steered = false;       // the rider has the reins this tick (getControllingPassenger)
+    float sideways = 0.0f;      // getRiddenInput: what the rider's keys ask for, left and ahead, -1..1
+    float ahead = 0.0f;
+    float riderYaw = 0.0f, riderPitch = 0.0f;
+    float landedFall = 0.0f;    // how far the fall that has just ended was, for the rider to take their share of; 0 when none
 };
 
 // AbstractHorse's own: horses, donkeys, mules and llamas.
 [[nodiscard]] bool isHorseKind(std::string_view species);
+
+// The animals a saddle goes on (the saddle's equippable entities, among those Falcon has): horses, donkeys, mules, pigs and striders.
+[[nodiscard]] bool takesSaddle(std::string_view species);
+// The equipment slot's own rule (AbstractHorse.canUseSlot, Pig's): grown, and for a horse tamed.
+[[nodiscard]] bool canSaddle(const Mob& m);
+// What the animal does this tick under a rider who has the reins (tickRidden): it faces where they look.
+void steerMount(Mob& m);
+// The step_height attribute: a block for horses and striders, the usual 0.6 for anything else.
+[[nodiscard]] double mountStepHeight(std::string_view species);
 
 // What one item does for a horse (AbstractHorse.handleEating) or a llama (Llama.handleEating): the health it heals, the seconds of growing up it
 // saves a foal, the temper it adds, and whether a grown tamed one falls in love on it. All zero for something it does not eat.

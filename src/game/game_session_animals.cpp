@@ -81,6 +81,7 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         useOne();
         return true;
     }
+    if (saddleMob(mobId, offhand)) return true;  // (a pig and a strider take one too)
     // AbstractHorse.mobInteract: get on. One that nobody has tamed bucks until it gives in or throws the rider.
     if (interactMount(mobId, offhand)) return true;
     // Wolf.mobInteract / Cat.mobInteract: an empty hand on a tamed one tells it to sit down where it is, and another tells it to come along.

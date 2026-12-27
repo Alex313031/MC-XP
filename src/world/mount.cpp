@@ -17,6 +17,22 @@ constexpr float kChestedSpeed = 0.175f, kChestedJump = 0.5f;  // AbstractChested
 
 bool isHorseKind(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "llama"; }
 
+bool takesSaddle(std::string_view species) { return species == "horse" || species == "donkey" || species == "mule" || species == "pig" || species == "strider"; }
+
+bool canSaddle(const Mob& m) {
+    return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() && (!isHorseKind(m.species->id) || m.tamed);
+}
+
+void steerMount(Mob& m) {
+    m.yaw = m.mount.riderYaw;  // AbstractHorse.getRiddenRotation: the body and head turn with the rider, the pitch by half
+    m.headYaw = 0.0f;
+    m.headPitch = m.mount.riderPitch * 0.5f;
+    m.moveSpeed = m.mount.ahead != 0.0f || m.mount.sideways != 0.0f ? 1.0f : 0.0f;
+    m.path.clear();
+}
+
+double mountStepHeight(std::string_view species) { return isHorseKind(species) || species == "strider" ? 1.0 : 0.6; }
+
 MountFood mountFood(std::string_view species, std::string_view item) {
     if (species == "llama") {
         if (item == "wheat") return {2.0f, 10, 3, false};

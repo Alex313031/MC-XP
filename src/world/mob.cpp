@@ -130,7 +130,7 @@ void moveBody(const Level& level, Mob& m, double dx, double dy, double dz, bool 
     const bool hitX = std::abs(dx - actual[0]) > 1.0e-5, hitZ = std::abs(dz - actual[2]) > 1.0e-5;
     const bool groundedAfter = m.onGround || (dy < 0.0 && std::abs(dy - actual[1]) > 1.0e-9);
     if (step && groundedAfter && (hitX || hitZ)) {
-        const double up = collideAabb(level, box, 0.0, 0.6, 0.0)[1];
+        const double up = collideAabb(level, box, 0.0, mountStepHeight(m.species->id), 0.0)[1];
         if (up > 0.0) {
             const auto over = collideAabb(level, box.moved(0.0, up, 0.0), dx, 0.0, dz);
             if (over[0] * over[0] + over[2] * over[2] > actual[0] * actual[0] + actual[2] * actual[2]) {
@@ -581,6 +581,9 @@ void Mobs::die(Mob& m) {
     const bool byPlayer = m.lastHurt < 0.0f;
     const bool hostile = m.species->kind != MobKind::Passive;
     if (host_.sound) host_.sound(std::string("entity.") + m.species->id + ".death", m.x, m.y + 0.5, m.z, 1.0f, 1.0f + (random() - random()) * 0.2f, hostile);
+    if (m.mount.saddled && host_.dropItem) {  // (a saddle is the player's own: it is always given back)
+        if (const auto saddle = itemRegistry().find("saddle")) host_.dropItem(ItemStack(*saddle, 1), m.x, m.y + 0.3, m.z);
+    }
     // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
     if (m.baby()) return;
     if (host_.dropItem) {
@@ -1664,7 +1667,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.moveSpeed = 0.0f;
         m.wantsJump = false;
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
-        if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
+        if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
+        else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();
         else if (flies) brain.flyer();
         else brain.hostile();
@@ -1812,8 +1816,12 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         // What a walking mob pushes itself with: Mob.setSpeed makes its forward input its speed too, and the input is 0.98 of that, so it speeds up by its speed times itself (a player's
         // input is 1, so a player speeds up by the speed alone): a zombie (0.23) walks at about 2.3 blocks a second, a panicking pig at about 4.
         const double input = static_cast<double>(speed) * 0.98;
+        // Which way the push goes: straight ahead, or (LivingEntity.travelRidden) as the rider's keys say, sideways and back as well.
+        const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
+        const double ahead = reins ? static_cast<double>(m.mount.ahead) : input, aside = reins ? static_cast<double>(m.mount.sideways) : 0.0;
+        const double px = fx * ahead + fz * aside, pz = fz * ahead - fx * aside;
         if (m.inWater) {
-            if (m.moveSpeed > 0.0f) { m.vx += fx * 0.02 * input; m.vz += fz * 0.02 * input; }
+            if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             if (m.moveSpeed > 0.0f && m.horizontalCollision) m.vy += 0.04;
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             m.vx *= 0.8;
@@ -1821,7 +1829,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vy = m.vy * 0.8 - 0.02;
             m.fallDistance = 0.0;
         } else if (m.inLava) {
-            if (m.moveSpeed > 0.0f) { m.vx += fx * 0.02 * input; m.vz += fz * 0.02 * input; }
+            if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             m.vx *= 0.5;
             m.vz *= 0.5;
@@ -1832,16 +1840,20 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             const double friction = static_cast<double>(blockFriction) * 0.91;
             // On slippery ground (more than 0.6) the speed is cut by the cube of the BLOCK's friction (not of the block's times 0.91); in the air 0.02.
             const double groundSpeed = blockFriction > 0.6f ? static_cast<double>(speed) * (0.21600002 / (static_cast<double>(blockFriction) * blockFriction * blockFriction)) : static_cast<double>(speed);
-            const double accel = (m.onGround ? groundSpeed : 0.02) * input;
-            m.vx += fx * accel;
-            m.vz += fz * accel;
+            const double accel = m.onGround ? groundSpeed : reins ? static_cast<double>(speed) * 0.1 : 0.02;  // (a ridden one's flying speed is a tenth of its speed)
+            m.vx += px * accel;
+            m.vz += pz * accel;
             const bool wasGround = m.onGround;
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             if (m.onGround && !wasGround) {  // landed: the fall is paid for
                 const double fall = m.fallDistance;
-                if (fall > 3.0 && (sp.traits & kMobNoFallDamage) == 0 && !m.dead()) {
+                if (m.mount.ridden) m.mount.landedFall = static_cast<float>(fall);
+                const bool horse = isHorseKind(sp.id);  // (safe_fall_distance 6 and fall_damage_multiplier 0.5)
+                const double safe = horse ? 6.0 : 3.0;
+                if (fall > safe && (sp.traits & kMobNoFallDamage) == 0 && !m.dead()) {
                     m.invulnerable = 0;
-                    hurt(m.id, static_cast<float>(std::ceil(fall - 3.0)), m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+                    const double damage = horse ? std::floor((fall + 1.0e-6 - safe) * 0.5) : std::ceil(fall - safe);
+                    if (damage > 0.0) hurt(m.id, static_cast<float>(damage), m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
                 }
             }
             if (m.onGround) m.fallDistance = 0.0;
@@ -2225,6 +2237,7 @@ NbtTag Mobs::toNbt() const {
         t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
         t.put("Sheared", NbtTag::ofBool(m.sheared));
+        if (m.mount.saddled) t.put("Saddle", NbtTag::ofBool(true));
         if (m.mount.temper > 0) t.put("Temper", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.temper));
         if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
         if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
@@ -2305,6 +2318,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->collarColor = std::clamp(static_cast<int>(t.getInt("CollarColor", kWolfCollarRed)), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->sheared = t.getBool("Sheared");
+            m->mount.saddled = t.getBool("Saddle");
             m->mount.temper = std::clamp(static_cast<int>(t.getInt("Temper")), 0, 100);
             if (m->sheared) m->woolTimer = kSheepRegrowTicks / 2;
             m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));

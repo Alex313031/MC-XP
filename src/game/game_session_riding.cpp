@@ -5,6 +5,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace falcon {
 namespace {
@@ -35,6 +36,7 @@ bool GameSession::interactMount(int mobId, bool offhand) {
     Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
     if (mob == nullptr || mob->dead() || mob->baby() || mob->mount.ridden || !isHorseKind(mob->species->id)) return false;
     ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (saddleMob(mobId, offhand)) return true;
     if (!held.isEmpty() && !mob->tamed) {  // AbstractHorse.makeMad: an untamed one will not have things held at it
         const std::array<double, 3> where = {mob->x, mob->y + 1.0, mob->z};
         playWorldSound(std::string("entity.") + mob->species->id + ".angry", SoundSource::Neutral, 1.0f, 1.0f, &where);
@@ -43,6 +45,37 @@ bool GameSession::interactMount(int mobId, bool offhand) {
     if (player_.sneaking) return false;
     boardMob(mobId);
     return true;
+}
+
+// Equippable.interactLivingEntity with a saddle, and Mob.attemptToShearEquipment with shears on an animal that wears one and carries nobody.
+bool GameSession::saddleMob(int mobId, bool offhand) {
+    Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
+    if (mob == nullptr || mob->dead() || mob->mount.ridden) return false;
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    if (held.isEmpty()) return false;
+    const std::string& item = held.type().name;
+    const std::array<double, 3> where = {mob->x, mob->y + static_cast<double>(mob->height) * 0.5, mob->z};
+    if (item == "saddle" && canSaddle(*mob)) {
+        mob->mount.saddled = true;
+        mob->persistent = true;
+        if (!creative()) {
+            held.shrink(1);
+            if (held.isEmpty()) held = ItemStack();
+        }
+        const std::string species = mob->species->id;
+        playWorldSound(species == "pig" || species == "strider" ? "entity." + species + ".saddle" : std::string("entity.horse.saddle"), SoundSource::Neutral, 0.5f, 1.0f, &where);
+        return true;
+    }
+    if (item == "shears" && mob->mount.saddled) {
+        mob->mount.saddled = false;
+        if (const auto saddle = itemRegistry().find("saddle")) {
+            itemEntities_.spawn(ItemStack(*saddle, 1), mob->x, mob->y + 0.5, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        playWorldSound("item.shears.snip", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        if (!creative()) damageHeldTool(1);
+        return true;
+    }
+    return false;
 }
 
 void GameSession::boardMob(int mobId) {
@@ -74,6 +107,7 @@ void GameSession::dismountMob() {
     player_.fallDistance = 0.0;
     if (mob == nullptr) return;
     mob->mount.ridden = false;
+    mob->mount.steered = false;
     const Level& level = renderer_.level();
     const double yaw = static_cast<double>(mob->yaw) / kDegreesPerRadian;
     const double out = static_cast<double>(mob->width + 0.6f) * 0.5 + 0.05;
@@ -97,7 +131,7 @@ void GameSession::dismountMob() {
 
 // The player's side of a tick on an animal, before the mobs think: what was where a tick ago, and whether they are getting off.
 void GameSession::tickRidingMob(const PlayerInput& input) {
-    const Mob* mob = mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
+    Mob* mob = mobSim_ ? mobSim_->find(ridingMobId_) : nullptr;
     player_.xo = player_.x;
     player_.yo = player_.y;
     player_.zo = player_.z;
@@ -106,7 +140,17 @@ void GameSession::tickRidingMob(const PlayerInput& input) {
     player_.vx = player_.vy = player_.vz = 0.0;
     player_.fallDistance = 0.0;
     player_.usingItem = false;
-    if (mob == nullptr || mob->dead() || !mob->mount.ridden || input.shift) dismountMob();  // (thrown off, or getting off)
+    if (mob == nullptr || mob->dead() || !mob->mount.ridden || input.shift) {  // (thrown off, or getting off)
+        dismountMob();
+        return;
+    }
+    // AbstractHorse.getRiddenInput: half as fast sideways, a quarter backwards. Without a saddle the rider has no say in it.
+    mob->mount.steered = isHorseKind(mob->species->id) && mob->mount.saddled;
+    mob->mount.sideways = 0.5f * 0.98f * static_cast<float>((input.left ? 1 : 0) - (input.right ? 1 : 0));
+    mob->mount.ahead = 0.98f * static_cast<float>((input.forward ? 1 : 0) - (input.backward ? 1 : 0));
+    if (mob->mount.ahead <= 0.0f) mob->mount.ahead *= 0.25f;
+    mob->mount.riderYaw = player_.yaw;
+    mob->mount.riderPitch = player_.pitch;
 }
 
 // Entity.positionRider, after the animal has moved.
@@ -122,6 +166,9 @@ void GameSession::seatOnMob() {
     player_.y = seat[1];
     player_.z = seat[2];
     player_.onGround = mob->onGround;
+    if (const float fall = std::exchange(mob->mount.landedFall, 0.0f); fall > 3.0f && survivalBars()) {  // Entity.propagateFallToPassengers
+        if (const int damage = static_cast<int>(std::floor((fall - 3.0f) * 0.5f)); damage > 0) fallDamage(damage);
+    }
 }
 
 }  // namespace falcon
