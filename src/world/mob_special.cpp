@@ -716,6 +716,19 @@ void swimmer(MobActs& a) {
         return;
     }
     if (id == "dolphin") return dolphin(a);
+    // Pufferfish.playerTouch: puffed up as a player comes near, and touching it hurts and poisons.
+    if (id == "pufferfish") {
+        if (m.attackCooldown > 0) --m.attackCooldown;
+        const bool near = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 9.0;
+        if (near && m.variant == 0) a.sound("entity.puffer_fish.blow_up", 1.0f, 1.0f);
+        m.variant = near ? 2 : 0;
+        if (near && a.distSq < 1.2 && m.attackCooldown <= 0) {
+            m.attackCooldown = 20;
+            a.hurtPlayer(3.0f, 0.2f);
+            a.effectPlayer("poison", 120, 0);
+            a.sound("entity.puffer_fish.sting", 1.0f, 1.0f);
+        }
+    }
     if (m.hurtTime == 9 && (id == "squid" || id == "glow_squid")) a.mobs.emitAround(m, id == "squid" ? "squid_ink" : "glow_squid_ink", 20);
     swimAround(a, swimSpeed(id));
 }
