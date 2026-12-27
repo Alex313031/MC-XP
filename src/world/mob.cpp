@@ -2407,6 +2407,15 @@ void Mobs::tickShots(const MobTick& in) {
         // (Mobs::hurt's byPlayer, so a kill drops its loot and pays its experience exactly as a blow by hand does). A piercing arrow goes
         // through the body and on to the next.
         // (nobody's shot -- owner 0, a dispenser's -- meets creatures as well, and the kill is not the player's)
+        // EnderMan.hurtServer: a projectile never reaches it; it is somewhere else before the arrow gets there.
+        if (in.level != nullptr) {
+            const Aabb near{p.x - 1.0, p.y - 1.0, p.z - 1.0, p.x + 1.0, p.y + 1.0, p.z + 1.0};
+            for (Mob& m : mobs_) {
+                if (m.dead() || m.id == p.ownerId || (m.species->traits & kMobTeleports) == 0 || !near.intersects(m.box())) continue;
+                MobBrain brain(*this, m, in);
+                (void)brain.teleportRandom();
+            }
+        }
         if (p.ownerId <= 0) {
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
             for (Mob& m : mobs_) {
