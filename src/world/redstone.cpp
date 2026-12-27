@@ -1166,7 +1166,8 @@ void Redstone::vibrate(int x, int y, int z, int frequency) {
     }
 }
 
-/std::optional<std::array<int, 3>> Redstone::lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const {
+// LightningRodBlock: the nearest rod under open sky within 128 blocks draws the bolt.
+std::optional<std::array<int, 3>> Redstone::lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const {
     std::optional<std::array<int, 3>> best;
     long long nearest = 128LL * 128LL;
     for (const std::array<int, 3>& p : rods_) {
@@ -1178,7 +1179,7 @@ void Redstone::vibrate(int x, int y, int z, int frequency) {
     return best;
 }
 
-/ LightningRodBlock.onLightningStrike: the rod gives fifteen for eight ticks, then lets go of it.
+// LightningRodBlock.onLightningStrike: the rod gives fifteen for eight ticks, then lets go of it.
 void Redstone::lightningStrike(int x, int y, int z) {
     const Block b = block(x, y, z);
     if (kindOf(b) != kLightningRod) return;
