@@ -68,7 +68,8 @@ struct ItemStack {
     [[nodiscard]] const ItemType& type() const { return itemRegistry().item(item); }
     [[nodiscard]] int maxStackSize() const { return type().maxStack; }
     [[nodiscard]] int maxDamage() const { return type().maxDamage; }
-    [[nodiscard]] bool isDamageable() const { return !isEmpty() && maxDamage() > 0; }
+    // (an unbreakable component: the thing takes no wear)
+    [[nodiscard]] bool isDamageable() const { return !isEmpty() && maxDamage() > 0 && (components.empty() || components.find("unbreakable") == std::string::npos); }
     [[nodiscard]] bool isDamaged() const { return isDamageable() && damage > 0; }
     // More than one fits in a slot, and a worn item never stacks.
     [[nodiscard]] bool isStackable() const { return maxStackSize() > 1 && (!isDamageable() || !isDamaged()); }

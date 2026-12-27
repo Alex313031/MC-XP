@@ -264,6 +264,8 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
             addExplosionDetails(lines, burst, "", language);
         }
     }
+    // Item.getTooltipLines: an unbreakable thing says so.
+    if (stack.components.find("unbreakable") != std::string::npos) lines.push_back({language.get("item.unbreakable"), kTooltipBlue});
     // DyedItemColor.addToTooltip
     if (dye::dyedColor(stack.components) >= 0) lines.push_back({language.get("item.dyed"), kTooltipGray});
     // InstrumentComponent.addToTooltip: the call a goat horn blows (ponder unless its components say another).
