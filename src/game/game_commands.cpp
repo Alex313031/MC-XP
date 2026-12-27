@@ -7,6 +7,7 @@
 #include "falcon/game/game_rules.hpp"
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/item_names.hpp"
+#include "falcon/game/snbt.hpp"
 #include "falcon/game/overlays.hpp"
 #include "falcon/text/styled_text.hpp"
 #include "falcon/util/log.hpp"
@@ -160,6 +161,7 @@ void CommandRunner::give() {
         s.inventory_.add(stack);
         if (!stack.isEmpty()) s.dropFromPlayer(stack);  // (what does not fit is thrown on the ground, as the game does)
     }
+    result = count;
     say(tr("commands.give.success.single", {std::to_string(count), "[" + itemDisplayName(ItemStack(*item, 1), s.services_.language) + "]", s.services_.playerName}));
 }
 
@@ -186,6 +188,8 @@ void CommandRunner::clear() {
     }
     // The game's own line for "nothing was taken": 26.3 has no failure message for /clear any more, so the test form's wording is what says it found none.
     if (total == 0) return say(tr("commands.clear.test.single", {"0", s.services_.playerName}));
+    result = total;
+    if (total == 0) failed = true;
     if (limit == 0) return say(tr("commands.clear.test.single", {std::to_string(total), s.services_.playerName}));
     int toRemove = limit < 0 ? total : std::min(limit, total), removed = 0;
     for (int slot = 0; slot < Inventory::kSize && toRemove > 0; ++slot) {
@@ -197,6 +201,7 @@ void CommandRunner::clear() {
         toRemove -= take;
         removed += take;
     }
+    result = removed;
     say(tr("commands.clear.success.single", {std::to_string(removed), s.services_.playerName}));
 }
 
@@ -243,6 +248,7 @@ void CommandRunner::kill() {
         }
     }
     if (killed == 0) return fail(tr("argument.entity.notfound.entity"));
+    result = killed;
     say(killed == 1 ? tr("commands.kill.success.single", {lastName}) : tr("commands.kill.success.multiple", {std::to_string(killed)}));
 }
 
@@ -605,6 +611,7 @@ void CommandRunner::scoreboardCommand() {
         if (o == nullptr || names.empty()) return;
         const auto score = o->scores.find(names.front());
         if (score == o->scores.end()) return fail(tr("commands.scoreboard.players.get.null", {shown(*o), names.front()}));
+        result = score->second;
         return say(tr("commands.scoreboard.players.get.success", {names.front(), std::to_string(score->second), shown(*o)}));
     }
     const std::vector<std::string> names = scoreHolders(arg("targets"));
@@ -704,6 +711,42 @@ void CommandRunner::triggerCommand() {
     say(tr("commands.trigger.simple.success", {shown}));
 }
 
+void CommandRunner::store(const Store& into, int value) {
+    if (into.kind == "score") {
+        GameSession::Objective* o = nullptr;
+        if (const auto found = s.objectives_.find(into.second); found != s.objectives_.end()) o = &found->second;
+        if (o == nullptr) return fail(tr("arguments.objective.notFound", {into.second}));
+        for (const std::string& holder : scoreHolders(into.target)) o->scores[holder] = value;
+        return;
+    }
+    if (into.kind == "bossbar") {
+        const std::string id = into.target.find(':') == std::string::npos ? "minecraft:" + into.target : into.target;
+        const auto found = s.customBossBars_.find(id);
+        if (found == s.customBossBars_.end()) return fail(tr("commands.bossbar.unknown", {id}));
+        if (into.second == "max") found->second.max = std::max(1, value);
+        else found->second.value = value;
+        s.showBossBar(id, found->second);
+        return;
+    }
+    args.emplace_back("storeTarget", into.target);
+    const std::optional<DataTarget> target = dataTarget(into.kind, "storeTarget");
+    args.pop_back();
+    if (!target) return;
+    std::optional<NbtTag> data = dataOf(*target);
+    const std::optional<NbtPath> path = parseNbtPath(into.second);
+    if (!data || !path) return;
+    const double scaled = static_cast<double>(value) * into.scale;
+    NbtTag tag;
+    if (into.type == "float" || into.type == "double") {
+        tag.type = into.type == "float" ? NbtTag::Type::Float : NbtTag::Type::Double;
+        tag.real = scaled;
+    } else {
+        const NbtTag::Type type = into.type == "byte" ? NbtTag::Type::Byte : into.type == "short" ? NbtTag::Type::Short : into.type == "long" ? NbtTag::Type::Long : NbtTag::Type::Int;
+        tag = NbtTag::ofInteger(type, static_cast<std::int64_t>(scaled));
+    }
+    if (setNbt(*data, *path, tag) != 0) setData(*target, *data);
+}
+
 void CommandRunner::setblock() {
     const Pos p = position(arg("pos"), true);
     if (!p.ok) return;
@@ -762,6 +805,7 @@ void CommandRunner::fillBlocks() {
     }
     s.renderer_.endBatch();
     if (changed == 0) return fail(tr("commands.fill.failed"));
+    result = changed;
     say(tr("commands.fill.success", {std::to_string(changed)}));
 }
 
@@ -785,12 +829,16 @@ void CommandRunner::timeCommand() {
         return say(tr("commands.time.rate", {clock, arg("rate")}));
     }
     if (has("query")) {
-        if (has("gametime")) return say(tr("commands.time.query.gametime", {std::to_string(s.gameTime_)}));
+        if (has("gametime")) {
+            result = static_cast<int>(s.gameTime_);
+            return say(tr("commands.time.query.gametime", {std::to_string(s.gameTime_)}));
+        }
         if (has("timeline")) {
             if (has("repetition")) return say(tr("commands.time.query.timeline.repetitions", {arg("timeline"), std::to_string(s.dayTime_ / daycycle::kTicksPerDay)}));
             return say(tr("commands.time.query.timeline", {arg("timeline"), std::to_string(s.dayTime_ % daycycle::kTicksPerDay)}));
         }
-        return say(tr("commands.time.query", {std::to_string(s.dayTime_ % daycycle::kTicksPerDay)}));
+        result = static_cast<int>(s.dayTime_ % daycycle::kTicksPerDay);
+        return say(tr("commands.time.query", {std::to_string(result)}));
     }
     long long ticks = 0;
     if (find("timemarker") != nullptr) {
@@ -854,6 +902,7 @@ void CommandRunner::experience() {
         v.progress = static_cast<float>(total) / static_cast<float>(xpForNextLevel(level));
     };
     if (has("query")) {
+        result = levels ? v.level : totalNow;
         return say(levels ? tr("commands.experience.query.levels", {s.services_.playerName, std::to_string(v.level)})
                           : tr("commands.experience.query.points", {s.services_.playerName, std::to_string(totalNow)}));
     }
@@ -1284,6 +1333,7 @@ void CommandRunner::cloneBlocks() {
     }
     s.renderer_.endBatch();
     if (changed == 0) return fail(tr("commands.clone.failed"));
+    result = changed;
     say(tr("commands.clone.success", {std::to_string(changed)}));
 }
 
@@ -1299,6 +1349,7 @@ void CommandRunner::randomCommand() {
     if (hi - lo + 1.0 >= 2147483647.0) return fail(tr("commands.random.error.range_too_large"));
     if (hi < lo) return fail(tr("commands.random.error.range_too_small"));
     const int value = static_cast<int>(lo) + static_cast<int>(s.randomFloat() * static_cast<float>(hi - lo + 1.0));
+    result = value;
     if (has("roll")) return say(tr("commands.random.roll", {s.services_.playerName, std::to_string(value), std::to_string(static_cast<int>(lo)), std::to_string(static_cast<int>(hi))}));
     say(tr("commands.random.sample.success", {std::to_string(value)}));
 }
@@ -1338,6 +1389,7 @@ void CommandRunner::tagCommand() {
         if (add ? tags->size() < 1024 && tags->insert(name).second : tags->erase(name) != 0) ++changed;
     }
     if (changed == 0) return fail(tr(add ? "commands.tag.add.failed" : "commands.tag.remove.failed"));
+    result = changed;
     say(tr(std::string("commands.tag.") + (add ? "add" : "remove") + (one ? ".success.single" : ".success.multiple"), {name, who}));
 }
 
@@ -1793,10 +1845,10 @@ void GameSession::runCommand(const std::string& text) {
 
 // One reading of /execute's modifiers, in the order they were typed: /execute's chain changes where a command runs from and which entity it runs as,
 // and the command after `run` is run once for each of the frames the chain leaves (ExecuteCommand.performCommand's own loop).
-void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& typedOrigin, int depth) {
+std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& typedOrigin, int depth) {
     if (!commands_) {
         addChatMessage(std::string(kSection) + "cThe game's command list is missing, so Falcon cannot run commands");
-        return;
+        return std::nullopt;
     }
     const CommandContext context = commandContext();
     const CommandParse parse = parseCommand(*commands_, context, text);
@@ -1812,13 +1864,13 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
         if (cursor < full.size()) line += std::string(kSection) + "c" + kSection + "n" + full.substr(cursor);
         line += std::string(kSection) + "c" + kSection + "o" + services_.language.get("command.context.here");
         addChatMessage(line);
-        return;
+        return std::nullopt;
     }
     const CommandNode& first = *parse.parts.front().node;
     // A command may only be turned into another command a few times over: "execute run execute run execute ..." has to end somewhere.
     if (depth > 16) {
         addChatMessage(std::string(kSection) + "c/execute is nested too deeply");
-        return;
+        return std::nullopt;
     }
     if (first.name != "execute" || !first.redirect.empty()) {
         CommandRunner runner(*this);
@@ -1835,7 +1887,8 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
         }
         runner.command = first.redirect.empty() ? first.name : first.redirect.front();
         runner.run();
-        return;
+        if (runner.failed) return std::nullopt;
+        return runner.result;
     }
 
     // ---- /execute ----
@@ -1870,6 +1923,7 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
         const Mob* m = mobSim_ != nullptr ? mobSim_->find(f.mobId) : nullptr;
         return m != nullptr ? m->eyeY() - m->y : static_cast<double>(Player::kEyeHeight);
     };
+    std::vector<CommandRunner::Store> stores;
     for (std::size_t i = 1; i < terms.size();) {
         const std::string& word = terms[i].word;
         const auto argumentAt = [&](std::size_t index) -> std::string { return index < terms.size() && terms[index].argument ? terms[index].word : std::string(); };
@@ -1880,7 +1934,7 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             probe.selfIsPlayer = frames.front().player;
             probe.selfMob = frames.front().mobId;
             const std::vector<CommandRunner::Target> picked = probe.targets(argumentAt(i + 1));
-            if (picked.empty()) return;
+            if (picked.empty()) return std::nullopt;
             std::vector<Frame> next;
             for (const Frame& f : frames) {
                 for (const CommandRunner::Target& t : picked) {
@@ -1910,7 +1964,7 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             if (what == "pos") {
                 probe.origin = frames.front().origin;
                 const CommandRunner::Pos p = probe.position(value, false);
-                if (!p.ok) return;
+                if (!p.ok) return std::nullopt;
                 for (Frame& f : frames) {
                     f.origin.x = p.x;
                     f.origin.y = p.y;
@@ -1919,7 +1973,7 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             } else if (what == "as") {
                 probe.origin = frames.front().origin;
                 const std::vector<CommandRunner::Target> picked = probe.targets(value);
-                if (picked.empty()) return;
+                if (picked.empty()) return std::nullopt;
                 for (Frame& f : frames) {
                     f.origin.x = picked.front().x;
                     f.origin.y = picked.front().y;
@@ -1928,14 +1982,17 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             } else if (what == "over") {  // the top of the world's ground: the only heightmap Falcon has (world_surface, and the two that are nearly it)
                 if (value != "world_surface" && value != "motion_blocking" && value != "motion_blocking_no_leaves" && value != "ocean_floor") {
                     unsupportedModifier("positioned over " + value);
-                    return;
+                    return std::nullopt;
                 }
                 const auto generator = dims_[static_cast<std::size_t>(dimension_)].generator;
-                if (generator == nullptr) return unsupportedModifier("positioned over (this dimension has no heightmap)");
+                if (generator == nullptr) {
+                unsupportedModifier("positioned over (this dimension has no heightmap)");
+                return std::nullopt;
+            }
                 for (Frame& f : frames) f.origin.y = generator->surfaceHeightAt(static_cast<int>(std::floor(f.origin.x)), static_cast<int>(std::floor(f.origin.z)));
             } else {
                 unsupportedModifier("positioned " + what);
-                return;
+                return std::nullopt;
             }
             i += used;
             continue;
@@ -1956,14 +2013,14 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             } else if (what == "as") {
                 probe.origin = frames.front().origin;
                 const std::vector<CommandRunner::Target> picked = probe.targets(value);
-                if (picked.empty()) return;
+                if (picked.empty()) return std::nullopt;
                 for (Frame& f : frames) {
                     f.origin.yaw = picked.front().yaw;
                     f.origin.pitch = picked.front().pitch;
                 }
             } else {
                 unsupportedModifier("rotated " + what);
-                return;
+                return std::nullopt;
             }
             i += direct ? 2 : 3;
             continue;
@@ -1996,21 +2053,21 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             if (what == "pos") {
                 probe.origin = frames.front().origin;
                 const CommandRunner::Pos p = probe.position(argumentAt(i + 2), false);
-                if (!p.ok) return;
+                if (!p.ok) return std::nullopt;
                 tx = p.x;
                 ty = p.y;
                 tz = p.z;
             } else if (what == "entity") {
                 probe.origin = frames.front().origin;
                 const std::vector<CommandRunner::Target> picked = probe.targets(argumentAt(i + 2));
-                if (picked.empty()) return;
+                if (picked.empty()) return std::nullopt;
                 tx = picked.front().x;
                 ty = picked.front().y + (argumentAt(i + 3) == "eyes" ? Player::kEyeHeight : 0.0);
                 tz = picked.front().z;
                 if (!argumentAt(i + 3).empty()) used = 4;
             } else {
                 unsupportedModifier("facing " + what);
-                return;
+                return std::nullopt;
             }
             for (Frame& f : frames) {
                 const double eye = f.origin.y + (f.eyes ? 0.0 : eyeHeight(f));
@@ -2025,14 +2082,20 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
         if (word == "in") {
             const std::string dimension = stripNamespace(argumentAt(i + 1));
             const int wanted = dimension == "overworld" ? 0 : dimension == "the_nether" ? 1 : dimension == "the_end" ? 2 : -1;
-            if (wanted < 0) return addChatMessage(std::string(kSection) + "cUnknown dimension '" + argumentAt(i + 1) + "'");
-            if (wanted != dimension_) return unsupportedModifier("in another dimension");
+            if (wanted < 0) {
+                addChatMessage(std::string(kSection) + "cUnknown dimension '" + argumentAt(i + 1) + "'");
+                return std::nullopt;
+            }
+            if (wanted != dimension_) {
+                unsupportedModifier("in another dimension");
+                return std::nullopt;
+            }
             i += 2;
             continue;
         }
         if (word == "summon") {
             const std::string entity = stripNamespace(argumentAt(i + 1));
-            if (frames.empty()) return;
+            if (frames.empty()) return std::nullopt;
             CommandRunner summoner(*this, "summon");
             summoner.args.emplace_back("entity", entity);
             summoner.origin = frames.front().origin;
@@ -2040,6 +2103,25 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             summoner.args.emplace_back("pos", pos);
             summoner.summon();
             i += 2;
+            continue;
+        }
+        if (word == "store") {  // store result|success score|bossbar|storage|entity|block ...: where the command's answer goes
+            CommandRunner::Store into;
+            into.success = wordAt(i + 1) == "success";
+            into.kind = wordAt(i + 2);
+            into.target = argumentAt(i + 3);
+            into.second = wordAt(i + 4);
+            std::size_t used = 5;
+            if (into.kind == "storage" || into.kind == "entity" || into.kind == "block") {
+                into.type = wordAt(i + 5);
+                into.scale = std::atof(argumentAt(i + 6).c_str());
+                used = 7;
+            } else if (into.kind != "score" && into.kind != "bossbar") {
+                unsupportedModifier("store " + into.kind);
+                return std::nullopt;
+            }
+            stores.push_back(into);
+            i += used;
             continue;
         }
         if (word == "if" || word == "unless") {
@@ -2050,7 +2132,7 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
             probe.origin = frames.front().origin;
             if (what == "block") {  // if block <pos> <block predicate>
                 const CommandRunner::Pos p = probe.position(argumentAt(i + 2), true);
-                if (!p.ok) return;
+                if (!p.ok) return std::nullopt;
                 const int x = static_cast<int>(p.x), y = static_cast<int>(p.y), z = static_cast<int>(p.z);
                 if (y < kMinY || y >= kMaxY || !renderer_.level().isLoaded(x, z)) passed = false;
                 else passed = probe.matches(renderer_.level().block(x, y, z), argumentAt(i + 3));
@@ -2060,12 +2142,15 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
                 const CommandRunner::Pos dest = probe.position(argumentAt(i + 4), true);
                 const std::string mode = wordAt(i + 5);  // "all" or "masked" (a literal)
                 used = 6;
-                if (!start.ok || !end.ok || !dest.ok) return;
+                if (!start.ok || !end.ok || !dest.ok) return std::nullopt;
                 const int x0 = static_cast<int>(std::min(start.x, end.x)), x1 = static_cast<int>(std::max(start.x, end.x));
                 const int y0 = static_cast<int>(std::min(start.y, end.y)), y1 = static_cast<int>(std::max(start.y, end.y));
                 const int z0 = static_cast<int>(std::min(start.z, end.z)), z1 = static_cast<int>(std::max(start.z, end.z));
                 const long long volume = static_cast<long long>(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
-                if (volume > 32768) return addChatMessage(std::string(kSection) + "c" + fill(services_.language.get("execute.blocks.toobig"), {"32768", std::to_string(volume)}));
+                if (volume > 32768) {
+                addChatMessage(std::string(kSection) + "c" + fill(services_.language.get("execute.blocks.toobig"), {"32768", std::to_string(volume)}));
+                return std::nullopt;
+            }
                 const int dx = static_cast<int>(dest.x) - x0, dy = static_cast<int>(dest.y) - y0, dz = static_cast<int>(dest.z) - z0;
                 passed = true;
                 for (int y = y0; y <= y1 && passed; ++y) {
@@ -2109,37 +2194,45 @@ void GameSession::runCommandAs(const std::string& text, bool selfIsPlayer, int s
                 used = 3;
             } else if (what == "loaded") {
                 const CommandRunner::Pos p = probe.position(argumentAt(i + 2), true);
-                if (!p.ok) return;
+                if (!p.ok) return std::nullopt;
                 passed = renderer_.level().isLoaded(static_cast<int>(p.x), static_cast<int>(p.z));
                 used = 3;
             } else if (what == "biome") {
                 const CommandRunner::Pos p = probe.position(argumentAt(i + 2), true);
-                if (!p.ok) return;
+                if (!p.ok) return std::nullopt;
                 const auto generator = dims_[static_cast<std::size_t>(dimension_)].generator;
                 const std::string wanted = "minecraft:" + stripNamespace(argumentAt(i + 3));
                 passed = generator != nullptr && generator->biomeNameAt(static_cast<int>(p.x), static_cast<int>(p.y), static_cast<int>(p.z)) == wanted;
                 used = 4;
             } else {
                 unsupportedModifier(word + " " + what);
-                return;
+                return std::nullopt;
             }
             if (passed == negate) {  // the test did not pass: nothing after it runs (ExecuteCommand.ifUnless)
+                for (const CommandRunner::Store& into : stores) probe.store(into, 0);
                 if (runAt == std::string::npos) addChatMessage(services_.language.get("execute.conditional.fail"));  // (an /execute that only tests says so)
-                return;
+                return std::nullopt;
             }
             i += used;
             continue;
         }
-        if (word == "run") return;  // (never reached: the part with redirectsToRoot ends the walk)
+        if (word == "run") return std::nullopt;  // (never reached: the part with redirectsToRoot ends the walk)
         unsupportedModifier(word);
-        return;
+        return std::nullopt;
     }
     if (runAt == std::string::npos || runAt >= text.size()) {
         addChatMessage(services_.language.get("execute.conditional.pass"));  // (the chain was all tests, and they held)
-        return;
+        for (const CommandRunner::Store& into : stores) probe.store(into, 1);
+        return 1;
     }
     const std::string sub = text.substr(runAt);
-    for (const Frame& f : frames) runCommandAs(sub, f.player, f.mobId, f.origin, depth + 1);
+    std::optional<int> last;
+    for (const Frame& frame : frames) {
+        const std::optional<int> value = runCommandAs(sub, frame.player, frame.mobId, frame.origin, depth + 1);
+        if (value) last = value;
+        for (const CommandRunner::Store& into : stores) probe.store(into, !value ? 0 : into.success ? 1 : *value);
+    }
+    return last;
 }
 
 }  // namespace falcon

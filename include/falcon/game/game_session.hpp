@@ -835,7 +835,8 @@ private:
     void runCommand(const std::string& text);  // a command typed in the chat, without its "/"
     // The same, run as somebody in particular and from somewhere in particular: what /execute leaves for the command after "run".
     // `selfIsPlayer` false means the executor is the mob `selfMob` of this world (its @s, its rotation). `depth` stops a runaway chain.
-    void runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& origin, int depth);
+    // Its result, or nothing when it failed.
+    std::optional<int> runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& origin, int depth);
     void applyGameRule(const std::string& rule, const std::string& value);
     void tickBurning();
     void tickContact();  // magma, cactus and the other blocks that hurt what touches them (game_session_contact.cpp)

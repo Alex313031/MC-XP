@@ -100,7 +100,11 @@ struct CommandRunner {
     void say(const std::string& text) {
         if (s.gameRuleOn("send_command_feedback")) s.addChatMessage(text);
     }
-    void fail(const std::string& text) { s.addChatMessage(std::string(kSection) + "c" + text); }
+    bool failed = false;  // a command that failed has no result (/execute store keeps 0)
+    void fail(const std::string& text) {
+        failed = true;
+        s.addChatMessage(std::string(kSection) + "c" + text);
+    }
     [[nodiscard]] std::string tr(const std::string& key, const std::vector<std::string>& values = {}) const { return fill(s.services_.language.get(key), values); }
     // An answer with one clickable, green part where the message has its first %s (ComponentUtils.copyOnClickText and the
     // coordinate links): `action` is a click_event action, `field` the name that action keeps its text under.
@@ -435,6 +439,16 @@ struct CommandRunner {
     [[nodiscard]] bool dataMatches(const std::string& kind, const std::string& source, const std::string& path);
 
     int result = 1;  // what the command returns (/execute store, /return)
+
+    // ---- /execute store ----
+    struct Store {
+        bool success = false;            // store success (1 or 0) rather than the result
+        std::string kind;                // "score", "bossbar", "storage", "entity" or "block"
+        std::string target, second;      // holders and objective; bar and "value"/"max"; accessor and path
+        std::string type;                // byte, short, int, long, float or double
+        double scale = 1.0;
+    };
+    void store(const Store& into, int value);
 
     // ---- the commands ----
     void run();
