@@ -1,5 +1,7 @@
 #pragma once
 
+#include "falcon/render/lod_horizon.hpp"
+
 // Levels of detail for the terrain beyond the chunks that are really loaded: the ground only, from the seed's noise (worldgen/lod_surface.hpp), drawn the way Distant Horizons and
 // Voxy draw it: every cell of a tile is a column like a block, with a flat top and a wall where the next cell is lower, and every face is drawn with the texture of the block it is
 // (grass, earth, stone, leaves ...), tiled once a block, tinted by the biome, shaded by its direction and lit with the game's own light map, so it blends into the chunks; the wall is
@@ -89,6 +91,10 @@ struct LodTextures {
 
 class LodRenderer {
 public:
+    // The tile's ground in kOccluders x kOccluders squares: the height up to which each is solid (the lowest of its columns' ground), for LodHorizon.
+    static constexpr int kOccluders = 4;
+    using Solid = std::array<std::int16_t, kOccluders * kOccluders>;
+    static constexpr std::int16_t kNoSolid = -32768;
     // `trees`: what each biome grows, by biome id (Decorator::treeFacts), so that forests are drawn; `seed`: the world's, which scatters the far crowns. (The chunks' own
     // trees are the game's placed features; the far crowns are this client's approximation of them, not their positions.)
     // `models` has the pictures (and the colour maps) the faces are drawn with.
@@ -219,6 +225,7 @@ private:
     };
     enum class State : std::uint8_t { Requested, Uploaded };
     struct Tile {
+        Solid solid{};
         State state = State::Requested;
         int buffer = -1;                // where its vertices are (Uploaded): the buffer, the first vertex and how many
         std::uint32_t first = 0, count = 0;
@@ -249,8 +256,15 @@ private:
         Tile* tile;
         TileKey key;
         Tile* partner = nullptr;  // set: this is a coarser tile dissolving out, pixel for pixel as `partner` dissolves in over it
+        bool hidden = false;       // behind nearer ground this frame (see cullHidden)
     };
+    LodHorizon horizon_;
+    bool hiddenValid_ = false;  // the draw list's `hidden` flags hold for a camera within a block of these
+    double hiddenX_ = 0.0, hiddenY_ = 0.0, hiddenZ_ = 0.0;
+    std::vector<std::pair<float, std::uint32_t>> nearOrder_, occluderQueue_;  // (kept between frames: no allocating)
+
     struct Result {
+        Solid solid{};
         std::array<std::uint32_t, 5> faces{};
         TileKey key;
         int epoch;

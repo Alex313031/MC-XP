@@ -80,6 +80,23 @@ LodColumn sea() {
 
 std::size_t quadsOf(const std::vector<LodRenderer::Vertex>& v) { return v.size() / 4; }
 
+// What the renderer skips as hidden behind nearer ground: it must err to drawing.
+void testHorizon() {
+    falcon::LodHorizon horizon;
+    horizon.clear();
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, -100.0f));  // nothing added: everything is seen
+    horizon.add(-200.0f, 100.0f, 400.0f, 20.0f);               // a wide hill ahead, 20 above the eyes
+    CHECK(horizon.hidden(-32.0f, 1000.0f, 64.0f, 10.0f));      // low ground far behind it
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, 300.0f));    // a mountain that rises over it
+    CHECK(!horizon.hidden(-32.0f, -1000.0f, 64.0f, 10.0f));    // behind the camera: the hill is not in the way
+    CHECK(!horizon.hidden(3000.0f, 1000.0f, 64.0f, 10.0f));     // past the side of the hill
+    CHECK(!horizon.hidden(-32.0f, -32.0f, 64.0f, -10.0f));     // under the camera
+    horizon.clear();
+    horizon.add(-200.0f, 100.0f, 400.0f, -50.0f);              // ground below the eyes hides only what is far lower
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, -60.0f));
+    CHECK(horizon.hidden(-32.0f, 1000.0f, 64.0f, -600.0f));
+}
+
 void testFlatSea() {
     const LodGrid grid = makeGrid([](int, int) { return sea(); });
     float lo = 0, hi = 0;
@@ -838,6 +855,7 @@ int main() {
     // A registry with a leaf block (makeMinimal has none), so the summary extractor's tree path is tested too.
     std::vector<falcon::ExtraBlock> extra{{"oak_leaves", 0.0f, 0.0f, 0, false, true, "grass", {}}};
     falcon::installBlockRegistry(falcon::BlockRegistry::extended(*falcon::BlockRegistry::makeMinimal(), extra));
+    testHorizon();
     testFlatSea();
     testStepInTheGround();
     testShadesAndColours();

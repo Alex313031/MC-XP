@@ -220,6 +220,25 @@ std::uint16_t topLayer(const worldgen::LodColumn& c, const LodTextures& t) {
     return t.stone;
 }
 
+// How high each square of a tile is solid: the lowest ground of its columns (under a crown there is air, so trees do not count), none where a column is empty.
+LodRenderer::Solid solidOf(const worldgen::LodGrid& grid) {
+    constexpr int kSide = LodRenderer::kOccluders, kStep = kCells / kSide;
+    LodRenderer::Solid out;
+    for (int b = 0; b < kSide; ++b) {
+        for (int a = 0; a < kSide; ++a) {
+            int lowest = 32767;
+            for (int j = b * kStep; j < (b + 1) * kStep; ++j) {
+                for (int i = a * kStep; i < (a + 1) * kStep; ++i) {
+                    const worldgen::LodColumn& c = grid.at(i, j);
+                    lowest = std::min(lowest, c.empty || c.structure ? static_cast<int>(LodRenderer::kNoSolid) : c.height - c.canopy);
+                }
+            }
+            out[static_cast<std::size_t>(b * kSide + a)] = static_cast<std::int16_t>(lowest);
+        }
+    }
+    return out;
+}
+
 // The bands of the wall of column `c` between `low` and `high` (a wall is made by the higher of two columns; `low` is the top of the lower one), the highest first, each with the
 // picture of the block it is: the leaves of a tree on top (they stand over the ground), the topmost block of the ground, the earth under it, then stone, and deepslate under y 4
 // (the game mixes the two between y 8 and 0). At most kMaxBands.
@@ -1942,6 +1961,7 @@ LodRenderer::Tile* LodRenderer::request(const TileKey& key, double priority, wor
                         }
                     }
                     r.vertices = buildColumns(build->grid, build->cell, textures, r.minY, r.maxY, build->smooth);
+                    r.solid = solidOf(build->grid);
                     if (any) {
                         float low = 0.0f, high = 0.0f;
                         const std::vector<Vertex> more = buildColumns(sky, build->cell, textures, low, high, build->smooth, true);
@@ -2303,6 +2323,7 @@ void LodRenderer::upload(Result&& result) {
     tile.first = first;
     tile.count = count;
     tile.faces = result.faces;
+    tile.solid = result.solid;
     tile.minY = result.minY;
     tile.maxY = result.maxY;
     tile.state = State::Uploaded;
@@ -2672,7 +2693,71 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         }
         std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) { return a.tile->buffer < b.tile->buffer; });
         drawsValid_ = true;
+        hiddenValid_ = false;
         drawsVersion_ = storeVersion_;
+    }
+
+    // Ground that is nearer hides what is behind it, and a tile that cannot be seen is not drawn (Voxy culls these too). Overworld only: the End's islands float, and
+    // the Nether has a roof. A square counts as cover once it is solid on the screen: not while it dissolves in, and not where the chunks are drawn instead of the LOD.
+    static const bool cullOff = std::getenv("FALCON_LOD_NO_HIDDEN") != nullptr;  // (to compare)
+    // It depends on where the camera is and not on where it looks, so it is worked out again only after a step: with that step as a margin (the camera taken a
+    // step higher, the tiles asked about a step wider, the cover a step narrower), which holds for any camera within a step of that place.
+    constexpr float kStep = 1.0f;
+    const double movedX = camX - hiddenX_, movedY = camY - hiddenY_, movedZ = camZ - hiddenZ_;
+    if (!cullOff && dimension_ == 0 && (!hiddenValid_ || movedX * movedX + movedY * movedY + movedZ * movedZ > kStep * kStep)) {
+        hiddenValid_ = true;
+        hiddenX_ = camX;
+        hiddenY_ = camY;
+        hiddenZ_ = camZ;
+        for (Draw& d : draws) d.hidden = false;
+        horizon_.clear();
+        const float holeReach = holeRadius2 >= 0 ? static_cast<float>(std::sqrt(static_cast<double>(holeRadius2)) * 16.0 + 40.0) : 0.0f;
+        const auto corner = [&](const TileKey& key) {
+            const double size = tileSize(key.level);
+            return std::array<float, 3>{static_cast<float>(key.tx * size - camX), static_cast<float>(key.tz * size - camZ), static_cast<float>(size)};
+        };
+        const auto length = [](float x, float z) { return std::sqrt(x * x + z * z); };
+        const auto nearest = [&](float x0, float z0, float size) { return length(std::clamp(0.0f, x0, x0 + size), std::clamp(0.0f, z0, z0 + size)); };
+        nearOrder_.clear();
+        for (std::uint32_t i = 0; i < draws.size(); ++i) {
+            const auto [x, z, size] = corner(draws[i].key);
+            nearOrder_.emplace_back(nearest(x, z, size), i);
+        }
+        std::sort(nearOrder_.begin(), nearOrder_.end());
+        occluderQueue_.clear();  // squares waiting until the tiles asked about lie wholly beyond them: (farthest point, draw * 16 + square), nearest first
+        const auto farther = [](const auto& a, const auto& b) { return a.first > b.first; };
+        constexpr int kSide = kOccluders;
+        const auto square = [&](std::uint32_t code) {
+            const auto [x, z, size] = corner(draws[code / (kSide * kSide)].key);
+            const int k = static_cast<int>(code % (kSide * kSide));
+            const float step = size / kSide;
+            return std::array<float, 3>{x + static_cast<float>(k % kSide) * step, z + static_cast<float>(k / kSide) * step, step};
+        };
+        constexpr std::size_t kCoverTiles = 900;  // (the near ground is what hides; asking the far tiles to cover too cost more than it saved)
+        std::size_t order = 0;
+        for (const auto& [distance, index] : nearOrder_) {
+            while (!occluderQueue_.empty() && occluderQueue_.front().first <= distance) {
+                std::pop_heap(occluderQueue_.begin(), occluderQueue_.end(), farther);
+                const std::uint32_t code = occluderQueue_.back().second;
+                occluderQueue_.pop_back();
+                const auto [x, z, size] = square(code);
+                const std::int16_t solidTo = draws[code / (kSide * kSide)].tile->solid[code % (kSide * kSide)];
+                if (size > 2.0f * kStep) horizon_.add(x + kStep, z + kStep, size - 2.0f * kStep, static_cast<float>(solidTo - camY) - kStep);
+            }
+            Draw& d = draws[index];
+            const auto [x, z, size] = corner(d.key);
+            d.hidden = d.tile->count != 0 && horizon_.hidden(x - kStep, z - kStep, size + 2.0f * kStep, static_cast<float>(d.tile->maxY - camY) + kStep);
+            if (order++ >= kCoverTiles || d.partner != nullptr || fadeOf(*d.tile) < 1.0f) continue;
+            for (std::uint32_t k = 0; k < kSide * kSide; ++k) {
+                if (d.tile->solid[k] == kNoSolid) continue;
+                const std::uint32_t code = index * (kSide * kSide) + k;
+                const auto [sx, sz, step] = square(code);
+                if (nearest(sx, sz, step) < holeReach) continue;
+                const float far = length(std::max(std::abs(sx), std::abs(sx + step)), std::max(std::abs(sz), std::abs(sz + step)));
+                occluderQueue_.emplace_back(far, code);
+                std::push_heap(occluderQueue_.begin(), occluderQueue_.end(), farther);
+            }
+        }
     }
 
     program_.use();
@@ -2709,6 +2794,7 @@ void LodRenderer::render(const Matrix4f& view, float fovDegrees, float aspect, d
         const float rx = static_cast<float>(ox - camX), rz = static_cast<float>(oz - camZ);
         const float ry = static_cast<float>(-camY);
         if (!frustum.mayContain({rx, d.tile->minY + ry, rz}, {rx + size, d.tile->maxY + ry, rz + size})) return;
+        if (d.hidden) return;
         if (d.tile->buffer != bound) {
             bound = d.tile->buffer;
             gl::BindBuffer(gl::ARRAY_BUFFER, buffers_[static_cast<std::size_t>(bound)].id);
