@@ -698,11 +698,32 @@ void Mobs::die(Mob& m) {
         }
         for (const MobDrop& drop : m.species->drops) {
             if (drop.item == nullptr || !loot) break;
+            std::string_view name = drop.item;
+            // killed_by_player in the tables: a blaze's rod, a spider's eye and the undead's rare iron only come of the player's own kill.
+            if (!byPlayer && (name == "blaze_rod" || name == "spider_eye" || drop.chance < 0.2f)) continue;
             if (random() >= drop.chance) continue;
+            // Sheep's loot goes by its colour, and a shorn one has none to leave.
+            std::string wool;
+            if (name == "white_wool") {
+                if (m.sheared) continue;
+                wool = woolItemName(m.woolColor);
+                name = wool;
+            }
+            // furnace_smelt on a burning kill: it comes already cooked.
+            if (m.burn > 0) {
+                name = name == "porkchop" ? "cooked_porkchop" : name == "beef" ? "cooked_beef" : name == "mutton" ? "cooked_mutton" : name == "chicken" ? "cooked_chicken" :
+                       name == "rabbit" ? "cooked_rabbit" : name == "cod" ? "cooked_cod" : name == "salmon" ? "cooked_salmon" : name;
+            }
             const int n = drop.min + (drop.max > drop.min ? randomInt(drop.max - drop.min + 1) : 0);
-            const auto item = itemRegistry().find(drop.item);
+            const auto item = itemRegistry().find(name);
             if (n <= 0 || !item) continue;
             host_.dropItem(ItemStack(*item, n), m.x, m.y + 0.3, m.z);
+        }
+        // The rare drops no row above holds: a zombie's iron, carrot or potato and a wither skeleton's skull, one kill in forty.
+        const std::string_view id = m.species->id;
+        if (byPlayer && random() < 0.025f) {
+            const char* rare = id == "zombie" || id == "husk" ? (randomInt(2) == 0 ? "carrot" : "potato") : id == "wither_skeleton" ? "wither_skeleton_skull" : nullptr;
+            if (const auto item = rare != nullptr ? itemRegistry().find(rare) : std::nullopt) host_.dropItem(ItemStack(*item, 1), m.x, m.y + 0.3, m.z);
         }
     }
     // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
