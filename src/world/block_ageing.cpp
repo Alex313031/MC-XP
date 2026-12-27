@@ -106,6 +106,8 @@ void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& a
     else if (name == "sponge") schedule(x, y, z, 1);
     else if (name == "big_dripleaf" && registry_.get(b, "tilt") != "none") schedule(x, y, z, registry_.get(b, "tilt") == "full" ? 100 : 10);
     else if (name == "composter" && registry_.get(b, "level") == "7") schedule(x, y, z, 20);
+    else if (name == "soul_sand" || name == "magma_block") schedule(x, y, z, 20);  // (the water over it becomes bubbles)
+    else if (name == "bubble_column") schedule(x, y, z, 5);
     else if (livingCoral(name) && !wetAround(x, y, z, b, at)) schedule(x, y, z, 60 + nextInt(40));
 }
 
@@ -126,6 +128,10 @@ void BlockPhysics::specialTick(int x, int y, int z, Block b) {
         const char* next = tilt == "unstable" ? "partial" : tilt == "partial" ? "full" : "none";
         if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "tilt", next));
         if (host_.sound) host_.sound(tilt == "full" ? "block.big_dripleaf.tilt_up" : "block.big_dripleaf.tilt_down", 1.0f, 0.8f + nextFloat() * 0.4f, x + 0.5, y + 0.5, z + 0.5);
+        return;
+    }
+    if (name == "soul_sand" || name == "magma_block" || name == "bubble_column") {
+        updateBubbleColumn(x, name == "bubble_column" ? y : y + 1, z);
         return;
     }
     if (name == "sponge") {

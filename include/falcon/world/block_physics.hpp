@@ -200,6 +200,7 @@ private:
     // The blocks that answer a change around them a moment later (coral out of water, a sponge by it): block_ageing.cpp.
     void scheduleSpecial(int x, int y, int z, Block b, const Reader& at);
     void specialTick(int x, int y, int z, Block b);
+    void updateBubbleColumn(int x, int y, int z);  // (bubble_column.cpp)
     void soak(int x, int y, int z);
     [[nodiscard]] bool wetAround(int x, int y, int z, Block b, const Reader& at) const;
     void vineRandomTick(int x, int y, int z, Block b);
