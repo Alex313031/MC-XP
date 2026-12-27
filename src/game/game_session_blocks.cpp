@@ -1160,7 +1160,26 @@ void GameSession::interact(double dt, bool active) {
         // BlockPlaceContext: aiming at a block that can be replaced (grass, ferns, dead bushes, snow, water ...) puts the new block in ITS place; any other
         // block gets the new one next to the face that was hit (a flower, a torch, a slab: beside or on top of it).
         const bool replaceClicked = registry_->state(renderer_.level().block(target_->x, target_->y, target_->z)).has(kStateReplaceable);
-        const auto place = replaceClicked ? std::array<int, 3>{target_->x, target_->y, target_->z} : target_->placePosition();
+        auto place = replaceClicked ? std::array<int, 3>{target_->x, target_->y, target_->z} : target_->placePosition();
+        const bool scaffolding = !useStack.isEmpty() && useStack.type().name == "scaffolding";
+        if (scaffolding && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "scaffolding")) {
+            // ScaffoldingBlockItem.updatePlacementContext: scaffolding on scaffolding runs on along it, up (from the top: ahead).
+            std::array<int, 3> step{0, 1, 0};
+            if (player_.sneaking) {
+                const auto next = target_->placePosition();
+                step = {next[0] - target_->x, next[1] - target_->y, next[2] - target_->z};
+            } else if (target_->face == kUp) {
+                const float turn = player_.yaw * 3.14159265f / 180.0f;
+                const float lookX = -std::sin(turn), lookZ = std::cos(turn);
+                if (std::abs(lookX) > std::abs(lookZ)) step = {lookX > 0.0f ? 1 : -1, 0, 0};
+                else step = {0, 0, lookZ > 0.0f ? 1 : -1};
+            }
+            place = {target_->x + step[0], target_->y + step[1], target_->z + step[2]};
+            for (int run = 0; run < 7 && place[1] < kMaxY && isBlockNamed(renderer_.level().block(place[0], place[1], place[2]), "scaffolding");) {
+                for (int i = 0; i < 3; ++i) place[static_cast<std::size_t>(i)] += step[static_cast<std::size_t>(i)];
+                if (step[1] == 0) ++run;
+            }
+        }
         const Block there = renderer_.level().block(place[0], place[1], place[2]);
         const bool inWorld = place[1] >= kMinY && place[1] < kMaxY;
         // Not into the player's own body (whatever the pose).
@@ -1172,7 +1191,7 @@ void GameSession::interact(double dt, bool active) {
         // that can be put there.
         const auto placeFrom = [&](ItemStack& placing, bool offhand) -> bool {
             const int heldBlock = placing.isEmpty() ? -1 : placing.type().blockIndex;
-            if (heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || insidePlayer) return false;
+            if (heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || (insidePlayer && !scaffolding)) return false;
             const std::array<double, 3> cursor = {eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y, eye[2] + look[2] * target_->distance - target_->z};
             Block placed = blockStateForPlacement({*registry_, heldBlock, *target_, player_.yaw, player_.pitch, player_.sneaking, cursor});
             // SimpleWaterloggedBlock.getStateForPlacement: put into a water source, the block holds the water (a slab, stairs, a fence, a chest ...).
@@ -1191,6 +1210,10 @@ void GameSession::interact(double dt, bool active) {
             // A wall torch with nothing sturdy to hang on (a click on the side of a flower, say) falls back to the standing torch, as StandingAndWallBlockItem does.
             if (support_ && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light) && registry_->defaultState(heldBlock) != placed) placed = registry_->defaultState(heldBlock);
             if (!registry_->get(placed, "hinge").empty()) placed = doorHingedByNeighbours(*registry_, placed, place[0], place[1], place[2], at);
+            if (support_ && registry_->type(placed).name == "scaffolding") {
+                placed = support_->scaffoldingShaped(placed, place[0], place[1], place[2], at);
+                if (registry_->get(placed, "distance") == "7") return false;  // (nothing to stand it on)
+            }
             const bool tall = support_ && support_->isLowerHalf(placed);
             const bool roomAbove = !tall || (place[1] + 1 < kMaxY && registry_->state(at(place[0], place[1] + 1, place[2])).has(kStateReplaceable));
             const bool stands = !support_ || support_->canSurvive(placed, place[0], place[1], place[2], at, &light);

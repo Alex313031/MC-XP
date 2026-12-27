@@ -234,6 +234,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (nameEnds(blockName, "_wall")) out->joins_[i] = Join::Wall;
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (blockName == "bell") out->joins_[i] = Join::Bell;
+        if (blockName == "scaffolding") out->joins_[i] = Join::Scaffolding;
         if (blockName == "campfire" || blockName == "soul_campfire") out->joins_[i] = Join::Campfire;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
@@ -417,6 +418,11 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // ScaffoldingBlock.tick: one that is seven from any footing comes apart.
+    if (joins_[index] == Join::Scaffolding) {
+        const Block now = scaffoldingShaped(block, x, y, z, at);
+        return registry_->get(now, "distance") == "7" ? commonBlocks().air : now;
+    }
     // CampfireBlock.updateShape: on a bale of hay it is a signal fire.
     if (joins_[index] == Join::Campfire) {
         return registry_->with(block, "signal_fire", registry_->type(static_cast<int>(registry_->state(at(x, y - 1, z)).block)).name == "hay_block" ? "true" : "false");
@@ -544,6 +550,22 @@ Block BlockSupport::wallShaped(Block block, int x, int y, int z, const Reader& a
         post = !((tall[0] && tall[2]) || (tall[1] && tall[3])) && (wants || covered);
     }
     return registry_->with(out, "up", post ? "true" : "false");
+}
+
+Block BlockSupport::scaffoldingShaped(Block block, int x, int y, int z, const Reader& at) const {
+    static constexpr int kSides[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    const auto isScaffolding = [&](Block b) { return registry_->state(b).block == registry_->state(block).block; };
+    const auto distanceOf = [&](Block b) { return std::atoi(std::string(registry_->get(b, "distance")).c_str()); };
+    const Block below = at(x, y - 1, z);
+    int distance = 7;
+    if (isScaffolding(below)) distance = distanceOf(below);
+    else if (isSupport(below)) distance = 0;
+    for (const auto& side : kSides) {
+        const Block beside = at(x + side[0], y, z + side[1]);
+        if (isScaffolding(beside)) distance = std::min(distance, distanceOf(beside) + 1);
+    }
+    const Block out = registry_->with(block, "distance", std::to_string(std::min(distance, 7)));
+    return registry_->with(out, "bottom", distance > 0 && !isScaffolding(below) ? "true" : "false");
 }
 
 Block BlockSupport::stairsShaped(Block block, int x, int y, int z, const Reader& at) const {

@@ -63,10 +63,12 @@ public:
     [[nodiscard]] Block connectedState(Block block, int x, int y, int z, const Reader& at) const;
     // StairBlock.getStairsShape: `block` (stairs) turned into the corner its neighbours make of it.
     [[nodiscard]] Block stairsShaped(Block block, int x, int y, int z, const Reader& at) const;
+    // ScaffoldingBlock.getDistance and isBottom: `block` (scaffolding) with how far it is from a footing, 7 being too far.
+    [[nodiscard]] Block scaffoldingShaped(Block block, int x, int y, int z, const Reader& at) const;
 
 private:
     // The blocks whose state follows what stands beside them.
-    enum class Join : std::uint8_t { None, Bars, Fence, Stairs, Gate, Wall, Snowy, Bell, Campfire };
+    enum class Join : std::uint8_t { None, Bars, Fence, Stairs, Gate, Wall, Snowy, Bell, Campfire, Scaffolding };
     // WallBlock.updateShape: each side none, low or tall by what it meets and what covers it, and the post where it is wanted.
     [[nodiscard]] Block wallShaped(Block block, int x, int y, int z, const Reader& at) const;
     // Whether the arm of a fence or a pane reaches from a block of kind `self` (block `selfBlock`) toward `other`, one step (dx, dz) away.
