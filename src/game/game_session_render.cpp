@@ -208,7 +208,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y + 0.5)), static_cast<int>(std::floor(p.z)), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.age < p.warmup + 20) mobs_->render(viewProj, camPos, "evoker_fangs", pose, mobFogColor, mobFogRange, envFog);
-        } else {
+        } else if (p.kind != Projectile::Kind::Spit) {  // (a llama's spit is the specks it leaves)
             const auto charge = itemRegistry().find(p.kind == Projectile::Kind::WindCharge ? "wind_charge" : p.kind == Projectile::Kind::Snowball ? "snowball" : p.kind == Projectile::Kind::Potion ? "splash_potion" : "fire_charge");
             if (!charge) continue;
             ItemEntity e;

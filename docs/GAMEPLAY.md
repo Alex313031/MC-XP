@@ -54,7 +54,7 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   Villagers and their trades are in the section below.
 - **Between creatures** (`world/mob_goals.cpp`): creepers flee cats, skeletons wolves, villagers the undead and raiders (and go to bed at night); zombies hunt and infect villagers; iron and snow
   golems fight monsters; wild animals hunt and flee one another and tamed wolves fight what their owner hits; endermen carry blocks; zombie villagers can be cured, piglins bartered with and
-  put off with gold; drowning, powder snow and leaving the Nether convert creatures; charged creepers leave heads. **Not done**: leads, mobs riding mobs (jockeys), llama spit, drowned throwing
+  put off with gold; drowning, powder snow and leaving the Nether convert creatures; charged creepers leave heads. **Not done**: leads, mobs riding mobs (jockeys), drowned throwing
   tridents.
 
 ## Animals: breeding, taming, wool
@@ -74,7 +74,7 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   the time it has left off (a tenth of 20 minutes is 2 minutes a feeding; the last ten seconds are the age counting down a tick at a time).
 - **Taming** (TamableAnimal.tame): a wolf with a bone (one in three), a cat or an ocelot with cod or salmon (one in three), a parrot with seeds (one in ten); the item is used up whether or not
   the animal gives in. A tamed one keeps near the player (comes past ten blocks, is put beside them past twelve), sits down where it is when right-clicked with an empty hand, and a wolf wears the
-  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by riding it (see below). **Not done**: a llama's caravan and its spit. A tamed cat's or
+  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by riding it (see below). **Not done**: a llama's caravan. A tamed cat's or
   wolf's collar is drawn in its dye. Animals walk after the food held out to them (TemptGoal).
 - **Riding** (`world/mount.*`, `game/game_session_riding.cpp`): an empty hand gets on a horse, a donkey, a mule or a llama; an untamed one runs about and throws its rider until its temper (raised by
   each attempt and by food) wins. Horses roll their own health, speed and jump strength, a colour and markings, and foals take after their parents; a horse and a donkey make a mule; only tamed, unhurt

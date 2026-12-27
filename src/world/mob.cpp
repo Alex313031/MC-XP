@@ -1305,6 +1305,25 @@ struct MobBrain final : MobActs {
         return m.target != 0 || canSeePlayer();
     }
 
+    // Llama's RangedAttackGoal: it closes to where it can see, spits after two seconds and lets the matter drop (Llama.didSpit).
+    void spitter(double dist) {
+        const bool sees = canSeePlayer();
+        if (dist > 20.0 || !sees) walkTo(in.player[0], in.player[1], in.player[2], 1.25f);
+        else stop();
+        if (m.shootCooldown <= 0) m.shootCooldown = 40;
+        if (--m.shootCooldown > 0 || dist > 20.0 || !sees) return;
+        // Llama.spit: at a third of the player's height, a fifth of the distance higher, 1.5 a tick with a scatter of 10.
+        const double sy = m.eyeY() - 0.1;
+        const double aimX = in.player[0] - m.x, aimZ = in.player[2] - m.z;
+        const double aimY = in.player[1] + static_cast<double>(in.playerHeight) / 3.0 - sy + std::sqrt(aimX * aimX + aimZ * aimZ) * 0.2;
+        const double length = std::max(1.0e-6, std::sqrt(aimX * aimX + aimY * aimY + aimZ * aimZ));
+        const auto spread = [this] { return (static_cast<double>(mobs.random()) - static_cast<double>(mobs.random())) * 0.0172275 * 10.0; };
+        mobs.shoot(Projectile::Kind::Spit, m.x, sy, m.z, (aimX / length + spread()) * 1.5, (aimY / length + spread()) * 1.5, (aimZ / length + spread()) * 1.5, 1.0f, m.id);
+        sound("entity.llama.spit", 1.0f, 1.0f + (mobs.random() - mobs.random()) * 0.2f);
+        m.angry = 0;
+        m.target = 0;
+    }
+
     // ---- hostile and neutral ----
     void hostile() {
         const bool wants = wantsPlayer();
@@ -1327,6 +1346,7 @@ struct MobBrain final : MobActs {
         if (has(kMobArcher)) return archer(dist);
         if (has(kMobFireballs)) return;  // (the flying brains steer themselves)
         if (has(kMobFangs)) caster(dist);
+        if (std::string_view(sp().id) == "llama") return spitter(dist);
         // Melee: along a path to the player, and a blow when it is near enough (MeleeAttackGoal). What it holds adds to the blow: the weapon's own
         // attack damage, as the game's ATTACK_DAMAGE attribute adds the item's modifier to the mob's base.
         walkTo(in.player[0], in.player[1], in.player[2], 1.0f);
@@ -2464,6 +2484,19 @@ void Mobs::tickShots(const MobTick& in) {
             }
             p.vx *= 0.99;
             p.vy = p.vy * 0.99 - 0.05;
+            p.vz *= 0.99;
+            continue;
+        }
+        if (p.kind == Projectile::Kind::Spit) {
+            // LlamaSpit: a point of damage on what it meets, a heavy fall, and it is seen as the specks it leaves.
+            const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.25;
+            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.25 &&
+                             p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.25;
+            if (met && host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
+            if (host_.particle) host_.particle("poof", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+            if (met || hitBlock || p.age > 100) p.age = 100000;
+            p.vx *= 0.99;
+            p.vy = p.vy * 0.99 - 0.06;
             p.vz *= 0.99;
             continue;
         }
