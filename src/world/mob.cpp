@@ -660,6 +660,14 @@ void Mobs::die(Mob& m) {
             if (!stack.isEmpty()) host_.dropItem(stack, m.x, m.y + 0.3, m.z);
         }
     }
+    if (chargedBlast_ && host_.dropItem) {  // (the game's charged_creeper loot: one head a blast)
+        const std::string_view id = m.species->id;
+        const char* head = id == "zombie" ? "zombie_head" : id == "skeleton" ? "skeleton_skull" : id == "wither_skeleton" ? "wither_skeleton_skull" : id == "creeper" ? "creeper_head" : id == "piglin" ? "piglin_head" : nullptr;
+        if (const auto item = head != nullptr ? itemRegistry().find(head) : std::nullopt) {
+            host_.dropItem(ItemStack(*item, 1), m.x, m.y + 0.3, m.z);
+            chargedBlast_ = false;
+        }
+    }
     // An animal that has not grown up drops no loot and pays no experience; a baby monster pays 12 (Zombie.getBaseExperienceReward, two and a half times).
     if (m.baby() && (m.species->kind == MobKind::Passive || animalRule(m.species->id) != nullptr)) return;
     bool loot = true;
@@ -1867,14 +1875,17 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         // Creeper: the fuse swells or calms; at 30 (a second and a half) it goes off. Creeper.explodeCreeper: power 3, and Explosion's hurt for the player and the mobs alike
         // ((impact² + impact) / 2 * 7 * power + 1 at the middle of the blast, nothing past six blocks); only the blocks themselves are held back by mobGriefing.
         if ((sp.traits & kMobCreeper) != 0) {
+            if (m.ignited) m.fuseDir = 1;
             m.fuse = std::clamp(m.fuse + m.fuseDir, 0, 30);
             if (m.fuse >= 30) {
-                constexpr float kPower = 3.0f;
-                constexpr double kReach = 6.0;
+                const float kPower = m.charged ? 6.0f : 3.0f;
+                const double kReach = static_cast<double>(kPower) * 2.0;
                 const double ex = m.x, ey = m.y + static_cast<double>(m.height) / 2.0, ez = m.z;
                 m.health = 0.0f;
                 m.deathTime = 100;  // (gone at once)
+                chargedBlast_ = m.charged;
                 if (host_.explode && in.mobGriefing) host_.explode(ex, ey, ez, kPower);
+                chargedBlast_ = false;
                 const auto blast = [&](double cx, double cy, double cz) {
                     const double bx = cx - ex, by = cy - ey, bz = cz - ez;
                     const double dist = std::sqrt(bx * bx + by * by + bz * bz);
@@ -2570,6 +2581,8 @@ NbtTag Mobs::toNbt() const {
         if (m.stateTicks != 0) t.put("StateTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.stateTicks));
         if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
+        if (m.charged) t.put("powered", NbtTag::ofBool(true));
+        if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
         if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
         t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
         // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
@@ -2672,6 +2685,8 @@ void Mobs::fromNbt(const NbtTag& tag) {
             if ((m->species->traits & kMobCube) != 0) setCubeSize(*m, static_cast<int>(t.getInt("Size", m->size)));
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
             m->burn = static_cast<int>(t.getInt("burn"));
+            m->charged = t.getBool("powered");
+            m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
             m->variant = static_cast<int>(t.getInt("Variant"));
             m->stateTicks = static_cast<int>(t.getInt("StateTicks"));

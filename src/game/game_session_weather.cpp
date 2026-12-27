@@ -167,6 +167,7 @@ void GameSession::strikeLightning(int x, int y, int z) {
         mob.burn = std::max(mob.burn, 160);
         mobSim_->hurt(mob.id, 5.0f, x + 0.5, z + 0.5, 0.0f, false);
         const std::string type = mob.species != nullptr ? mob.species->id : std::string();
+        if (type == "creeper") mob.charged = true;  // (Creeper.thunderHit)
         if (type == "pig") changes.push_back({mob.id, "zombified_piglin", mob.x, mob.y, mob.z});
         else if (type == "villager") changes.push_back({mob.id, "witch", mob.x, mob.y, mob.z});
     }

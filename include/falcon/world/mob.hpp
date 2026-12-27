@@ -191,6 +191,8 @@ struct Mob {
     int ambientTimer = 0;
     int fuse = 0;         // creeper: ticks of swelling, 0..30
     int fuseDir = -1;     // +1 swelling, -1 calming
+    bool charged = false; // a creeper lightning struck (Creeper's powered flag): twice the blast, and what it kills may leave its head
+    bool ignited = false; // lit with flint and steel: it swells and goes off whatever it sees
     int teleportTimer = 0;
     int eggTimer = 0;
     float flyAngle = 0.0f;
@@ -462,6 +464,7 @@ private:
     int pathBudget_ = 0;  // paths that may still be found this tick
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
+    bool chargedBlast_ = false;  // a charged creeper's explosion is running: the next creature it kills leaves its head
 };
 
 // A path over the blocks (Falcon's own A*, not the game's PathNavigation): the cells a mob of this size can stand on from its feet to near `goal`, the nearest it could get if the goal is
