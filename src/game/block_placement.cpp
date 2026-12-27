@@ -132,6 +132,13 @@ Block blockStateForPlacement(const PlacementContext& context) {
         return state;
     }
 
+    // PointedDripstoneBlock.getStateForPlacement: it hangs when put under a block (or aimed upward at a side) and stands otherwise.
+    if (name == "pointed_dripstone") {
+        set("tip_direction", clicked == kDown || (sideClicked && context.pitch < 0.0f) ? "down" : "up");
+        set("thickness", "tip");
+        return state;
+    }
+
     if (hasProperty(type, "axis") && !endsWith(name, "portal")) {  // logs, pillars, chains, hay: along the face that was clicked
         set("axis", clicked == kEast || clicked == kWest ? "x" : clicked == kUp || clicked == kDown ? "y" : "z");
         return state;
