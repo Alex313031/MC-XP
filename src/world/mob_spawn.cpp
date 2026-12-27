@@ -183,6 +183,16 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
                 const bool cold = biome.find("snowy") != std::string::npos || biome.find("frozen") != std::string::npos;
                 made->variant = warm ? 1 : cold ? 2 : 0;
             }
+            // Spider.finalizeSpawn: one spider in a hundred carries a skeleton. Zombie.finalizeSpawn: one baby in twenty rides a chicken.
+            const int madeId = made->id;
+            if (id == "spider" && randomInt(100) == 0) {
+                if (Mob* rider = spawn("skeleton", gx + 0.5, gy, gz + 0.5); rider != nullptr) rider->vehicle = madeId;
+            } else if (made->baby() && (id == "zombie" || id == "husk" || id == "drowned" || id == "zombie_villager" || id == "zombified_piglin") && randomInt(20) == 0) {
+                if (const Mob* chicken = spawn("chicken", gx + 0.5, gy, gz + 0.5); chicken != nullptr) {
+                    const int chickenId = chicken->id;
+                    if (Mob* rider = find(madeId)) rider->vehicle = chickenId;
+                }
+            }
         }
     }
     return placed;

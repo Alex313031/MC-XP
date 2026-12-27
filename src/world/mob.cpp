@@ -1968,6 +1968,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
         else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
+        else if (m.jockeyed && in.playerTargetable && in.difficulty > 0 && brain.distSq < 35.0 * 35.0) brain.walkTo(in.player[0], in.player[1], in.player[2], 1.0f);  // (its rider's wish)
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();
         else if (flies) brain.flyer();
@@ -2698,6 +2699,11 @@ void Mobs::tick(const MobTick& in) {
     pathBudget_ = 3;
     playerAt_ = {in.player[0], in.player[2]};
     openTestPack(in);
+    for (Mob& m : mobs_) m.jockeyed = false;
+    for (const Mob& rider : mobs_) {
+        if (rider.vehicle == 0 || rider.dead()) continue;
+        if (Mob* under = find(rider.vehicle); under != nullptr && std::string_view(under->species->id) == "chicken") under->jockeyed = true;
+    }
     for (Mob& m : mobs_) {
         const int mcx = chunkOf(fl(m.x));
         const int mcz = chunkOf(fl(m.z));
@@ -2712,6 +2718,7 @@ void Mobs::tick(const MobTick& in) {
         if ((m.species->traits & kMobDragon) == 0 && dx * dx + dz * dz > maxTickDist * maxTickDist) continue;
         tickMob(m, in);
     }
+    seatRiders();
     // LivingEntity.pushEntities and the maxEntityCramming rule: a mob squeezed in with 24 others takes six points now and then.
     if (tickCount_ % 10 == 0 && mobs_.size() > 24) {
         std::vector<int> crammed;
@@ -2736,6 +2743,22 @@ void Mobs::tick(const MobTick& in) {
     }
     naturalSpawning(in);
     populateChunks(in);
+}
+
+void Mobs::seatRiders() {
+    for (Mob& rider : mobs_) {
+        if (rider.vehicle == 0) continue;
+        const Mob* under = find(rider.vehicle);
+        if (under == nullptr || under->dead() || rider.dead()) {
+            rider.vehicle = 0;
+            continue;
+        }
+        rider.x = under->x;
+        rider.y = under->y + (std::string_view(under->species->id) == "chicken" ? 0.45 : 0.6);
+        rider.z = under->z;
+        rider.vx = rider.vy = rider.vz = 0.0;
+        rider.fallDistance = 0.0;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2889,6 +2912,17 @@ NbtTag Mobs::toNbt() const {
             job.put("lastRestockDay", NbtTag::ofInteger(NbtTag::Type::Int, trader.lastRestockDay));
             t.put("trader", std::move(job));
         }
+        if (m.vehicle != 0) {  // (ids are not kept: the mount is named by its place in this list)
+            int place = 0;
+            for (const Mob& other : mobs_) {
+                if (other.dead()) continue;
+                if (other.id == m.vehicle) {
+                    t.put("RidingAt", NbtTag::ofInteger(NbtTag::Type::Int, place));
+                    break;
+                }
+                ++place;
+            }
+        }
         list.push_back(std::move(t));
     }
     if (!list.empty()) root.put("mobs", NbtTag::ofList(std::move(list)));
@@ -2906,9 +2940,13 @@ void Mobs::fromNbt(const NbtTag& tag) {
     mobs_.clear();
     populated_.clear();
     if (const NbtTag* list = tag.get("mobs"); list != nullptr) {
+        std::vector<int> ids;                         // by place in the list (0: not made)
+        std::vector<std::pair<int, int>> riders;      // a rider's id and its mount's place
         for (const NbtTag& t : list->items) {
             Mob* m = spawn(t.getString("id"), t.getDouble("x"), t.getDouble("y"), t.getDouble("z"), t.getBool("persistent"));
+            ids.push_back(m != nullptr ? m->id : 0);
             if (m == nullptr) continue;
+            if (t.get("RidingAt") != nullptr) riders.emplace_back(m->id, static_cast<int>(t.getInt("RidingAt")));
             if ((m->species->traits & kMobCube) != 0) setCubeSize(*m, static_cast<int>(t.getInt("Size", m->size)));
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
             m->burn = static_cast<int>(t.getInt("burn"));
@@ -3017,6 +3055,10 @@ void Mobs::fromNbt(const NbtTag& tag) {
                     trader.offers.push_back(std::move(offer));
                 }
             }
+        }
+        for (const auto& [riderId, place] : riders) {
+            if (place < 0 || place >= static_cast<int>(ids.size())) continue;
+            if (Mob* rider = find(riderId)) rider->vehicle = ids[static_cast<std::size_t>(place)];
         }
     }
     if (const NbtTag* chunks = tag.get("populated"); chunks != nullptr) {
