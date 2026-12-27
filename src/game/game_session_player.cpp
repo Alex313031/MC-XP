@@ -870,7 +870,7 @@ void GameSession::tickAir() {
         }
         if (loseAir && --airSupply_ <= -20) {
             airSupply_ = 0;
-            hurt(2.0f, false, true, DamageKind::Generic, "drown");  // (drowning ignores armor)
+            if (gameRuleOn("drowning_damage")) hurt(2.0f, false, true, DamageKind::Generic, "drown");  // (drowning ignores armor)
             spawnDrowningParticles();
         }
     } else if (airSupply_ < kMaxAir) {
