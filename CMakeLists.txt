@@ -676,6 +676,7 @@ add_library(falcon_core
     src/game/game_commands_data.cpp
     src/game/game_commands_function.cpp
     src/game/game_commands_item.cpp
+    src/game/game_commands_border.cpp
     src/game/game_rules.cpp
     src/game/overlays.cpp
     src/game/creative_tabs.cpp

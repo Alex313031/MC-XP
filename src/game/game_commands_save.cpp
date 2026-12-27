@@ -45,6 +45,9 @@ void GameSession::saveCommandData() const {
         root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}, {"statSeen", o.statSeen}};
     }
     root["sidebar"] = sidebarObjective_;
+    root["border"] = {{"x", border_.x}, {"z", border_.z}, {"from", border_.from}, {"to", border_.to},
+                      {"start", border_.startTick}, {"end", border_.endTick}, {"damage", border_.damagePerBlock}, {"safeZone", border_.safeZone},
+                      {"warningBlocks", border_.warningBlocks}, {"warningTime", border_.warningTime}};
     if (spawnSet_) root["spawn"] = {{"x", spawn_[0]}, {"y", spawn_[1]}, {"z", spawn_[2]}, {"personal", personalSpawn_}};
     for (const ScheduledFunction& entry : scheduled_) root["scheduled"].push_back({{"id", entry.id}, {"when", entry.when}});
     for (const auto& [id, tag] : storage_) root["storage"][id] = toSnbt(tag);
@@ -97,6 +100,18 @@ void GameSession::loadCommandData() {
             o.statSeen = v.value("statSeen", std::int64_t{-1});
         }
         sidebarObjective_ = root.value("sidebar", std::string());
+        if (const auto border = root.find("border"); border != root.end()) {
+            border_.x = border->value("x", 0.0);
+            border_.z = border->value("z", 0.0);
+            border_.from = border->value("from", border_.from);
+            border_.to = border->value("to", border_.to);
+            border_.startTick = border->value("start", 0LL);  // (game ticks, as the world's own clock counts them)
+            border_.endTick = border->value("end", 0LL);
+            border_.damagePerBlock = border->value("damage", border_.damagePerBlock);
+            border_.safeZone = border->value("safeZone", border_.safeZone);
+            border_.warningBlocks = border->value("warningBlocks", border_.warningBlocks);
+            border_.warningTime = border->value("warningTime", border_.warningTime);
+        }
         if (const auto spawn = root.find("spawn"); spawn != root.end()) {
             spawn_ = {spawn->value("x", spawn_[0]), spawn->value("y", spawn_[1]), spawn->value("z", spawn_[2])};
             personalSpawn_ = spawn->value("personal", false);

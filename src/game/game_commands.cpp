@@ -119,6 +119,7 @@ void CommandRunner::run() {
     if (command == "function") return functionCommand();
     if (command == "return") return returnCommand();
     if (command == "schedule") return scheduleCommand();
+    if (command == "worldborder") return worldBorderCommand();
     if (command == "reload") return reloadCommand();
     if (command == "datapack") return datapackCommand();
     if (command == "team") return teamCommand();

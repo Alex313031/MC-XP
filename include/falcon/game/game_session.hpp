@@ -850,6 +850,16 @@ private:
         std::string id;  // "#..." for a tag
         long long when = 0;
     };
+    // WorldBorder: a square around (x, z), perhaps on its way from one width to another.
+    struct WorldBorder {
+        double x = 0.0, z = 0.0;
+        double from = 59999968.0, to = 59999968.0;
+        long long startTick = 0, endTick = 0;
+        double damagePerBlock = 0.2, safeZone = 5.0;
+        int warningBlocks = 5, warningTime = 300;
+        [[nodiscard]] double sizeAt(long long tick) const;
+    };
+    void tickBorder();
     void tickFunctions();
     void updateObjectives();  // the criteria that count by themselves
     FunctionRun runFunction(const std::string& id, const NbtTag* arguments, bool selfIsPlayer, int selfMob, const CommandOrigin& origin);
@@ -1643,6 +1653,8 @@ private:
     int functionDepth_ = 0;
     int quietCommands_ = 0;                                           // above 0: commands give no feedback
     long long commandsInFunction_ = 0;
+    WorldBorder border_;
+    double borderDistance_ = 0.0;  // how far inside its nearest edge the player was a tick ago
     std::vector<ScheduledFunction> scheduled_;  // /schedule, saved
     std::vector<std::string> tickFunctionIds_;  // #minecraft:tick
     bool loadFunctionsRan_ = false;

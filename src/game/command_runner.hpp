@@ -502,6 +502,7 @@ struct CommandRunner {
     void functionCommand();
     void returnCommand();
     void scheduleCommand();
+    void worldBorderCommand();
     void swingCommand();
     void rideCommand();
     void reloadCommand();
