@@ -1641,6 +1641,7 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     static const bool testScoreboard = std::getenv("FALCON_TEST_SCOREBOARD") != nullptr;  // (made-up lines, no server needed: a test aid, as FALCON_TEST_TAB)
     StyledText title;
     std::vector<std::pair<StyledText, long>> lines;
+    std::vector<std::optional<std::string>> written;  // what stands for a line's number, where /scoreboard says something else
     if (testScoreboard) {
         title.push_back(TextSpan{"Balance", 0xFFFFFF, true});
         static const char* const kOwners[] = {"Steve_the_Builder", "Alex", "xX_Miner_Xx", "Notch", "jeb_"};
@@ -1658,7 +1659,13 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
         std::vector<std::pair<std::string, int>> scores(found->second.scores.begin(), found->second.scores.end());
         std::stable_sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
         if (scores.size() > 15) scores.resize(15);
-        for (const auto& [owner, value] : scores) lines.push_back({parseLegacyFormatting(teamedName(owner)), value});
+        const Objective& objective = found->second;
+        for (const auto& [owner, value] : scores) {
+            const auto named = objective.names.find(owner);
+            lines.push_back({parseLegacyFormatting(named != objective.names.end() ? named->second : teamedName(owner)), value});
+            const auto own = objective.formats.find(owner);
+            written.push_back(own != objective.formats.end() ? std::optional<std::string>(own->second) : objective.format);
+        }
     } else {
         if (remote_->sidebarObjective().empty()) return;
         const auto found = remote_->objectives().find(remote_->sidebarObjective());
@@ -1682,7 +1689,8 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     std::vector<int> numberWidth;
     int width = styledWidth(g, title);
     for (const auto& [name, value] : lines) {
-        numbers.push_back(std::to_string(value));
+        const std::size_t line = numbers.size();
+        numbers.push_back(line < written.size() && written[line] ? *written[line] : std::to_string(value));
         numberWidth.push_back(g.textWidth(numbers.back()));
         width = std::max(width, styledWidth(g, name) + 4 + numberWidth.back());
     }

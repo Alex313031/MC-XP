@@ -587,7 +587,43 @@ void CommandRunner::scoreboardCommand() {
             o->display = componentText(arg("displayName"));
             return say(tr("commands.scoreboard.objectives.modify.displayname", {name, shown(*o)}));
         }
+        if (has("modify") && has("numberformat")) {
+            GameSession::Objective* o = objectiveNamed(name);
+            if (o == nullptr) return;
+            if (has("styled")) return unsupported("/scoreboard numberformat styled");
+            if (has("fixed")) o->format = componentText(arg("contents"));
+            else if (has("blank")) o->format = std::string();
+            else o->format.reset();
+            return say(tr(o->format ? "commands.scoreboard.objectives.modify.objectiveFormat.set" : "commands.scoreboard.objectives.modify.objectiveFormat.clear", {name}));
+        }
         return unsupported("/scoreboard with that form");
+    }
+    if (has("display")) {  // players display name|numberformat <targets> <objective> [...]: nothing after the objective clears it
+        const std::vector<std::string> holders = scoreHolders(arg("targets"));
+        GameSession::Objective* o = objectiveNamed(arg("objective"));
+        if (holders.empty() || o == nullptr) return;
+        const bool naming = has("name");
+        if (has("styled")) return unsupported("/scoreboard numberformat styled");
+        std::optional<std::string> value;
+        if (naming && find("name") != nullptr) value = componentText(arg("name"));
+        else if (has("fixed")) value = componentText(arg("contents"));
+        else if (has("blank")) value = std::string();
+        std::map<std::string, std::string>& kept = naming ? o->names : o->formats;
+        for (const std::string& holder : holders) {
+            if (value) kept[holder] = *value;
+            else kept.erase(holder);
+        }
+        const std::string key = std::string("commands.scoreboard.players.display.") + (naming ? "name." : "numberFormat.") + (value ? "set" : "clear") + ".success.";
+        std::vector<std::string> values;
+        if (naming && value) values.push_back(*value);
+        if (holders.size() == 1) {
+            values.push_back(holders.front());
+            values.push_back(shown(*o));
+            return say(tr(key + "single", values));
+        }
+        values.push_back(std::to_string(holders.size()));
+        values.push_back(shown(*o));
+        return say(tr(key + "multiple", values));
     }
     if (has("list")) {
         if (find("target") != nullptr) {

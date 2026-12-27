@@ -1633,6 +1633,9 @@ private:
         std::map<std::string, int> scores;
         std::set<std::string> enabled;  // a "trigger" objective: who may /trigger it once
         std::int64_t statSeen = -1;     // a statistic criterion: the total it has counted up to (-1: not looked yet)
+        std::map<std::string, std::string> names;    // players display name: what a holder is shown as
+        std::map<std::string, std::string> formats;  // players display numberformat: what stands for a holder's number ("" is blank)
+        std::optional<std::string> format;           // objectives modify numberformat: the same, for every holder without their own
     };
     std::map<std::string, Objective> objectives_;
     std::string sidebarObjective_;  // /scoreboard objectives setdisplay sidebar

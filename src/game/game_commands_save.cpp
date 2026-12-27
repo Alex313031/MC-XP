@@ -42,7 +42,8 @@ void GameSession::saveCommandData() const {
     json root = json::object();
     root["tags"] = tags_;
     for (const auto& [name, o] : objectives_) {
-        root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}, {"statSeen", o.statSeen}};
+        root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}, {"statSeen", o.statSeen}, {"names", o.names}, {"formats", o.formats}};
+        if (o.format) root["objectives"][name]["format"] = *o.format;
     }
     root["sidebar"] = sidebarObjective_;
     root["teamSidebars"] = teamSidebars_;
@@ -99,6 +100,9 @@ void GameSession::loadCommandData() {
             o.scores = v.value("scores", std::map<std::string, int>());
             o.enabled = v.value("enabled", std::set<std::string>());
             o.statSeen = v.value("statSeen", std::int64_t{-1});
+            o.names = v.value("names", std::map<std::string, std::string>());
+            o.formats = v.value("formats", std::map<std::string, std::string>());
+            if (v.contains("format") && v["format"].is_string()) o.format = v["format"].get<std::string>();
         }
         sidebarObjective_ = root.value("sidebar", std::string());
         teamSidebars_ = root.value("teamSidebars", std::map<std::string, std::string>());
