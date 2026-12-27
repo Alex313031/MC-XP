@@ -312,6 +312,7 @@ struct MobTick {
     float playerYaw = 0.0f, playerPitch = 0.0f;
     float playerWidth = 0.6f, playerHeight = 1.8f;
     bool playerTargetable = false;   // alive, in survival or adventure
+    bool playerWearsGold = false;    // any piece of gold armour: a piglin lets them be
     std::array<Item, 2> playerHolds{Item::Air, Item::Air};  // what is in the player's two hands: an animal comes after its food
     int difficulty = 2;              // 0 peaceful .. 3 hard
     long long dayTime = 0;

@@ -359,6 +359,10 @@ void GameSession::tickMobs() {
     in.playerYaw = player_.yaw;
     in.playerPitch = player_.pitch;
     in.playerTargetable = !dead_ && (info_.gameType == 0 || info_.gameType == 2);
+    for (const int slot : {Inventory::kFeet, Inventory::kLegs, Inventory::kChest, Inventory::kHead}) {
+        const ItemStack& piece = inventory_.item(slot);
+        in.playerWearsGold = in.playerWearsGold || (!piece.isEmpty() && piece.type().name.starts_with("golden_"));
+    }
     in.difficulty = difficulty_;
     in.dayTime = dayTime_;
     in.gameTime = gameTime_;

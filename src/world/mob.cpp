@@ -1218,6 +1218,8 @@ struct MobBrain final : MobActs {
         const float follow = sp().follow;
         if (distSq > static_cast<double>(follow) * static_cast<double>(follow)) return false;
         if (m.angry > 0) return true;
+        // PiglinAi.isWearingSafeArmor: a grown piglin goes for a player with no gold on them.
+        if (std::string_view(sp().id) == "piglin") return !in.playerWearsGold && !m.baby() && distSq < 256.0 && (m.target != 0 || canSeePlayer());
         if (has(kMobAngryWhenLookedAt)) {  // EnderMan.isLookingAtMe: the player's view is on its head and it can be seen
             const double ddx = m.x - in.player[0], ddy = m.eyeY() - in.playerEyeY, ddz = m.z - in.player[2];
             const double length = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
