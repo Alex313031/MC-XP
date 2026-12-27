@@ -28,6 +28,16 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (held.isEmpty()) held = ItemStack();
         return true;
     }
+    // IronGolem.mobInteract: an iron ingot mends a quarter of its health.
+    if (std::string_view(mob->species->id) == "iron_golem" && !held.isEmpty() && held.type().name == "iron_ingot") {
+        if (mob->health >= mob->healthValue()) return false;
+        mob->health = std::min(mob->healthValue(), mob->health + 25.0f);
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        playWorldSound("entity.iron_golem.repair", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        return true;
+    }
     // Allay.mobInteract: an item given to it is what it goes gathering; an empty hand takes it back.
     if (std::string_view(mob->species->id) == "allay") {
         ItemStack& kept = mob->equipment[kMobHand];
