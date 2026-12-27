@@ -16,6 +16,10 @@ int stateAnalogSignal(const BlockRegistry& registry, Block block) {
     const std::string& name = registry.type(block).name;
     if (name == "cake") return (7 - number(registry, block, "bites")) * 2;  // CakeBlock.getOutputSignal: what is left of it
     if (name == "composter") return number(registry, block, "level");        // ComposterBlock: 0 empty to 8 ready
+    // AbstractCauldronBlock: a LayeredCauldronBlock gives its level of water or powder snow, a lava cauldron three, an empty one nothing.
+    if (name == "water_cauldron" || name == "powder_snow_cauldron") return number(registry, block, "level");
+    if (name == "lava_cauldron") return 3;
+    if (name == "cauldron") return 0;
     return -1;
 }
 
