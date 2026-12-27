@@ -1,6 +1,7 @@
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/fluids.hpp"
 
+#include "falcon/world/fluids.hpp"
 #include "falcon/world/player.hpp"
 
 #include <algorithm>
@@ -10,6 +11,41 @@ namespace falcon {
 namespace {
 
 int blockFloor(double v) { return static_cast<int>(std::floor(v)); }
+
+// Entity.updateFluidInteraction with its CurrentAccumulator: the flow of every water cell the box is in, averaged and added at 0.014 a tick.
+// A shallow cell counts for less, and a resting item in a current too weak to notice is still given a nudge.
+void pushByWater(const Level& level, const BlockRegistry& registry, ItemEntity& e) {
+    const Aabb box = e.box();
+    std::array<double, 3> sum{};
+    int cells = 0;
+    double deepest = 0.0;
+    for (int x = blockFloor(box.minX + 0.001); x <= blockFloor(box.maxX - 0.001); ++x) {
+        for (int y = blockFloor(box.minY + 0.001); y <= blockFloor(box.maxY - 0.001); ++y) {
+            for (int z = blockFloor(box.minZ + 0.001); z <= blockFloor(box.maxZ - 0.001); ++z) {
+                if (!registry.state(level.block(x, y, z)).has(kStateWater)) continue;
+                const double surface = y + static_cast<double>(FluidSimulator::waterAt(level.block(x, y, z)).amount) / 9.0;
+                if (surface < box.minY) continue;
+                deepest = std::max(deepest, surface - box.minY);
+                std::array<double, 3> flow = FluidSimulator::flowAt(level, x, y, z);
+                if (deepest < 0.4) {
+                    for (double& c : flow) c *= deepest;
+                }
+                for (std::size_t i = 0; i < 3; ++i) sum[i] += flow[i];
+                ++cells;
+            }
+        }
+    }
+    if (cells == 0 || sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2] < 1.0E-5) return;
+    std::array<double, 3> push{};
+    for (std::size_t i = 0; i < 3; ++i) push[i] = sum[i] / cells * 0.014;
+    const double length = std::sqrt(push[0] * push[0] + push[1] * push[1] + push[2] * push[2]);
+    if (std::abs(e.vx) < 0.003 && std::abs(e.vz) < 0.003 && length > 0.0 && length < 0.0045) {
+        for (double& c : push) c *= 0.0045 / length;
+    }
+    e.vx += push[0];
+    e.vy += push[1];
+    e.vz += push[2];
+}
 
 }  // namespace
 
@@ -105,6 +141,7 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         } else {
             e.vy -= 0.04;  // gravity
         }
+        pushByWater(level, registry, e);
         // Stuck inside a block (one was placed on it): the game pushes it to the nearest free space, here it is lifted out.
         if (aabbCollides(level, e.box().deflated(1.0E-7))) {
             e.y += 0.1;
