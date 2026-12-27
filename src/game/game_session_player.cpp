@@ -793,6 +793,9 @@ void GameSession::checkAdvancements() {
 
 void GameSession::die() {
     ++stats_["custom/deaths"];
+    for (auto& entry : objectives_) {  // the "deathCount" criterion counts by itself
+        if (entry.second.criteria == "deathCount") ++entry.second.scores[services_.playerName];
+    }
     stats_["custom/time_since_death"] = 0;
     dead_ = true;
     deathRequested_ = true;
