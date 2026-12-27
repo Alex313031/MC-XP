@@ -4,6 +4,7 @@
 
 #include "falcon/worldgen/lod_trees.hpp"
 
+#include <tuple>
 #include <algorithm>
 #include <climits>
 #include <string_view>
@@ -118,6 +119,7 @@ LodSurface::LodSurface(std::shared_ptr<const OverworldGenerator> generator, std:
     if (noise.find("nether") != std::string::npos) dimension_ = 1;
     else if (noise.find("end") != std::string::npos) dimension_ = 2;
     seaLevel_ = generator_->seaLevel();
+    layers_ = maps.layers;
     minY_ = dimension_ == 0 ? kMinY : 0;  // (the Nether and the End start at y 0; the Overworld at -64)
     const BiomeRegistry& registry = generator_->biomes();
     looks_.resize(registry.size());
@@ -388,6 +390,16 @@ LodColumn LodSurface::column(int x, int z, LodPredictor how) const {
     return out;
 }
 
+LodColumn LodSurface::islandColumn(int x, int z, int top, int bottom) const {
+    LodColumn out = paint(x, z, top + 1, false, 1);
+    out.height = out.floor = static_cast<std::int16_t>(top + 1);
+    out.bottom = static_cast<std::int16_t>(std::clamp(bottom, 0, top));
+    out.water = out.ice = false;
+    out.tree = out.canopy = 0;
+    out.ground = LodGround::Grass;
+    return out;
+}
+
 std::uint8_t LodSurface::shadeOf(int top, int north, int south, int west, int east) {
     // The chunks' smooth lighting, from the four corners of the ground: a corner is in the shade when the ground beside it stands higher. Here the four neighbours stand for
     // the corners, so a cell in a pocket (a pit, the foot of a cliff) is dark and a cell that is the highest of them all is open to the sky. The steps are the game's (each
@@ -545,6 +557,7 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
         r = g = b = 255;  // bare rock from here up: no earth on it, so the top and the side of a cliff are stone
         out.ground = Kind::Stone;
     }
+    if (generator_->options().dataPacks && layers_) packGround(out, x, z, floor, biome);
     if (varied) {
         // The trees the decoration would put here, found from the seed and the biome alone (worldgen/lod_trees.hpp, which the chunks' own decoration reads too): the same trunk
         // at the same column, so the forest far away is the one the player walks into. Every candidate within a crown's reach is tried, and the highest leaves win. The kinds of
@@ -680,6 +693,20 @@ LodColumn LodSurface::paint(int x, int z, int floor, bool varied, int cell, Biom
     out.g = g;
     out.b = b;
     return out;
+}
+
+// A pack's ground is whatever its surface rules say, whatever its biome is called: ask them for the column's top block.
+void LodSurface::packGround(LodColumn& out, int x, int z, int floor, BiomeId biome) const {
+    const BlockRegistry& registry = blockRegistry();
+    const Block top = generator_->surfaceBlock(x, floor - 1, z, biome, 0, 0);
+    const std::string& name = registry.type(top).name;
+    const Look& look = looks_[biome < looks_.size() ? biome : 0];
+    out.ground = groundOf(name);
+    out.bareSnow = false;
+    if (has(name, "grass_block") || has(name, "mycelium")) out.r = look.r, out.g = look.g, out.b = look.b;
+    else out.r = out.g = out.b = 255;
+    out.topBlock = static_cast<std::uint16_t>(stateId(top));
+    std::tie(out.topLayer, out.sideLayer) = layers_(top);
 }
 
 bool LodSurface::realColumn(const LodChunkSummary& summary, int worldX, int worldZ, LodColumn& out) const {

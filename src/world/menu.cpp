@@ -1,5 +1,7 @@
 #include "falcon/world/menu.hpp"
 
+#include "falcon/world/bundle.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -186,6 +188,42 @@ void ContainerMenu::removed() {
     carried_ = ItemStack();
 }
 
+// BundleItem.overrideStackedOnOther and overrideOtherStackedOnMe: what a click does when a bundle is carried or clicked. Left puts
+// into the bundle, right takes its top stack out. False: an ordinary click.
+bool ContainerMenu::bundleClick(Slot& slot, bool primary) {
+    const bool carriedBundle = bundle::isBundle(carried_);
+    const bool slotBundle = slot.hasItem() && bundle::isBundle(slot.getItem());
+    if (!slot.mayPickup(player_)) return false;
+    if (carriedBundle && primary && slot.hasItem()) {
+        ItemStack in = slot.getItem();
+        if (!slot.allowModification(player_) || bundle::insert(carried_, in) == 0) return false;
+        const ItemStack taken = slot.getItem();
+        slot.setByPlayer(in);
+        if (in.isEmpty()) slot.onTake(player_, taken);
+    } else if (carriedBundle && !primary && !slot.hasItem()) {
+        ItemStack out = bundle::takeOne(carried_);
+        if (out.isEmpty()) return false;
+        const int all = out.count;
+        ItemStack left = slot.safeInsert(std::move(out), all);
+        if (!left.isEmpty()) (void)bundle::insert(carried_, left);  // (what the slot would not take goes back)
+    } else if (slotBundle && primary && !carried_.isEmpty()) {
+        ItemStack held = slot.getItem();
+        if (!slot.allowModification(player_) || bundle::insert(held, carried_) == 0) return false;
+        slot.setByPlayer(std::move(held));
+    } else if (slotBundle && !primary && carried_.isEmpty()) {
+        ItemStack held = slot.getItem();
+        if (!slot.allowModification(player_)) return false;
+        ItemStack out = bundle::takeOne(held);
+        if (out.isEmpty()) return false;
+        slot.setByPlayer(std::move(held));
+        setCarried(std::move(out));
+    } else {
+        return false;
+    }
+    slot.setChanged();
+    return true;
+}
+
 // AbstractContainerMenu.doClick, step by step.
 void ContainerMenu::doClick(int slotIndex, int button, ClickType type) {
     Inventory* inventory = player_.inventory;
@@ -270,6 +308,7 @@ void ContainerMenu::doClick(int slotIndex, int button, ClickType type) {
         } else {
             if (slotIndex < 0) return;
             Slot& slot = *slots_[static_cast<std::size_t>(slotIndex)];
+            if (bundleClick(slot, primary)) return;
             const ItemStack stack = slot.getItem();
             if (stack.isEmpty()) {
                 if (!carried_.isEmpty()) {
@@ -381,15 +420,29 @@ void ContainerMenu::doClick(int slotIndex, int button, ClickType type) {
 // ---------------------------------------------------------------------------------------------------------------
 // The survival inventory
 
-void ResultSlot::onTake(const MenuPlayer&, const ItemStack&) {
+void ResultSlot::onTake(const MenuPlayer& player, const ItemStack&) {
     // Uses up one of each ingredient: the crafted part of the grid (the game's CraftingInput.Positioned).
     std::vector<ItemStack> grid;
     for (int i = 0; i < gridWidth_ * gridHeight_; ++i) grid.push_back(craftSlots_.item(i));
     const CraftingInput input = CraftingInput::fromGrid(gridWidth_, gridHeight_, grid);
+    int kept = -1;  // (a copied book's original is not used up)
+    if (const auto recipes = currentRecipeManager()) {
+        if (const auto match = recipes->find(input)) kept = match->kept;
+    }
     for (int row = 0; row < input.height; ++row) {
         for (int col = 0; col < input.width; ++col) {
             const int cell = (col + input.left) + (row + input.top) * gridWidth_;
-            if (!craftSlots_.item(cell).isEmpty()) craftSlots_.removeItem(cell, 1);
+            if (craftSlots_.item(cell).isEmpty() || row * input.width + col == kept) continue;
+            const Item left = craftingRemainder(craftSlots_.item(cell).item);
+            craftSlots_.removeItem(cell, 1);
+            if (left == Item::Air) continue;
+            // ResultSlot.onTake: the empty bucket goes where the full one was, else to the inventory, else to the floor.
+            ItemStack back(left, 1);
+            if (craftSlots_.item(cell).isEmpty()) {
+                craftSlots_.setItem(cell, std::move(back));
+            } else if (player.inventory == nullptr || !player.inventory->add(back)) {
+                player.drop(back);
+            }
         }
     }
 }

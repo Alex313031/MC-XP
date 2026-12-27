@@ -542,6 +542,97 @@ out float irisFogFragCoord;
 
 )GLSL";
 
+// The far terrain's vertex stream (LodRenderer::Vertex), so that a pack's own terrain and water programs draw the LODs too: its lighting, fog
+// and post effects then treat them as ground. A face there is many blocks wide, so it shows one colour, the average of its block's picture
+// (IrisPipeline::ensureAtlas makes an atlas of those). falconLodPass: 0 the ground, with the sea as a floor under the water pass; 1 the sea
+// alone; 2 everything (a pack with no water program).
+const char* const kLodVertexDeclarations = R"GLSL(
+#define varying out
+layout(location = 0) in vec4 falconLodPos;    // x and z in cells, y in blocks, inside the tile; w: the layer of the picture
+layout(location = 1) in vec4 falconLodColor;  // the tint with the face's shade; a: face, corner, the sea bit, ambient occlusion
+layout(location = 2) in vec2 falconLodLight;  // sky, block (level / 15)
+uniform float falconLodCell;
+uniform int falconLodPass;
+uniform float falconLodFloor;   // the layer the floor under the sea shows
+uniform float falconLodWaterId; // the pack's mc_Entity for water
+uniform float falconAtlasRows;
+const mat4 irisTextureMatrices[4] = mat4[4](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));
+int falconBits() { return int(falconLodColor.a * 255.0 + 0.5); }
+bool falconSea() { return (falconBits() & 32) != 0; }
+bool falconFloor() { return falconLodPass == 0 && falconSea(); }
+vec3 falconLodLocal() {
+    float drop = falconFloor() ? 6.0 : (falconSea() ? 1.0 / 9.0 : 0.0);
+    return vec3(falconLodPos.x * falconLodCell, falconLodPos.y - drop, falconLodPos.z * falconLodCell);
+}
+vec2 falconLodUv() {
+    float layer = falconFloor() ? falconLodFloor : falconLodPos.w;
+    return vec2((mod(layer, 32.0) + 0.5) / 32.0, (floor(layer / 32.0) + 0.5) / max(falconAtlasRows, 32.0));
+}
+vec4 falconLodTint() {
+    float ao = 0.4 + 0.2 * float((falconBits() >> 6) & 3);
+    return vec4((falconFloor() ? vec3(0.8) : falconLodColor.rgb) * ao, 1.0);
+}
+vec3 falconFaceNormal() {
+    int f = falconBits() & 7;
+    return f == 0 ? vec3(0.0, 1.0, 0.0) : (f < 3 ? vec3(0.0, 0.0, f == 1 ? -1.0 : 1.0) : vec3(f == 3 ? -1.0 : 1.0, 0.0, 0.0));
+}
+vec4 falconFaceTangent() { return (falconBits() & 7) < 3 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 1.0, 1.0); }
+#define gl_Vertex vec4(falconLodLocal() + chunkOffset, 1.0)
+#define gl_Color falconLodTint()
+#define vaColor falconLodTint()
+#define vaPosition falconLodLocal()
+#define vaUV0 falconLodUv()
+#define vaUV2 ivec2(falconLodLight.yx * 240.0)
+#define vaNormal falconFaceNormal()
+out float irisFogFragCoord;
+#define gl_Normal falconFaceNormal()
+#define gl_MultiTexCoord0 vec4(falconLodUv(), 0.0, 1.0)
+#define gl_MultiTexCoord1 vec4(falconLodLight.y * 0.9375 + 0.03125, falconLodLight.x * 0.9375 + 0.03125, 0.0, 1.0)
+#define falconMcEntity vec4(falconSea() && !falconFloor() ? falconLodWaterId : 0.0, 0.0, 0.0, 0.0)
+#define falconMcMidUv vec4(falconLodUv(), 0.0, 1.0)
+#define falconTangent falconFaceTangent()
+#define falconMidBlock vec4(0.0)
+#define gl_ModelViewMatrix modelViewMatrix
+#define gl_ModelViewMatrixInverse modelViewMatrixInverse
+#define gl_ProjectionMatrix projectionMatrix
+#define gl_ProjectionMatrixInverse projectionMatrixInverse
+#define gl_ModelViewProjectionMatrix (projectionMatrix * modelViewMatrix)
+#define gl_TextureMatrix irisTextureMatrices
+#define gl_NormalMatrix mat3(gbufferModelView)
+#define ftransform() (projectionMatrix * modelViewMatrix * gl_Vertex)
+
+)GLSL";
+
+// After the pack's own vertex main: where the vertex is, for the cut below, and the quads that are not this pass's thrown away.
+const char* const kLodVertexMain = R"GLSL(
+#undef main
+out vec3 falconLodAt;
+void main() {
+    falconLodInner();
+    falconLodAt = falconLodLocal() + chunkOffset;
+    if (falconLodPass == 1 && !falconSea()) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}
+)GLSL";
+
+// The chunks are drawn where the LODs are not (as LodRenderer's own fragment shader cuts them out, with the same pixel or two of overlap).
+const char* const kLodFragmentMain = R"GLSL(
+#undef main
+in vec3 falconLodAt;
+uniform vec3 falconLodHole;  // the player's chunk corner from the camera (x, z), and the circle's radius in chunks, squared (-1: none)
+void main() {
+    vec2 inChunk = (falconLodAt.xz - falconLodHole.xy) * (1.0 / 16.0);
+    vec2 chunk = floor(inChunk);
+    if (dot(chunk, chunk) <= falconLodHole.z) {
+        vec2 edge = (inChunk - chunk) * 16.0;
+        float margin = 1.5 * max(fwidth(falconLodAt.x), fwidth(falconLodAt.z));
+        vec2 side = vec2(edge.x < margin ? -1.0 : (edge.x > 16.0 - margin ? 1.0 : 0.0), edge.y < margin ? -1.0 : (edge.y > 16.0 - margin ? 1.0 : 0.0));
+        vec2 nextX = chunk + vec2(side.x, 0.0), nextZ = chunk + vec2(0.0, side.y);
+        if (!((side.x != 0.0 && dot(nextX, nextX) > falconLodHole.z) || (side.y != 0.0 && dot(nextZ, nextZ) > falconLodHole.z))) discard;
+    }
+    falconLodInner();
+}
+)GLSL";
+
 // The standard Iris vertex stream for the geometry that is not the game's chunks: the clouds, the
 // weather and the other gbuffers a pack can draw over the world. Positions are camera-relative, as
 // the game's sprites are, and the colours, normals and light map are the pack's own.
@@ -988,7 +1079,7 @@ std::string stripAttributeDeclaration(std::string source, const std::string& nam
     return source;
 }
 
-std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite) {
+std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite, bool lod) {
     std::string body = vertex ? program.vertexSource : program.fragmentSource;
     std::map<std::string, std::string> attributeTypes;
     if (vertex) {
@@ -1016,7 +1107,7 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
     if (vertex && program.fullscreen) {
         source += kScreenVertexDeclarations;
     } else if (vertex) {
-        source += sprite ? kSpriteVertexDeclarations : kVertexDeclarations;
+        source += lod ? kLodVertexDeclarations : sprite ? kSpriteVertexDeclarations : kVertexDeclarations;
         // each attribute in the type the pack declares for it (vec2 mc_midTexCoord, vec3 at_midBlock, ...)
         for (const auto& [name, value] : {std::pair<const char*, const char*>{"mc_Entity", "falconMcEntity"}, {"mc_midTexCoord", "falconMcMidUv"},
                                           {"at_tangent", "falconTangent"}, {"at_midBlock", "falconMidBlock"}}) {
@@ -1035,10 +1126,12 @@ std::string irisProgramSource(const IrisProgram& program, bool vertex, bool spri
                         program.name == "gbuffers_textured_lit" || program.name == "gbuffers_weather" || program.name == "gbuffers_damagedblock");
     const std::size_t mainAt = !vertex && cutout && (mentions(body, "gl_FragData") || mentions(body, "gl_FragColor")) ? body.find("void main") : std::string::npos;
     if (mainAt != std::string::npos) body.replace(mainAt, 9, "void irisPackMain");
+    if (lod) source += "#define main falconLodInner\n";
     source += body;
     if (mainAt != std::string::npos) {
         source += "\nuniform float falconAlphaRef;\nvoid main() {\n    irisPackMain();\n    if (!(irisFragData[0].a > falconAlphaRef)) discard;\n}\n";
     }
+    if (lod) source += vertex ? kLodVertexMain : kLodFragmentMain;
     return source;
 }
 

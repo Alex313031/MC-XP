@@ -1,6 +1,7 @@
 #include "falcon/world/xp_orb.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/fluids.hpp"
 #include "falcon/world/player.hpp"  // collideAabb, aabbCollides
 
 #include <algorithm>
@@ -117,6 +118,11 @@ void XpOrbs::tick(const Level& level, const XpOrbTarget& target, const std::func
             orb.vx *= 0.99;
             orb.vz *= 0.99;
             orb.vy += orb.vy < 0.06 ? 5.0E-4 : 0.0;
+            // EntityFluidInteraction: a current carries it along.
+            const std::array<double, 3> flow = FluidSimulator::flowAt(level, blockFloor(orb.x), blockFloor(orb.y + 0.1), blockFloor(orb.z));
+            orb.vx += flow[0] * 0.014;
+            orb.vy += flow[1] * 0.014;
+            orb.vz += flow[2] * 0.014;
         } else {
             orb.vy -= XpOrb::kGravity;
         }

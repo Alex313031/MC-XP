@@ -40,6 +40,7 @@ inline constexpr GLenum SCISSOR_TEST = 0x0C11;
 inline constexpr GLenum ZERO = 0;
 inline constexpr GLenum ONE = 1;
 inline constexpr GLenum SRC_COLOR = 0x0300;
+inline constexpr GLenum ONE_MINUS_SRC_COLOR = 0x0301;
 inline constexpr GLenum DST_COLOR = 0x0306;
 inline constexpr GLenum SRC_ALPHA = 0x0302;
 inline constexpr GLenum ONE_MINUS_SRC_ALPHA = 0x0303;
@@ -207,6 +208,7 @@ inline constexpr GLenum DRAW_BUFFERS = 0x8824;  // For glDrawBuffers
     X(GLint, GetUniformLocation, (GLuint, const GLchar*))                                     \
     X(void, Uniform1i, (GLint, GLint))                                                        \
     X(void, Uniform2i, (GLint, GLint, GLint))                                                 \
+    X(void, Uniform3i, (GLint, GLint, GLint, GLint))                                          \
     X(void, Uniform1f, (GLint, GLfloat))                                                      \
     X(void, Uniform2f, (GLint, GLfloat, GLfloat))                                             \
     X(void, Uniform3f, (GLint, GLfloat, GLfloat, GLfloat))                                    \

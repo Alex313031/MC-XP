@@ -59,6 +59,9 @@ struct ItemPickup {
     }
 };
 
+// Whether an item floats in lava and does not burn (netherite and ancient debris).
+[[nodiscard]] bool isFireResistant(const ItemStack& stack);
+
 class ItemEntities {
 public:
     // Puts an item in the world. `bobOffset` is a random angle in radians (the caller owns the random numbers).

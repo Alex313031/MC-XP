@@ -39,10 +39,10 @@ void testMobEquipment() {
     // set at the helmet. The sword of a zombie (one in twenty) is there, and so is the 0.55 * 1.5 pick-up roll.
     {
         const MobKit kit = rollMobKit("zombie", 3, constant(0.0f));
-        LCHECK(std::string(kit.armor[0]) == "diamond_helmet");
+        LCHECK(std::string(kit.armor[0]) == "chainmail_helmet");
         LCHECK(kit.armor[1] == nullptr && kit.armor[2] == nullptr && kit.armor[3] == nullptr);
         LCHECK(kit.hand != nullptr && std::string(kit.hand) == "iron_sword");
-        LCHECK(kit.handDropChance > 1.0f);  // (the game's 2.0: an iron sword always drops)
+        LCHECK(kit.handDropChance < 0.1f);
         LCHECK(kit.canPickUpLoot);
     }
     // Every roll high: nothing at all, at any difficulty — no armour, no sword, no picking up.
@@ -86,8 +86,9 @@ void testMobEquipment() {
         LCHECK(kit.hand != nullptr && std::string(kit.hand) == "bow");
     }
     // A piglin's hand is the golden sword or the crossbow, half each, and it always picks gold up off the ground.
-    LCHECK(std::string(rollMobKit("piglin", 2, constant(0.25f)).hand) == "golden_sword");
-    LCHECK(std::string(rollMobKit("piglin", 2, constant(0.75f)).hand) == "crossbow");
+    LCHECK(std::string(rollMobKit("piglin", 2, constant(0.25f)).hand) == "crossbow");
+    LCHECK(std::string(rollMobKit("piglin", 2, constant(0.75f)).hand) == "golden_sword");
+    LCHECK(std::string(rollMobKit("zombie", 3, sequence({0.9f, 0.0f, 0.5f, 0.9f})).hand) == "iron_shovel");
     LCHECK(rollMobKit("piglin", 0, constant(0.75f)).canPickUpLoot);
     LCHECK(std::string(rollMobKit("piglin_brute", 2, constant(0.75f)).hand) == "golden_axe");
     LCHECK(std::string(rollMobKit("vindicator", 2, constant(0.75f)).hand) == "iron_axe");

@@ -125,6 +125,7 @@ public:
 
     // The fall damage the last landing would have dealt (0: none); takeFallDamage() reads and clears it.
     int lastFallDamage = 0;
+    bool lastFallStalagmite = false;  // that landing was on the point of a stalagmite
 
     // ---- the tick ----
     // One game tick (1/20 s) with the keys held right now: the same steps in the same order as the game's

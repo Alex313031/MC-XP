@@ -196,6 +196,28 @@ void testAnimals() {
             LCHECK(experience > xpBeforeCow);
         }
     }
+    {  // standing in fire and on magma hurts
+        const auto fire = blockRegistry().find("fire"), magma = blockRegistry().find("magma_block");
+        LCHECK(fire && magma);
+        if (!fire || !magma) return;
+        Level hot = flatWorld(*stone);
+        hot.setBlock(0, 0, 0, *fire);
+        hot.setBlock(8, -1, 8, *magma);
+        Mobs mobs(host, 31);
+        const MobTick in = calmTick(hot);
+        Mob* inFire = mobs.spawn("pig", 0.5, 0.0, 0.5, true);
+        const int fireId = inFire != nullptr ? inFire->id : 0;
+        Mob* onMagma = mobs.spawn("cow", 8.5, 0.0, 8.5, true);
+        const int magmaId = onMagma != nullptr ? onMagma->id : 0;
+        LCHECK(fireId != 0 && magmaId != 0);
+        if (fireId == 0 || magmaId == 0) return;
+        const float pigHealth = mobs.find(fireId)->health, cowHealth = mobs.find(magmaId)->health;
+        for (int t = 0; t < 30; ++t) mobs.tick(in);
+        const Mob* pigNow = mobs.find(fireId);
+        const Mob* cowNow = mobs.find(magmaId);
+        LCHECK(pigNow == nullptr || pigNow->health < pigHealth);
+        LCHECK(cowNow == nullptr || cowNow->health < cowHealth);
+    }
     {  // feeding a baby grows it: a tenth of the way it had left each time, and it is grown when the age reaches 0
         Mobs mobs(host, 22);
         const MobTick in = calmTick(level);
@@ -346,5 +368,16 @@ void testAnimals() {
         LCHECK(mobs.hurt(adultId, 100.0f, 0.0, 0.0, 0.0f, true));
         LCHECK(dropped > 0);
         std::printf("  a grown cow's death: %d stacks of loot\n", dropped);
+    }
+
+    {  // the rules of a mount (world/mount.hpp)
+        LCHECK(mountSpeciesMate("horse", "donkey") && mountSpeciesMate("llama", "llama") && !mountSpeciesMate("mule", "horse"));
+        LCHECK(mountFood("horse", "golden_carrot").love && !mountFood("horse", "wheat").love && !mountFood("horse", "stick").edible());
+        LCHECK(mountJumpCharge(0) == 0.0f && std::abs(mountJumpCharge(10) - 1.0f) < 1.0e-4f && mountJumpCharge(30) < 1.0f);
+        LCHECK(mountJumpScale(100) == 1.0f && std::abs(mountJumpScale(0) - 0.4f) < 1.0e-6f);
+        LCHECK(std::abs(foalAttribute(20.0, 20.0, 15.0, 30.0, 0.5f, 0.5f, 0.5f) - 20.0) < 1.0e-6);
+        LCHECK(foalAttribute(30.0, 30.0, 15.0, 30.0, 1.0f, 1.0f, 1.0f) <= 30.0);
+        LCHECK(horseArmorMaterial("golden_horse_armor") == "gold" && horseArmorMaterial("iron_chestplate").empty());
+        LCHECK(coatPicture("horse", 3 | (1 << 8)) == "horse/horse_brown" && markingsPicture("horse", 3 | (1 << 8)) == "horse/horse_markings_white");
     }
 }

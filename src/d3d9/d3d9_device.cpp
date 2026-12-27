@@ -1,4 +1,5 @@
 #include "d3d9_state.hpp"
+#include "falcon/gfx/gl_install.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -254,12 +255,12 @@ void destroyDevice() {
 
 void installGlFunctions() {
     resetDeviceCaches(device());
-#define FALCON_GLEMU_INSTALL(ret, name, args) gl::name = &glemu::name;
+#define FALCON_GLEMU_INSTALL(ret, name, args) gl::install<&glemu::name>(gl::name);
     FALCON_GL_FUNCTIONS(FALCON_GLEMU_INSTALL)
     FALCON_GL_OPTIONAL_FUNCTIONS(FALCON_GLEMU_INSTALL)
 #undef FALCON_GLEMU_INSTALL
     // What this backend does not provide, and the renderers' fallbacks that follow from it (see the header).
-    gl::DrawElementsBaseVertex = &glemu::DrawElementsBaseVertex;  // (D3D9's BaseVertexIndex: no attribute re-pointing per section or tile)
+    gl::install<&glemu::DrawElementsBaseVertex>(gl::DrawElementsBaseVertex);  // (D3D9's BaseVertexIndex: no attribute re-pointing per section or tile)
     gl::VertexAttribDivisor = nullptr;        // (one draw per section: no instanced vertex array)
     gl::MultiDrawElementsIndirect = nullptr;  // (same)
     gl::MultiDrawElementsBaseVertex = nullptr;

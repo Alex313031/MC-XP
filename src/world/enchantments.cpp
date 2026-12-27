@@ -600,14 +600,15 @@ int enchantmentCost(std::mt19937& random, int slot, int bookshelves, int enchant
     return std::max(base, shelves * 2);
 }
 
-std::vector<AppliedEnchantment> availableEnchantments(int level, Item item, const EnchantmentRegistry& registry) {
+std::vector<AppliedEnchantment> availableEnchantments(int level, Item item, const EnchantmentRegistry& registry, bool treasure) {
     std::vector<AppliedEnchantment> out;
     if (item == Item::Air || level <= 0) return out;
     const bool book = itemRegistry().item(item).name == "book";
     for (const EnchantmentDef& def : registry.all()) {
         // EnchantmentHelper.getAvailableEnchantmentResults: the table's own set (no treasure), something the item supports (a
         // book supports them all), and the one level whose cost range holds the power.
-        if (!def.inEnchantingTable) continue;
+        // (#on_random_loot adds the curses, frost walker and mending to it)
+        if (!def.inEnchantingTable && !(treasure && (def.curse || def.id == "minecraft:mending" || def.id == "minecraft:frost_walker"))) continue;
         if (!book && !def.supports(item)) continue;
         for (int lvl = def.maxLevel; lvl >= 1; --lvl) {
             if (level >= def.minCost.at(lvl) && level <= def.maxCost.at(lvl)) {
@@ -638,7 +639,7 @@ const AppliedEnchantment* weightedPick(const std::vector<AppliedEnchantment>& li
 }
 }  // namespace
 
-std::vector<AppliedEnchantment> rollEnchantments(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random) {
+std::vector<AppliedEnchantment> rollEnchantments(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random, bool treasure) {
     std::vector<AppliedEnchantment> out;
     const ItemType& type = itemRegistry().item(item);
     const int enchantability = item == Item::Air ? 0 : type.enchantability;
@@ -649,7 +650,7 @@ std::vector<AppliedEnchantment> rollEnchantments(int level, Item item, const Enc
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     const float wobble = (unit(random) + unit(random) - 1.0f) * 0.15f;
     power = std::clamp(static_cast<int>(std::lround(static_cast<float>(power) + wobble * static_cast<float>(power))), 1, 1000000);
-    std::vector<AppliedEnchantment> candidates = availableEnchantments(power, item, registry);
+    std::vector<AppliedEnchantment> candidates = availableEnchantments(power, item, registry, treasure);
     if (candidates.empty()) return out;
     if (const AppliedEnchantment* first = weightedPick(candidates, registry, random)) out.push_back(*first);
     std::uniform_int_distribution<int> fifty(0, 49);

@@ -1,5 +1,7 @@
 #include "falcon/world/world_save.hpp"
 
+#include "falcon/world/dye.hpp"
+
 #include "falcon/util/log.hpp"
 #include "falcon/world/books.hpp"
 #include "falcon/world/item_registry.hpp"
@@ -453,6 +455,10 @@ NbtTag stackToNbt(const ItemStack& stack) {
     if (!stack.variantName.empty()) t.put("variant", NbtTag::ofString(stack.variantName));
     // A bottle keeps what is in it: the potion's name, which gives its effects and its colour back (world/potions.hpp).
     if (!stack.potion.isEmpty()) t.put("potion", NbtTag::ofString(stack.potion.type));
+    if (stack.charged && stack.loadedItem != Item::Air) {  // (a wound crossbow keeps its arrow)
+        t.put("loaded", NbtTag::ofString(itemRegistry().item(stack.loadedItem).name));
+        if (!stack.loadedPotion.empty()) t.put("loadedPotion", NbtTag::ofString(stack.loadedPotion));
+    }
     // What an enchanting table put on the item: the game's own shape, a compound of id -> level.
     if (!stack.enchantments.empty()) {
         NbtTag list = NbtTag::compound();
@@ -466,6 +472,11 @@ NbtTag stackToNbt(const ItemStack& stack) {
     }
     if (stack.mapId >= 0) t.put("mapId", integer(stack.mapId));
     if (stack.book.present) t.put("book", bookToNbt(stack.book));
+    if (!stack.contents.empty()) {  // (a shulker box's or a bundle's, each a stack of its own; empty slots keep their places)
+        std::vector<NbtTag> held;
+        for (const ItemStack& s : stack.contents) held.push_back(s.isEmpty() ? NbtTag::compound() : stackToNbt(s));
+        t.put("contents", NbtTag::ofList(std::move(held)));
+    }
     return t;
 }
 
@@ -482,6 +493,13 @@ ItemStack stackFromNbt(const NbtTag& tag) {
         stack.potion = makePotionContents(potion);
         if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
     }
+    if (const std::string loaded = tag.getString("loaded"); !loaded.empty()) {
+        if (const auto arrow = itemRegistry().find(loaded)) {
+            stack.charged = true;
+            stack.loadedItem = *arrow;
+            stack.loadedPotion = tag.getString("loadedPotion");
+        }
+    }
     if (const NbtTag* enchantments = tag.get("enchantments"); enchantments != nullptr && enchantments->type == NbtTag::Type::Compound) {
         for (const auto& [id, level] : enchantments->fields) {
             if (id.empty() || !level.isInteger()) continue;
@@ -497,6 +515,10 @@ ItemStack stackFromNbt(const NbtTag& tag) {
     }
     stack.mapId = static_cast<int>(tag.getInt("mapId", -1));
     if (const NbtTag* book = tag.get("book"); book != nullptr && book->type == NbtTag::Type::Compound) stack.book = bookFromNbt(*book);
+    if (const int dyed = dye::dyedColor(stack.components); dyed >= 0) stack.tintColor = dyed;
+    if (const NbtTag* held = tag.get("contents"); held != nullptr && held->type == NbtTag::Type::List) {
+        for (const NbtTag& entry : held->items) stack.contents.push_back(entry.getString("id").empty() ? ItemStack() : stackFromNbt(entry));
+    }
     // Potions carry their liquid colour in the "minecraft:custom_color" component (0xAARRGGBB integer).
     if (!stack.components.empty()) {
         const std::string& comp = stack.components;
@@ -606,6 +628,11 @@ NbtTag saveToNbt(const WorldSave& save) {
         player.put("level", integer(p.level)).put("progress", flt(static_cast<double>(p.progress)));
         player.put("selected", integer(p.selectedSlot)).put("gameType", integer(p.gameType));
         if (p.hasEnchantmentSeed) player.put("enchantmentSeed", integer(p.enchantmentSeed));
+        if (p.lastDeath.present) {
+            NbtTag death = NbtTag::compound();
+            death.put("dimension", integer(p.lastDeath.dimension)).put("x", integer(p.lastDeath.x)).put("y", integer(p.lastDeath.y)).put("z", integer(p.lastDeath.z));
+            player.put("lastDeath", std::move(death));
+        }
         std::vector<NbtTag> slots;
         for (const auto& [slot, stack] : p.inventory) {
             NbtTag s = stackToNbt(stack);
@@ -794,6 +821,10 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
         if (p->contains("enchantmentSeed")) {
             s.hasEnchantmentSeed = true;
             s.enchantmentSeed = static_cast<int>(p->getInt("enchantmentSeed", 0));
+        }
+        if (const NbtTag* death = p->get("lastDeath"); death != nullptr) {
+            s.lastDeath = {true, static_cast<int>(death->getInt("dimension", 0)), static_cast<int>(death->getInt("x", 0)), static_cast<int>(death->getInt("y", 0)),
+                           static_cast<int>(death->getInt("z", 0))};
         }
         if (const NbtTag* inv = p->get("inventory"); inv != nullptr) {
             for (const NbtTag& slot : inv->items) {

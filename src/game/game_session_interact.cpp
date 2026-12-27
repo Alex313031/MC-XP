@@ -111,15 +111,42 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
-    // HoneycombItem.useOn: waxing copper keeps it from weathering further.
-    if (item == "honeycomb" && block.find("copper") != std::string::npos && !block.starts_with("waxed_")) {
-        if (const auto waxed = registry_->find("waxed_" + block)) {
-            setBlock(x, y, z, sameShape(clicked, *waxed));
-            sparkleFaces("wax_on", x, y, z);
-            sound("item.honeycomb.wax_on");
-            useUpOne(stack);
+    // PotionItem.useOn: a water bottle soaks dirt into mud (not from underneath), and the empty bottle stays.
+    if (item == "potion" && stack.potion.type == "water" && hit.face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt")) {
+        if (const auto mud = registry_->find("mud")) {
+            setBlock(x, y, z, *mud);
+            sound("entity.generic.splash");
+            sound("item.bottle.empty");
+            for (int i = 0; i < 5; ++i) particles_.spawnNamed("splash", x + randomFloat(), y + 1.0, z + randomFloat(), 0.0, 1.0, 0.0);
+            if (const auto bottle = itemRegistry().find("glass_bottle"); bottle && !creative()) stack = ItemStack(*bottle, 1);
             return true;
         }
+    }
+    // BeehiveBlock.useItemOn: a full hive gives three honeycombs to shears, or a bottle of honey to a glass bottle, and starts over.
+    if ((block == "beehive" || block == "bee_nest") && registry_->get(clicked, "honey_level") == "5" && (item == "shears" || item == "glass_bottle")) {
+        if (item == "shears") {
+            popItem("honeycomb", 3, x, y, z);
+            sound("block.beehive.shear");
+            wearTool(stack, 1);
+        } else if (const auto honey = itemRegistry().find("honey_bottle")) {
+            ItemStack bottle(*honey, 1);
+            sound("item.bottle.fill");
+            if (!creative()) {
+                if (stack.count <= 1) {
+                    stack = bottle;
+                } else {
+                    stack.shrink(1);
+                    if (!inventory_.add(bottle)) dropFromPlayer(bottle);
+                }
+            }
+        }
+        setBlock(x, y, z, registry_->with(clicked, "honey_level", "0"));
+        return true;
+    }
+    // HoneycombItem.useOn: waxing copper keeps it from weathering further.
+    if (item == "honeycomb" && waxCopper(x, y, z)) {
+        useUpOne(stack);
+        return true;
     }
     // AxeItem.useOn on copper: the wax comes off first, then a stage of the weathering.
     if (item.ends_with("_axe") && block.find("copper") != std::string::npos) {
@@ -143,6 +170,37 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
                 wearTool(stack, 1);
                 return true;
             }
+        }
+    }
+    lightRedstoneOre(x, y, z);  // (and the click goes on: a block can still be put against it)
+    if (handFree && teleportDragonEgg(x, y, z)) return true;
+    if (useRespawnAnchor(stack, hit)) return true;
+    if (washInCauldron(stack, hit)) return true;
+    if (handFree && useShelf(stack, hit)) return true;
+    if (handFree && usePot(stack, hit)) return true;
+    if (handFree && useCampfire(stack, hit)) return true;
+    // BellBlock.useWithoutItem: a hand on the side of the bell rings it (the top of a standing one and the posts do not).
+    if (block == "bell" && handFree && hit.face != kDown && hit.face != kUp) {
+        playWorldSound("block.bell.use", SoundSource::Blocks, 2.0f, 1.0f, &where);
+        return true;
+    }
+    // CakeBlock.useItemOn: a candle stuck into a cake nobody has cut yet.
+    if (block == "cake" && handFree && (item == "candle" || item.ends_with("_candle")) && registry_->get(clicked, "bites") == "0") {
+        if (const auto topped = registry_->find(item + "_cake")) {
+            setBlock(x, y, z, *topped);
+            useUpOne(stack);
+            sound("block.cake.add_candle");
+            return true;
+        }
+    }
+    // CandleCakeBlock: eating takes the first slice, and the candle drops off.
+    if (block.ends_with("candle_cake") && handFree && (creative() || vitals_.food < 20)) {
+        if (const auto cake = registry_->find("cake")) {
+            vitals_.food = std::min(20, vitals_.food + 2);
+            vitals_.saturation = std::min(vitals_.saturation + 0.4f, static_cast<float>(vitals_.food));
+            setBlock(x, y, z, registry_->with(*cake, "bites", "1"));
+            popItem(block.substr(0, block.size() - 5).c_str(), 1, x, y, z);
+            return true;
         }
     }
     // CakeBlock: a slice by hand, the whole of it gone after the seventh.
@@ -200,6 +258,13 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             return true;
         }
     }
+    // GrowingPlantHeadBlock.useItemOn: shears trim the tip of kelp or a hanging vine, which then grows no further.
+    if (item == "shears" && (block == "kelp" || block == "weeping_vines" || block == "twisting_vines" || block == "cave_vines") && registry_->get(clicked, "age") != "25") {
+        setBlock(x, y, z, registry_->with(clicked, "age", "25"));
+        sound("block.growing_plant.crop");
+        wearTool(stack, 1);
+        return true;
+    }
     // AbstractCandleBlock.useItemOn: a free hand snuffs a lit candle.
     if ((block.ends_with("candle") || block.ends_with("candle_cake")) && item.empty() && registry_->get(clicked, "lit") == "true") {
         setBlock(x, y, z, registry_->with(clicked, "lit", "false"));
@@ -226,8 +291,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         const float chance = compostChance(item);
         if (chance > 0.0f && level < 7) {
             const bool added = level == 0 || randomFloat() < chance;
-            // (The game waits a second before a seventh layer is ready to take out; here it is ready at once.)
-            if (added) setBlock(x, y, z, registry_->with(clicked, "level", std::to_string(level + 1 == 7 ? 8 : level + 1)));
+            if (added) setBlock(x, y, z, registry_->with(clicked, "level", std::to_string(level + 1)));  // (the seventh turns ready a second on)
             sound(added ? "block.composter.fill_success" : "block.composter.fill");
             for (int i = 0; i < 10; ++i) {  // (ComposterBlock.handleFill)
                 particles_.spawnNamed("composter", x + 0.13125 + 0.7375 * randomFloat(), y + 0.125 * (level + 1) + 0.04 + randomFloat() * 0.8,
@@ -241,6 +305,20 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
 }
 
 // ParticleUtils.spawnParticlesOnBlockFaces: three to five on each face of the block, drifting.
+// HoneycombItem.getWaxed: the waxed copy of the copper block at a cell, with its sparkle and sound (a hand's and a dispenser's).
+bool GameSession::waxCopper(int x, int y, int z) {
+    const Block at = renderer_.level().block(x, y, z);
+    const std::string& name = registry_->type(at).name;
+    if (name.find("copper") == std::string::npos || name.starts_with("waxed_")) return false;
+    const auto waxed = registry_->find("waxed_" + name);
+    if (!waxed) return false;
+    setBlock(x, y, z, sameShape(at, *waxed));
+    sparkleFaces("wax_on", x, y, z);
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    playWorldSound("item.honeycomb.wax_on", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    return true;
+}
+
 void GameSession::sparkleFaces(const char* particle, int x, int y, int z) {
     for (int face = 0; face < 6; ++face) {
         const int axis = face / 2, side = face % 2 == 0 ? -1 : 1;

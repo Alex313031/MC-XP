@@ -15,6 +15,6 @@ bool frozen(int freezeTime) { return freezeTime >= kFreezeTicks; }
 
 bool freezeHurts(int freezeTime, long long tick) { return frozen(freezeTime) && tick % kDamageInterval == 0; }
 
-bool freezeImmuneBoots(const std::string& feet) { return feet == "leather_boots"; }  // (#minecraft:freeze_immune_wearables holds the one pair)
+bool freezeImmuneBoots(const std::string& feet) { return feet == "leather_boots"; }
 
 }  // namespace falcon::powdersnow

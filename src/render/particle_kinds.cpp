@@ -52,14 +52,22 @@ bool ParticleSystem::makeKind(std::string_view name, Particle& p, double xs, dou
         if (name == "small_flame") p.size *= 0.5f;
         return true;
     }
-    if (name == "smoke" || name == "large_smoke") {  // BaseAshSmokeParticle
+    if (name == "falling_dust") {  // FallingDustParticle: sinks at 0.003 a tick, stepping through its frames
+        p.vx = p.vy = p.vz = 0.0;
+        p.size *= 0.675f;
+        p.lifetime = std::max(1.0, lifeOf(32.0) * 0.9);
+        p.gameGravity = 0.075f;
+        p.lifeFrames = true;
+        return true;
+    }
+    if (name == "smoke" || name == "large_smoke" || name == "white_smoke") {  // BaseAshSmokeParticle (WhiteSmokeParticle is the pale one)
         const float scale = name == "large_smoke" ? 2.5f : 1.0f;
         scattered(0.1);
         p.vx += xs;
         p.vy += ys;
         p.vz += zs;
         const float grey = r() * 0.3f;
-        p.color = {grey, grey, grey};
+        p.color = name == "white_smoke" ? std::array<float, 3>{0.73f, 0.69f, 0.65f} : std::array<float, 3>{grey, grey, grey};
         p.size *= 0.75f * scale;
         p.lifetime = std::max(1.0, static_cast<double>(static_cast<int>(8.0 / (static_cast<double>(r()) * 0.8 + 0.2) * scale)));
         p.gameGravity = -0.1f;

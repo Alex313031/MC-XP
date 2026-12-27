@@ -68,8 +68,41 @@ struct TransmuteRecipe {
     [[nodiscard]] bool matches(const CraftingInput& input) const;
 };
 
+// crafting_imbue (ImbueRecipe): a 3 x 3 grid with the `source` bottle in the middle and `material` all round it gives the result,
+// which takes on what the bottle holds (the tipped arrow: eight arrows round a lingering potion).
+struct ImbueRecipe {
+    std::string id;
+    Ingredient source;
+    Ingredient material;
+    ItemStack result;
+    [[nodiscard]] bool matches(const CraftingInput& input) const;
+};
+
+// crafting_special_firework_rocket (FireworkRocketRecipe): one `shell` and one to three `fuel` give rockets whose flight lasts by the
+// fuel. (The stars the game also takes are not made here, so a grid with one in it matches nothing.)
+struct RocketRecipe {
+    std::string id;
+    Ingredient shell;
+    Ingredient fuel;
+    ItemStack result;
+    [[nodiscard]] bool matches(const CraftingInput& input, int& fuelCount) const;
+};
+
+// The recipes that work on what a stack carries rather than on its item alone (the game's crafting_dye and crafting_special_*):
+// recipes_special.cpp makes their results. `slots` are the ingredients the kind reads, in the order named there.
+enum class SpecialKind : std::uint8_t { Dye, Star, StarFade, Repair, Shield, BookCloning, BannerCopy, Pot };
+inline constexpr int kSpecialKinds = 8;
+struct SpecialRecipe {
+    std::string id;
+    SpecialKind kind = SpecialKind::Dye;
+    std::vector<Ingredient> slots;
+    ItemStack result;
+    // True when the grid makes something: `out` is it, and `kept` the cell of the input that is not used up (-1: all are).
+    [[nodiscard]] bool assemble(const CraftingInput& input, ItemStack& out, int& kept) const;
+};
+
 // smelting (a furnace), blasting (a blast furnace: ores and metal), smoking (a smoker: food) and campfire cooking (a campfire) : one ingredient cooked into one
-// result. No block entity of Falcon's is a campfire, so a campfire recipe is in the table and is found by findCooking, and nothing cooks in a campfire yet.
+// result.
 enum class CookingKind : std::uint8_t { Smelting, Blasting, Smoking, Campfire };
 struct CookingRecipe {
     std::string id;
@@ -167,6 +200,7 @@ private:
 struct CraftingMatch {
     ItemStack result;
     int recipeIndex = -1;
+    int kept = -1;  // the cell of the CraftingInput a special recipe leaves where it is (a copied book's original)
 };
 
 class RecipeManager {
@@ -188,7 +222,7 @@ public:
 
     [[nodiscard]] bool isFromGameData() const { return fromGameData_; }
     [[nodiscard]] bool isFromCache() const { return fromCache_; }
-    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size() + brewing_.size(); }
+    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size() + imbue_.size() + rockets_.size() + special_.size() + brewing_.size(); }
     [[nodiscard]] const std::vector<ShapedRecipe>& shaped() const { return shaped_; }
     [[nodiscard]] const std::vector<ShapelessRecipe>& shapeless() const { return shapeless_; }
     [[nodiscard]] const std::vector<TransmuteRecipe>& transmute() const { return transmute_; }
@@ -217,9 +251,16 @@ private:
     std::vector<ShapedRecipe> shaped_;
     std::vector<ShapelessRecipe> shapeless_;
     std::vector<TransmuteRecipe> transmute_;
+    std::vector<ImbueRecipe> imbue_;
+    std::vector<RocketRecipe> rockets_;
+    std::vector<SpecialRecipe> special_;
     std::vector<CookingRecipe> cooking_;
     std::vector<BrewingRecipe> brewing_;
 };
+
+// Item.getCraftingRemainder (Items' craftRemainder): what a crafting grid or a furnace leaves where one of this item was used up -- the
+// bucket of a water, lava or milk bucket, the bottle of honey or dragon's breath. Air for everything else.
+[[nodiscard]] Item craftingRemainder(Item item);
 
 // The installed recipes (null until installed; the session loads them on a background thread).
 [[nodiscard]] const RecipeManager* recipeManager();

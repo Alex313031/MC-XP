@@ -46,6 +46,8 @@ struct Node {
     float borderSide[4]{};  // single edges (dividers), drawn in sideColor
     Color sideColor = 0;
     float radius = 0;
+    float lip = 0;  // a darker strip along the bottom edge, inside the box (the design's raised buttons)
+    Color lipColor = 0;
     bool dashed = false;
     float shadowY = 0, shadowBlur = 0;
     Color shadowColor = 0;

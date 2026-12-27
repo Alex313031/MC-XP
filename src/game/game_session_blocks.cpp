@@ -4,6 +4,7 @@
 #include "falcon/game/block_placement.hpp"
 #include "falcon/game/effect_rules.hpp"
 #include "falcon/world/block_outlines.hpp"
+#include "falcon/world/block_stacking.hpp"
 #include "falcon/game/creative_tabs.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
@@ -13,6 +14,7 @@
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/water_fog.hpp"
+#include "falcon/world/wither_summon.hpp"
 #include "falcon/worldgen/underground.hpp"
 
 #include <algorithm>
@@ -29,6 +31,8 @@
 #include <vector>
 
 #include <GLFW/glfw3.h>
+
+#include "falcon/world/bundle.hpp"
 
 // GameSession: what the player does to blocks: digging, drops, placing, fire starters, the right click.
 
@@ -254,9 +258,15 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (redstone_ && !remote_ && !registry_->isAir(broken)) {
         redstone_->playerWillDestroy(x, y, z, inventory_.selectedItem().type().name == "shears");
     }
-    setBlock(x, y, z, Block::Air);
+    // Level.destroyBlock: a waterlogged block leaves its water behind, not air.
+    Block left = Block::Air;
+    if (registry_->get(broken, "waterlogged") == "true") {
+        if (const auto water = registry_->find("water")) left = *water;
+    }
+    setBlock(x, y, z, left);
     swingArm();
     if (registry_->isAir(broken)) return;
+    if (survival && !remote_) breakExtras(broken, x, y, z);
     // A sculk sensor within eight blocks hears the block come apart (VibrationSystem: BLOCK_DESTROY).
     if (redstone_) redstone_->vibrate(x, y, z, vibration::blockDestroy);
     // Falcon's own mods hear of it (kEventBlockBroken), by the name the game gives the block ("minecraft:stone").
@@ -280,7 +290,23 @@ void GameSession::breakBlockAt(int x, int y, int z, bool survival) {
     if (!remote_) spawnBlockBreakParticles(broken, x, y, z);
     if (!survival || remote_ || !gameRuleOn("block_drops")) return;  // (on a server the loot is the server's)
     const ItemStack tool = inventory_.selectedItem();
-    collectDrop(broken, x, y, z, tool, !mining_ || mining_->correctForDrops(tool, broken));
+    // DecoratedPotBlock.playerWillDestroy: a tool shatters a pot into its four sides; a bare hand or silk touch takes it whole.
+    const std::string& held = tool.isEmpty() ? std::string() : tool.type().name;
+    if (registry_->type(broken).name == "decorated_pot" && enchantmentLevel(tool, "minecraft:silk_touch") == 0 &&
+        (held.ends_with("_sword") || held.ends_with("_pickaxe") || held.ends_with("_axe") || held.ends_with("_shovel") || held.ends_with("_hoe") || held == "trident" || held == "mace")) {
+        popItem("brick", 4, x, y, z);
+        const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+        playWorldSound("block.decorated_pot.shatter", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    } else {
+        collectDrop(broken, x, y, z, tool, !mining_ || mining_->correctForDrops(tool, broken));
+    }
+    // IceBlock.playerDestroy: ice dug without silk touch leaves water, where something is under it to hold it (and not in the Nether).
+    if (registry_->type(broken).name == "ice" && dimension_ != 1 && enchantmentLevel(tool, "minecraft:silk_touch") == 0) {
+        const StateInfo& below = registry_->state(renderer_.level().block(x, y - 1, z));
+        if (below.has(kStateFullCollision) || below.has(kStateOpaqueCube) || below.has(kStateLiquid)) {
+            if (const auto water = registry_->find("water")) setBlock(x, y, z, *water);
+        }
+    }
     // A tool wears by one use (more for some) from a block that was not instant to dig.
     if (!tool.isEmpty() && tool.type().isTool && registry_->state(broken).hardness != 0.0f) damageHeldTool(tool.type().toolDamagePerBlock);
 }
@@ -369,6 +395,9 @@ void GameSession::digSurvival(double dt, bool fresh) {
         if (registry_->isAir(block) || pos[1] <= kMinY) return;
         if (digDelay_ > 0 && !fresh) return;
         digFace_ = target_->face;
+        if (teleportDragonEgg(pos[0], pos[1], pos[2])) return;  // (DragonEggBlock.attack: it is gone before the blow lands)
+        if (registry_->type(block).name == "note_block") playNoteBlock(pos[0], pos[1], pos[2]);  // (NoteBlock.attack)
+        lightRedstoneOre(pos[0], pos[1], pos[2]);
         if (remote_) remote_->sendDig(net::kActionStartDestroy, pos[0], pos[1], pos[2], digFace_);  // (also for a block that goes at once)
         if (perTick(block) >= 1.0f) {
             breakBlockAt(pos[0], pos[1], pos[2], true);
@@ -514,11 +543,12 @@ void GameSession::interact(double dt, bool active) {
         static const char* const kUseItems[] = {"compass", "spyglass", "goat_horn", "firework_rocket", "flint_and_steel", "fire_charge", "ender_eye", "bucket", "water_bucket",
                                                 "lava_bucket", "milk_bucket", "powder_snow_bucket", "shield", "trident", "bow", "crossbow", "fishing_rod", "lead", "brush",
                                                 "shears", "honey_bottle", "saddle", "name_tag", "bone", "item_frame", "glow_item_frame", "painting", "armor_stand",
-                                                "end_crystal", "egg", "snowball", "ender_pearl", "experience_bottle", "wind_charge", "minecart", "oak_boat", "splash_potion",
+                                                "end_crystal", "egg", "brown_egg", "blue_egg", "snowball", "ender_pearl", "experience_bottle", "wind_charge", "minecart", "oak_boat", "splash_potion",
                                                 "lingering_potion", "glass_bottle", "honeycomb", "bone_meal"};
         for (const char* name : kUseItems) if (mainName == name) mainUse = true;
         if (mainName.ends_with("_boat") || mainName.ends_with("_raft") || mainName.ends_with("_minecart") || mainName.ends_with("_bucket") || mainName.ends_with("_shovel") ||
             mainName.ends_with("_hoe") || mainName.ends_with("_spear")) mainUse = true;
+        if (mainName == "bundle" || mainName.ends_with("_bundle")) mainUse = true;
         if (mainName.ends_with("_sword") || mainName.ends_with("_pickaxe") || mainName == "mace") mainUse = false;
         if (mainName.ends_with("_axe")) {  // the axe strips only a log, wood, stem or hyphae; elsewhere the offhand may act
             mainUse = false;
@@ -627,14 +657,20 @@ void GameSession::interact(double dt, bool active) {
         }
     }
     if (info_.gameType >= 2) return;
-    if (!remote_ && use && placeCooldown_ <= 0.0 && !ridingLocalBoat() && !ridingLocalMinecart()) {
+    if (!remote_ && use && placeCooldown_ <= 0.0 && ridingMobId_ >= 0 && boostMount(useOffHand)) {  // (the stick in the hand urges the mount on)
+        placeCooldown_ = kPlaceDelay;
+        swingArm(useOffHand);
+        return;
+    }
+    if (!remote_ && use && placeCooldown_ <= 0.0 && !ridingLocalBoat() && !ridingLocalMinecart() && ridingMobId_ < 0) {
         // Mob.interact: a villager under the crosshair, nearer than the block behind it, opens its trades (Villager.mobInteract). Its own box is
         // what the line has to meet, so a click on the chest behind it is still the chest's.
         if (mobSim_ && !mobSim_->mobs().empty()) {
             const double villagerReach = target_ ? std::min(entityReach, target_->distance) : entityReach;
             const int id = mobSim_->pick(eye, look, villagerReach);
             const Mob* hit = id >= 0 ? mobSim_->find(id) : nullptr;
-            if (hit != nullptr && hit->species != nullptr && std::string(hit->species->id) == "villager" && interactVillager(id)) {
+            if (hit != nullptr && hit->species != nullptr && std::string(hit->species->id) == "villager" &&
+                (useOffHand ? inventory_.offhand() : inventory_.selectedItem()).type().name != "name_tag" && interactVillager(id)) {
                 placeCooldown_ = kPlaceDelay;
                 swingArm(useOffHand);
                 return;
@@ -829,7 +865,9 @@ void GameSession::interact(double dt, bool active) {
             placeCooldown_ = kPlaceDelay;
             return;
         }
-        if ((useStack.type().name == "written_book" || useStack.type().name == "writable_book") && openBook(useOffHand ? Inventory::kOffhand : inventory_.selected)) {
+        if ((useStack.type().name == "written_book" || useStack.type().name == "writable_book") &&
+            !(target_ && !player_.sneaking && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "chiseled_bookshelf")) &&
+            openBook(useOffHand ? Inventory::kOffhand : inventory_.selected)) {
             swingArm(useOffHand);
             placeCooldown_ = kPlaceDelay;
             return;
@@ -854,6 +892,18 @@ void GameSession::interact(double dt, bool active) {
                 return;
             }
         }
+        // BrushItem.useOn: a brush held against a suspicious block brushes it.
+        if (!usingItem_ && useStack.type().name == "brush" && brushable()) {
+            startUsingItem(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
+        // BundleItem.use: holding the key throws out what the bundle holds, a stack at a time.
+        if (!usingItem_ && bundle::isBundle(useStack) && !useStack.contents.empty()) {
+            startUsingItem(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
         // ThrowableItemProjectile.use: a snowball, an egg, an ender pearl or a wind charge is thrown out of the eye.
         if (!usingItem_ && throwThrowable(useStack, useOffHand)) {
             placeCooldown_ = kPlaceDelay;
@@ -861,7 +911,7 @@ void GameSession::interact(double dt, bool active) {
             return;
         }
         // Food, a potion, milk ...: using it starts (a block item, a carrot say, is put down first when there is a place for it).
-        if (!usingItem_ && useStack.type().consumable && (!target_ || useStack.type().blockIndex < 0) && canConsume(useStack)) {
+        if (!usingItem_ && useStack.type().consumable && (!target_ || useStack.type().blockIndex < 0) && canConsume(useStack) && !blockTakesFood(useStack)) {
             startUsingItem(useOffHand);
             placeCooldown_ = kPlaceDelay;
             return;
@@ -888,11 +938,12 @@ void GameSession::interact(double dt, bool active) {
         // FireworkRocketItem.use: a rocket used in the air while gliding goes off attached to the player and pushes the glide along for about a second (10 ticks of the flight duration
         // of 1, and up to 11 more by chance); it is used up (not in creative).
         if (useStack.type().name == "firework_rocket" && player_.fallFlying) {
+            const int boost = rocketLifeTicks(useStack);  // (longer with more gunpowder; asked before the stack shrinks)
             if (!creative()) {
                 useStack.shrink(1);
                 if (useStack.isEmpty()) useStack = ItemStack();
             }
-            player_.rocketBoostTicks = 10 + static_cast<int>(randomFloat() * 6.0f) + static_cast<int>(randomFloat() * 7.0f);
+            player_.rocketBoostTicks = boost;
             placeCooldown_ = kPlaceDelay;
             playWorldSound("entity.firework_rocket.launch", SoundSource::Ambient, 3.0f, 1.0f);
             swingArm(useOffHand);
@@ -900,9 +951,16 @@ void GameSession::interact(double dt, bool active) {
         }
         // GoatHornItem.use: play the horn and wait its seven seconds.
         const std::string& hornName = useStack.type().name;
-        if (hornName == "goat_horn") {
-            playWorldSound("item.goat_horn.sound.0", SoundSource::Players, 1.0f, 1.0f);
-            placeCooldown_ = 7.0;
+        if (hornName == "goat_horn" && !coolingDown(hornName)) {
+            // The horn's instrument component says which of the eight calls it has (Instruments, in their sound order); ponder by default.
+            static constexpr const char* kCalls[8] = {"ponder", "sing", "seek", "feel", "admire", "call", "yearn", "dream"};
+            int call = 0;
+            for (int i = 1; i < 8; ++i) {
+                if (useStack.components.find(std::string(kCalls[i]) + "_goat_horn") != std::string::npos) call = i;
+            }
+            playWorldSound("item.goat_horn.sound." + std::to_string(call), SoundSource::Players, 1.0f, 1.0f);
+            startCooldown(hornName, 140);  // (InstrumentItem: the instrument's use_duration, seven seconds)
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }
@@ -920,7 +978,13 @@ void GameSession::interact(double dt, bool active) {
         const std::string& bucketName = useStack.type().name;
         const bool bucketItem = bucketName == "bucket" || bucketName == "water_bucket" || bucketName == "lava_bucket" || bucketName == "powder_snow_bucket" ||
                                 !fishSpeciesOfBucket(bucketName).empty();
-        if (bucketItem && useBucket(eye, look, useOffHand)) {
+        // (a dyed item or a coloured shulker box is washed in a water cauldron)
+        const bool washable = bucketName.ends_with("_shulker_box") || useStack.components.find("dyed_color") != std::string::npos;
+        if ((bucketItem && useBucket(eye, look, useOffHand)) || (washable && useCauldron(eye, look, useOffHand))) {
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
+        if (placeOnWater(useStack, eye, look, useOffHand)) {
             placeCooldown_ = kPlaceDelay;
             return;
         }
@@ -935,6 +999,12 @@ void GameSession::interact(double dt, bool active) {
     // morning (the sleeping pose and the fade are not drawn).
     if (target_ && !remote_ && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "_bed") &&
         !(player_.sneaking && !useStack.isEmpty())) {
+        if (dimension_ != 0) {
+            explodeBed(target_->x, target_->y, target_->z);
+            swingArm(useOffHand);
+            placeCooldown_ = kPlaceDelay;
+            return;
+        }
         const long long t = ((dayTime() % 24000) + 24000) % 24000;
         if (t >= 12542 && t < 23460) {
             beginSleep(target_->x, target_->y, target_->z);
@@ -973,19 +1043,12 @@ void GameSession::interact(double dt, bool active) {
                 int note = std::atoi(noteStr.c_str());
                 note = (note + 1) % 25;
                 setBlock(target_->x, target_->y, target_->z, registry_->with(clicked, "note", std::to_string(note)));
-                const float pitch = static_cast<float>(std::pow(2.0, (note - 12.0) / 12.0));
-                const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
-                playWorldSound("block.note_block.harp", SoundSource::Blocks, 1.0f, pitch, &where);
-                particles_.spawnNamed("note", target_->x + 0.5, target_->y + 1.2, target_->z + 0.5, note / 24.0, 0.0, 0.0);
+                playNoteBlock(target_->x, target_->y, target_->z);
                 swingArm(useOffHand);
                 return;
             }
-            // A jukebox: right-click inserts or ejects a record and plays or stops the music.
-            if (isBlockNamed(clicked, "jukebox")) {
-                const bool hasRecord = registry_->get(clicked, "has_record") == "true";
-                setBlock(target_->x, target_->y, target_->z, registry_->with(clicked, "has_record", hasRecord ? "false" : "true"));
-                const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
-                playWorldSound(hasRecord ? "block.jukebox.stop" : "block.jukebox.play", SoundSource::Blocks, 1.0f, 1.0f, &where);
+            // A jukebox: a disc goes in, or the one that is in comes out.
+            if (!remote_ && useJukebox(useStack, target_->x, target_->y, target_->z)) {
                 swingArm(useOffHand);
                 return;
             }
@@ -1070,32 +1133,71 @@ void GameSession::interact(double dt, bool active) {
         if (!useStack.isEmpty()) {
             const std::string& clickedWith = useStack.type().name;  // (a name of its own: two others are already in scope)
             if ((clickedWith == "flint_and_steel" || clickedWith == "fire_charge") && useFireStarter(clickedWith, *target_)) return;
-        }
-        // SlabBlock.canBeReplaced: a slab put on the open side of a half slab of the same kind makes the double slab.
-        if (!useStack.isEmpty() && useStack.type().blockIndex >= 0) {
-            const Block under = renderer_.level().block(target_->x, target_->y, target_->z);
-            const int heldIndex = useStack.type().blockIndex;
-            if (registry_->state(under).block == heldIndex && registry_->get(under, "type").size() > 0 && registry_->type(heldIndex).name.size() > 5 &&
-                registry_->type(heldIndex).name.compare(registry_->type(heldIndex).name.size() - 5, 5, "_slab") == 0) {
-                const std::string_view half = registry_->get(under, "type");
-                if ((half == "bottom" && target_->face == kUp) || (half == "top" && target_->face == kDown)) {
-                    setBlock(target_->x, target_->y, target_->z, registry_->with(under, "type", "double"));
-                    const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
-                    const BlockType& slab = registry_->type(under);
-                    playBlockSound(under, "place", breakOrPlaceMix(slab.soundVolume, slab.soundPitch), SoundSource::Blocks, &where);
-                    swingArm(useOffHand);
-                    if (!creative() && !remote_) {  // (on a server the new count comes from it)
-                        useStack.shrink(1);
-                        if (useStack.isEmpty()) useStack = ItemStack();
-                    }
-                    return;
+            // FireworkRocketItem.useOn: a rocket used on a block goes off from the face that was clicked.
+            if (clickedWith == "firework_rocket" && !remote_) {
+                static constexpr double kOut[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+                const int face = target_->face >= 0 && target_->face < 6 ? target_->face : 2;
+                const std::array<double, 3> from = {eye[0] + look[0] * target_->distance + kOut[face][0] * 0.15,
+                                                    eye[1] + look[1] * target_->distance + kOut[face][1] * 0.15,
+                                                    eye[2] + look[2] * target_->distance + kOut[face][2] * 0.15};
+                launchRocket(useStack, from, {(randomFloat() - 0.5f) * 0.005, 0.05, (randomFloat() - 0.5f) * 0.005}, false);
+                swingArm(useOffHand);
+                if (!creative()) {
+                    useStack.shrink(1);
+                    if (useStack.isEmpty()) useStack = ItemStack();
                 }
+                return;
+            }
+        }
+        // Block.canBeReplaced by more of itself: a slab's other half, snow layers, candles, sea pickles, turtle eggs, petals. The clicked
+        // block is asked first, then whatever stands beside the clicked face.
+        if (!useStack.isEmpty() && useStack.type().blockIndex >= 0) {
+            const int heldIndex = useStack.type().blockIndex;
+            const double cursorY = eye[1] + look[1] * target_->distance - target_->y;
+            std::array<int, 3> at{target_->x, target_->y, target_->z};
+            auto more = stackedBlock(*registry_, renderer_.level().block(at[0], at[1], at[2]), heldIndex, {target_->face, cursorY, true, player_.sneaking});
+            if (!more) {
+                at = target_->placePosition();
+                if (at[1] >= kMinY && at[1] < kMaxY) {
+                    more = stackedBlock(*registry_, renderer_.level().block(at[0], at[1], at[2]), heldIndex, {target_->face, cursorY, false, player_.sneaking});
+                }
+            }
+            if (more) {
+                setBlock(at[0], at[1], at[2], *more);
+                const std::array<double, 3> where = {at[0] + 0.5, at[1] + 0.5, at[2] + 0.5};
+                const BlockType& stacked = registry_->type(*more);
+                playBlockSound(*more, "place", breakOrPlaceMix(stacked.soundVolume, stacked.soundPitch), SoundSource::Blocks, &where);
+                swingArm(useOffHand);
+                if (!creative() && !remote_) {  // (on a server the new count comes from it)
+                    useStack.shrink(1);
+                    if (useStack.isEmpty()) useStack = ItemStack();
+                }
+                return;
             }
         }
         // BlockPlaceContext: aiming at a block that can be replaced (grass, ferns, dead bushes, snow, water ...) puts the new block in ITS place; any other
         // block gets the new one next to the face that was hit (a flower, a torch, a slab: beside or on top of it).
         const bool replaceClicked = registry_->state(renderer_.level().block(target_->x, target_->y, target_->z)).has(kStateReplaceable);
-        const auto place = replaceClicked ? std::array<int, 3>{target_->x, target_->y, target_->z} : target_->placePosition();
+        auto place = replaceClicked ? std::array<int, 3>{target_->x, target_->y, target_->z} : target_->placePosition();
+        const bool scaffolding = !useStack.isEmpty() && useStack.type().name == "scaffolding";
+        if (scaffolding && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "scaffolding")) {
+            // ScaffoldingBlockItem.updatePlacementContext: scaffolding on scaffolding runs on along it, up (from the top: ahead).
+            std::array<int, 3> step{0, 1, 0};
+            if (player_.sneaking) {
+                const auto next = target_->placePosition();
+                step = {next[0] - target_->x, next[1] - target_->y, next[2] - target_->z};
+            } else if (target_->face == kUp) {
+                const float turn = player_.yaw * 3.14159265f / 180.0f;
+                const float lookX = -std::sin(turn), lookZ = std::cos(turn);
+                if (std::abs(lookX) > std::abs(lookZ)) step = {lookX > 0.0f ? 1 : -1, 0, 0};
+                else step = {0, 0, lookZ > 0.0f ? 1 : -1};
+            }
+            place = {target_->x + step[0], target_->y + step[1], target_->z + step[2]};
+            for (int run = 0; run < 7 && place[1] < kMaxY && isBlockNamed(renderer_.level().block(place[0], place[1], place[2]), "scaffolding");) {
+                for (int i = 0; i < 3; ++i) place[static_cast<std::size_t>(i)] += step[static_cast<std::size_t>(i)];
+                if (step[1] == 0) ++run;
+            }
+        }
         const Block there = renderer_.level().block(place[0], place[1], place[2]);
         const bool inWorld = place[1] >= kMinY && place[1] < kMaxY;
         // Not into the player's own body (whatever the pose).
@@ -1107,9 +1209,18 @@ void GameSession::interact(double dt, bool active) {
         // that can be put there.
         const auto placeFrom = [&](ItemStack& placing, bool offhand) -> bool {
             const int heldBlock = placing.isEmpty() ? -1 : placing.type().blockIndex;
-            if (heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || insidePlayer) return false;
+            if (heldBlock < 0 || !inWorld || !registry_->state(there).has(kStateReplaceable) || (insidePlayer && !scaffolding)) return false;
             const std::array<double, 3> cursor = {eye[0] + look[0] * target_->distance - target_->x, eye[1] + look[1] * target_->distance - target_->y, eye[2] + look[2] * target_->distance - target_->z};
             Block placed = blockStateForPlacement({*registry_, heldBlock, *target_, player_.yaw, player_.pitch, player_.sneaking, cursor});
+            // SimpleWaterloggedBlock.getStateForPlacement: put into a water source, the block holds the water (a slab, stairs, a fence, a chest ...).
+            const bool intoSource = registry_->type(there).name == "water" && registry_->state(there).fluidLevel == 0;
+            if (!registry_->get(placed, "waterlogged").empty()) {
+                // (sea pickles, corals and conduits are waterlogged by default: on dry land they must not bring water with them)
+                placed = registry_->with(placed, "waterlogged", intoSource ? "true" : "false");
+                if (intoSource && !registry_->get(placed, "lit").empty()) placed = registry_->with(placed, "lit", "false");  // (CampfireBlock: the water has it out)
+            }
+            // KelpBlock and SeagrassBlock.getStateForPlacement: only into a source of water.
+            if ((registry_->type(placed).name == "kelp" || registry_->type(placed).name == "seagrass") && !intoSource) return false;
             // BlockItem.canPlace: a plant needs its soil, and a tall one (DoubleHighBlockItem) the cell above free as well.
             const BlockSupport::Reader at = [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); };
             const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
@@ -1120,6 +1231,15 @@ void GameSession::interact(double dt, bool active) {
             }
             // A wall torch with nothing sturdy to hang on (a click on the side of a flower, say) falls back to the standing torch, as StandingAndWallBlockItem does.
             if (support_ && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light) && registry_->defaultState(heldBlock) != placed) placed = registry_->defaultState(heldBlock);
+            if (!registry_->get(placed, "hinge").empty()) placed = doorHingedByNeighbours(*registry_, placed, place[0], place[1], place[2], at);
+            if (support_ && registry_->type(placed).name == "scaffolding") {
+                placed = support_->scaffoldingShaped(placed, place[0], place[1], place[2], at);
+                if (registry_->get(placed, "distance") == "7") return false;  // (nothing to stand it on)
+            }
+            // LanternBlock.getStateForPlacement: with nothing to stand on, it hangs from what is above.
+            if (support_ && registry_->get(placed, "hanging") == "false" && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light)) {
+                placed = registry_->with(placed, "hanging", "true");
+            }
             const bool tall = support_ && support_->isLowerHalf(placed);
             const bool roomAbove = !tall || (place[1] + 1 < kMaxY && registry_->state(at(place[0], place[1] + 1, place[2])).has(kStateReplaceable));
             const bool stands = !support_ || support_->canSurvive(placed, place[0], place[1], place[2], at, &light);
@@ -1144,6 +1264,27 @@ void GameSession::interact(double dt, bool active) {
             }
             if (bed) renderer_.setBlock(bedHead[0], bedHead[1], bedHead[2], registry_->with(placed, "part", "head"));  // (before the foot, so it finds it)
             setBlock(place[0], place[1], place[2], placed);
+            if (!remote_ && mobSim_ && difficulty_ > 0 && registry_->type(placed).name.starts_with("wither_skeleton")) {  // (a skull may complete a wither)
+                WitherPattern pattern;
+                if (findWitherPattern(renderer_.level(), place[0], place[1], place[2], pattern)) {
+                    for (const std::array<int, 3>& cell : pattern.cells) setBlock(cell[0], cell[1], cell[2], Block::Air);
+                    if (Mob* wither = mobSim_->spawn("wither", pattern.x, pattern.y, pattern.z, true); wither != nullptr) {
+                        wither->yaw = wither->yawo = pattern.yaw;
+                        wither->stateTicks = 220;  // (WitherBoss.makeInvulnerable)
+                        wither->health = wither->healthValue() / 3.0f;
+                    }
+                }
+            }
+            if (const std::string& head = registry_->type(placed).name; !remote_ && mobSim_ && (head == "carved_pumpkin" || head == "jack_o_lantern")) {
+                GolemPattern golem;
+                if (findGolemPattern(renderer_.level(), place[0], place[1], place[2], golem)) {
+                    for (int i = 0; i < golem.count; ++i) {
+                        const std::array<int, 3>& cell = golem.cells[static_cast<std::size_t>(i)];
+                        setBlock(cell[0], cell[1], cell[2], Block::Air);
+                    }
+                    if (Mob* made = mobSim_->spawn(golem.species, golem.x, golem.y, golem.z, true); made != nullptr) made->playerCreated = true;
+                }
+            }
             if (!remote_ && isRail(*registry_, placed)) {
                 connectRail(*registry_, place[0], place[1], place[2], at, [this](int bx, int by, int bz, Block b) { setBlock(bx, by, bz, b); },
                             redstone_ && redstone_->hasNeighborSignal(place[0], place[1], place[2]), true);
@@ -1156,6 +1297,11 @@ void GameSession::interact(double dt, bool active) {
                 const std::array<double, 3> where = {place[0] + 0.5, place[1] + 0.5, place[2] + 0.5};
                 const BlockType& type = registry_->type(placed);
                 playBlockSound(placed, "place", breakOrPlaceMix(type.soundVolume, type.soundPitch), SoundSource::Blocks, &where);
+            }
+            // (a shulker box put down has what it was carrying)
+            if (!remote_ && !placing.contents.empty() && registry_->type(placed).name.ends_with("shulker_box")) {
+                BlockStorage& box = storages_.ensure({place[0], place[1], place[2]}, StorageKind::Shulker);
+                for (int i = 0; i < box.items.size() && i < static_cast<int>(placing.contents.size()); ++i) box.items.item(i) = placing.contents[static_cast<std::size_t>(i)];
             }
             if (!creative() && !remote_) {
                 placing.shrink(1);

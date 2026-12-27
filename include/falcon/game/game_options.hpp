@@ -135,7 +135,6 @@ struct GameOptions {
     double entityDistanceScaling = 1.0;   // 0.5..5.0 in steps of 0.25
     int cloudRange = 128;                 // "Cloud Distance"
     bool cutoutLeaves = true;             // "See-Through Leaves"
-    bool mergeVariants = false;           // "Merge Block Variants" (Falcon's own; no preset sets it)
     bool limitPlantDistance = false;      // "Limit Plant Distance" (Falcon's own; no preset sets it)
     int plantDistance = 8;                // "Plant Distance" in chunks, never more than the render distance counts
     bool improvedTransparency = false;

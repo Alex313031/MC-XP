@@ -294,6 +294,10 @@ void Uniform2i(GLint location, GLint x, GLint y) {
     const float v[2] = {static_cast<float>(x), static_cast<float>(y)};
     if (GlProgram* p = programPtr(gls().program)) writeUniform(*p, location, v, 2);
 }
+void Uniform3i(GLint location, GLint x, GLint y, GLint z) {
+    const float v[3] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+    if (GlProgram* p = programPtr(gls().program)) writeUniform(*p, location, v, 3);
+}
 
 void Uniform1f(GLint location, GLfloat x) {
     if (GlProgram* p = programPtr(gls().program)) writeUniform(*p, location, &x, 1);

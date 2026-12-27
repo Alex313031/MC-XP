@@ -6,6 +6,7 @@
 #include "falcon/util/log.hpp"
 
 #include "entity_draw.hpp"
+#include "mob_anim.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -64,6 +65,16 @@ constexpr MobSpec kMobs[] = {
     {"sheep", "sheep", "sheep/sheep", 'q', 1.0f, 0.9f, 1.3f},
     {"wolf", "wolf", "wolf/wolf", 'q', 1.0f, 0.6f, 0.85f},
     {"horse", "horse", "horse/horse_brown", 'q', 1.0f, 1.3964844f, 1.6f},
+    {"skeleton_horse", "skeleton_horse", "horse/horse_skeleton", 'q', 1.0f, 1.3964844f, 1.6f},
+    {"zombie_horse", "zombie_horse", "horse/horse_zombie", 'q', 1.0f, 1.3964844f, 1.6f},
+    {"ravager", "ravager", "illager/ravager", 'q', 1.0f, 1.95f, 2.2f},
+    {"zoglin", "zoglin", "hoglin/zoglin", 'q', 1.0f, 1.3964844f, 1.4f},
+    {"camel", "camel", "camel/camel", 'q', 1.0f, 1.7f, 2.375f},
+    {"armadillo", "armadillo", "armadillo/armadillo", 'q', 1.0f, 0.7f, 0.65f},
+    {"sniffer", "sniffer", "sniffer/sniffer", 's', 1.0f, 1.9f, 1.75f},
+    {"allay", "allay", "allay/allay", 's', 1.0f, 0.35f, 0.6f},
+    {"breeze", "breeze", "breeze/breeze", 's', 1.0f, 0.6f, 1.77f},
+    {"creaking", "creaking", "creaking/creaking", 'b', 1.0f, 0.9f, 2.7f},
     {"donkey", "donkey", "horse/donkey", 'q', 1.0f, 1.3964844f, 1.5f},
     {"mule", "mule", "horse/mule", 'q', 1.0f, 1.3964844f, 1.6f},
     {"goat", "goat", "goat/goat", 'q', 1.0f, 0.9f, 1.3f},
@@ -88,8 +99,21 @@ constexpr MobSpec kMobs[] = {
     {"snow_golem", "snow_golem", "snow_golem/snow_golem", 's', 1.0f, 0.7f, 1.9f},
     {"silverfish", "silverfish", "silverfish/silverfish", 's', 1.0f, 0.4f, 0.3f},
     {"endermite", "endermite", "endermite/endermite", 's', 1.0f, 0.4f, 0.3f},
-    {"slime", "slime", "slime/slime", 's', 1.0f, 2.04f, 2.04f},
+    {"slime", "slime", "slime/slime", 's', 1.0f, 0.52f, 0.52f},  // (the smallest: a bigger one is drawn and boxed by its size)
+    {"magma_cube", "magma_cube", "slime/magmacube", 's', 1.0f, 0.52f, 0.52f},
     {"squid", "squid", "squid/squid", 's', 1.0f, 0.8f, 0.8f},
+    {"glow_squid", "glow_squid", "squid/glow_squid", 's', 1.0f, 0.8f, 0.8f},
+    {"dolphin", "dolphin", "dolphin/dolphin", 's', 1.0f, 0.9f, 0.6f},
+    {"tadpole", "tadpole", "tadpole/tadpole", 's', 1.0f, 0.4f, 0.3f},
+    {"axolotl", "axolotl", "axolotl/axolotl_lucy", 's', 1.0f, 0.75f, 0.42f},
+    {"frog", "frog", "frog/frog_temperate", 's', 1.0f, 0.5f, 0.5f},
+    {"wither", "wither", "wither/wither", 's', 1.0f, 0.9f, 3.5f},
+    {"wither_skull", "wither_skull", "wither/wither", 'A', 1.0f, 0.3125f, 0.3125f},
+    {"vex", "vex", "illager/vex", 's', 1.0f, 0.4f, 0.8f},
+    {"shulker", "shulker", "shulker/shulker", 's', 1.0f, 1.0f, 1.0f},
+    {"shulker_bullet", "shulker_bullet", "shulker/spark", 'A', 1.0f, 0.3125f, 0.3125f},
+    {"guardian", "guardian", "guardian/guardian", 's', 1.0f, 0.85f, 0.85f},
+    {"elder_guardian", "elder_guardian", "guardian/guardian_elder", 's', 1.0f, 1.9975f, 1.9975f},
     {"turtle", "turtle", "turtle/turtle", 's', 1.0f, 1.2f, 0.4f},
     {"parrot", "parrot", "parrot/parrot_red_blue", 's', 1.0f, 0.5f, 0.9f},
     {"bee", "bee", "bee/bee", 's', 1.0f, 0.7f, 0.6f},
@@ -139,6 +163,18 @@ const MobSpec* specOf(const std::string& type) {
     return nullptr;
 }
 
+// The pictures of the types that come in several looks.
+std::string variantPicture(const std::string& type, int variant, const char* usual) {
+    if (type == "axolotl") {
+        static const char* const kColours[5] = {"lucy", "wild", "gold", "cyan", "blue"};
+        return std::string("axolotl/axolotl_") + kColours[std::clamp(variant, 0, 4)];
+    }
+    if (type == "wither" && variant == 1) return "wither/wither_invulnerable";
+    if (type == "vex" && variant == 1) return "illager/vex_charging";
+    if (type == "frog") return variant == 1 ? "frog/frog_warm" : variant == 2 ? "frog/frog_cold" : usual;
+    return usual;
+}
+
 // A layer of a model (a sheep's fleece) follows the limbs of the body: every part takes the pose of the part of the same name.
 void copyPose(EntityPart& dst, EntityPart& whole) {
     for (EntityPart& part : dst.children) {
@@ -147,6 +183,7 @@ void copyPose(EntityPart& dst, EntityPart& whole) {
             part.rotation = src->rotation;
             part.scale = src->scale;
         }
+        copyPose(part, whole);  // (a horse's head turns inside its head_parts)
     }
 }
 
@@ -317,11 +354,25 @@ const Texture2D* MobRenderer::armorTexture(const std::string& layer, const std::
     return it->second.get();
 }
 
+const Texture2D* MobRenderer::entityPicture(const std::string& path, bool baby) {
+    const std::string key = "entity/" + path + (baby ? "_baby" : "");
+    auto it = armorTextures_.find(key);
+    if (it == armorTextures_.end()) {
+        std::unique_ptr<Texture2D> texture;
+        if (resources_ != nullptr) {
+            const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/" + key + ".png"));
+            if (const auto image = bytes ? decodePng(*bytes) : std::nullopt) texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
+        }
+        it = armorTextures_.emplace(key, std::move(texture)).first;
+    }
+    return it->second.get();
+}
+
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
 // model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
 // is drawn at half the size.
-MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
-    const std::string key = baby ? type + "#baby" : type;
+MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int variant) {
+    const std::string key = (baby ? type + "#baby" : type) + (variant != 0 ? "#" + std::to_string(variant) : std::string());
     const auto found = loaded_.find(key);
     if (found != loaded_.end()) return found->second;
     Loaded& entry = loaded_[key];
@@ -336,9 +387,10 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
     if (baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
     if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
+    const std::string picture = variantPicture(type, variant, spec->texture);
     std::optional<Image> image;
-    if (baby) image = readPicture(std::string("textures/entity/") + spec->texture + "_baby.png");
-    if (!image) image = readPicture(std::string("textures/entity/") + spec->texture + ".png");
+    if (baby) image = readPicture("textures/entity/" + picture + "_baby.png");
+    if (!image) image = readPicture("textures/entity/" + picture + ".png");
     if (!image || image->empty()) return entry;
     entry.model = std::move(*model);
     entry.texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
@@ -352,6 +404,14 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
         const std::string tamePath = std::string("textures/entity/wolf/wolf_tame") + (baby ? "_baby" : "") + ".png";
         if (auto tameImage = readPicture(tamePath); tameImage && !tameImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*tameImage, FilterMode::Nearest);
     }
+    if (type == "strider") {  // StriderRenderer.getTextureLocation: the cold one
+        const std::string coldPath = std::string("textures/entity/strider/strider_cold") + (baby ? "_baby" : "") + ".png";
+        if (auto coldImage = readPicture(coldPath); coldImage && !coldImage->empty()) entry.tameTexture = std::make_unique<Texture2D>(*coldImage, FilterMode::Nearest);
+    }
+    if (type == "wolf" || type == "cat") {  // WolfCollarLayer, CatCollarLayer
+        const std::string collarPath = "textures/entity/" + type + "/" + type + "_collar" + (baby ? "_baby" : "") + ".png";
+        if (auto image2 = readPicture(collarPath); image2 && !image2->empty()) entry.collarTexture = std::make_unique<Texture2D>(*image2, FilterMode::Nearest);
+    }
     if (type == "sheep") {  // the fleece: a second model with its own (grey) picture, which is coloured by the sheep's dye
         std::string woolError;
         const std::string woolPicture = baby ? "textures/entity/sheep/sheep_wool_baby.png" : "textures/entity/sheep/sheep_wool.png";
@@ -361,13 +421,35 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
             entry.woolTexture = std::make_unique<Texture2D>(*woolImage, FilterMode::Nearest);
         }
     }
+    if (!baby && (type == "horse" || type == "donkey" || type == "mule" || type == "pig" || type == "strider")) {  // SimpleEquipmentLayer: the saddle
+        std::string saddleError;
+        const auto saddleImage = readPicture("textures/entity/equipment/" + type + "_saddle/saddle.png");
+        if (auto saddle = loadEntityModel(dataDir_, "minecraft:" + type + "#saddle", saddleError); saddle && saddleImage && !saddleImage->empty()) {
+            entry.saddle = std::move(*saddle);
+            entry.saddleTexture = std::make_unique<Texture2D>(*saddleImage, FilterMode::Nearest);
+        }
+    }
+    if (type == "breeze") {  // the whirl under it is a second model with its own picture (BreezeWindLayer)
+        std::string windError;
+        auto wind = loadEntityModel(dataDir_, "minecraft:breeze#wind", windError);
+        const auto windImage = readPicture("textures/entity/breeze/breeze_wind.png");
+        if (wind && windImage && !windImage->empty()) {
+            std::erase_if(wind->children, [](const EntityPart& part) { return part.name != "wind_body"; });
+            entry.outer = std::move(*wind);
+            entry.outerTexture = std::make_unique<Texture2D>(*windImage, FilterMode::Nearest);
+        }
+    }
+    if (type == "slime") {  // the see-through shell round the little one (SlimeOuterLayer)
+        std::string outerError;
+        if (auto outer = loadEntityModel(dataDir_, "minecraft:slime#outer", outerError)) entry.outer = std::move(*outer);
+    }
     entry.ok = true;
     return entry;
 }
 
 void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
                          const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, MobHands* hands) {
-    Loaded& loaded = load(type, pose.baby);
+    Loaded& loaded = load(type, pose.baby, pose.variant);
     if (!loaded.ok) return;
     EntityPart model = loaded.kind == 'S' && (pose.standFlags & 1) != 0 && loaded.small ? *loaded.small : loaded.model;  // posed on a copy
     if (loaded.kind == 'S') {  // ArmorStandModel.setupAnim: every part turned as the pose says; the sticks follow the body; arms and the base plate only when the flags say so
@@ -471,6 +553,7 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             }
         }
     }
+    animateMobModel(type, model, pose);
     // (a baby is drawn at half its species' size: AgeableMob's scale, which the game applies to the whole model, the 1.501 drop included)
     const double k = static_cast<double>(loaded.scale) * static_cast<double>(pose.scale);
     Xf entity;
@@ -535,7 +618,8 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
     const auto bindShader = [&] {
         shader_.use();
         gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
-        gl::Uniform3f(uLight_, pose.light[0], pose.light[1], pose.light[2]);
+        const bool glows = type == "glow_squid";  // (GlowSquidRenderer lights it by itself)
+        gl::Uniform3f(uLight_, glows ? 1.0f : pose.light[0], glows ? 1.0f : pose.light[1], glows ? 1.0f : pose.light[2]);
         gl::Uniform1i(uSkin_, 0);
         if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
         if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, fogRange[0], fogRange[1]);
@@ -556,8 +640,16 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
     };
     // A tamed wolf wears the tame picture of its variant rather than the wild one.
-    const Texture2D& skin = pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
+    const Texture2D* coat = pose.coat.empty() ? nullptr : entityPicture(pose.coat, pose.baby);
+    const Texture2D& skin = coat != nullptr ? *coat : pose.tamed && loaded.tameTexture ? *loaded.tameTexture : *loaded.texture;
     draw(vertices, skin, 1.0f, 1.0f, 1.0f);
+    if (!pose.markings.empty()) {  // HorseMarkingLayer
+        if (const Texture2D* markings = entityPicture(pose.markings, pose.baby)) draw(vertices, *markings, 1.0f, 1.0f, 1.0f);
+    }
+    if (pose.tamed && loaded.collarTexture) {  // the same model again with the collar's picture, in its dye
+        draw(vertices, *loaded.collarTexture, static_cast<float>((pose.collarColor >> 16) & 0xFFu) / 255.0f, static_cast<float>((pose.collarColor >> 8) & 0xFFu) / 255.0f,
+             static_cast<float>(pose.collarColor & 0xFFu) / 255.0f);
+    }
     // What it wears (HumanoidArmorLayer): each piece is the model's own armour layer in the body's pose, drawn with the picture of its material —
     // leather in the game's undyed brown with a plain overlay on top, as the player's is. A type whose model has no such layer simply wears nothing.
     for (std::size_t piece = 0; piece < 4; ++piece) {
@@ -579,6 +671,39 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             if (const Texture2D* overlay = armorTexture(picture, "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
         }
     }
+    if (!pose.bodyArmor.empty() && type == "horse" && !pose.baby) {  // HorseArmorModel, drawn like any armour layer
+        if (!loaded.bodyArmorTried) {
+            loaded.bodyArmorTried = true;
+            std::string error;
+            if (auto layer = loadEntityModel(dataDir_, "minecraft:horse_armor#main", error)) loaded.bodyArmor = std::move(*layer);
+        }
+        const Texture2D* texture = armorTexture("horse_body", pose.bodyArmor);
+        if (loaded.bodyArmor && texture != nullptr) {
+            EntityPart worn = *loaded.bodyArmor;
+            copyPose(worn, model);
+            std::vector<Vertex> list;
+            collect(worn, Xf{}, entity, all, list);
+            const bool leather = pose.bodyArmor == "leather";
+            draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);
+            if (leather) {
+                if (const Texture2D* overlay = armorTexture("horse_body", "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
+            }
+        }
+    }
+    if (pose.saddled && loaded.saddle && loaded.saddleTexture) {
+        EntityPart saddle = *loaded.saddle;
+        copyPose(saddle, model);
+        if (!pose.ridden) {  // EquineSaddleModel: the reins hang only from a rider's hands
+            if (EntityPart* headParts = saddle.find("head_parts")) {
+                headParts->children.erase(std::remove_if(headParts->children.begin(), headParts->children.end(),
+                                                         [](const EntityPart& c) { return c.name == "left_saddle_line" || c.name == "right_saddle_line"; }),
+                                          headParts->children.end());
+            }
+        }
+        std::vector<Vertex> list;
+        collect(saddle, Xf{}, entity, all, list);
+        draw(list, *loaded.saddleTexture, 1.0f, 1.0f, 1.0f);
+    }
     if (loaded.wool && loaded.woolTexture && !pose.sheared) {  // (a shorn sheep has nothing on its back to draw)
         EntityPart fleece = *loaded.wool;
         copyPose(fleece, model);
@@ -589,6 +714,16 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
         const float green = static_cast<float>((pose.woolColor >> 8) & 0xFFu) / 255.0f;
         const float blue = static_cast<float>(pose.woolColor & 0xFFu) / 255.0f;
         draw(list, *loaded.woolTexture, red, green, blue);
+    }
+    if (loaded.outer) {
+        std::vector<Vertex> list;
+        collect(*loaded.outer, Xf{}, entity, all, list);
+        gl::Enable(gl::BLEND);
+        // (the shader writes an opaque alpha, so the shell is mixed by its own colour: what is behind shows through, tinted)
+        gl::BlendFuncSeparate(gl::SRC_COLOR, gl::ONE_MINUS_SRC_COLOR, gl::ONE, gl::ZERO);
+        draw(list, loaded.outerTexture ? *loaded.outerTexture : *loaded.texture, 1.0f, 1.0f, 1.0f);
+        gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
+        gl::Disable(gl::BLEND);
     }
     gl::BindVertexArray(0);
 }

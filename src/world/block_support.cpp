@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/world/block_support.hpp"
 
 #include <nlohmann/json.hpp>
@@ -22,9 +23,15 @@ std::string stripNamespace(std::string name) {
 }
 
 // The blocks of a block tag, following `#minecraft:other_tag` references.
+// data/minecraft/tags/block/<tag>.json, or the same under the tag's own namespace (a data pack's).
+std::filesystem::path tagFile(const std::filesystem::path& minecraftDir, const std::string& tag) {
+    if (tag.find(':') == std::string::npos) return minecraftDir / (tag + ".json");
+    return worldgen::dataFile(minecraftDir.parent_path().parent_path().parent_path(), "tags/block", tag);
+}
+
 void collectTag(const fs::path& tagDir, const BlockRegistry& registry, const std::string& tag, std::vector<std::uint8_t>& out, std::set<std::string>& seen) {
     if (!seen.insert(tag).second) return;
-    std::ifstream in(tagDir / (tag + ".json"));
+    std::ifstream in(tagFile(tagDir, tag));
     if (!in) return;
     json doc = json::parse(in, nullptr, /*allow_exceptions=*/false);
     if (!doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return;
@@ -47,6 +54,9 @@ std::vector<std::uint8_t> tagBlocks(const fs::path& tagDir, const BlockRegistry&
     collectTag(tagDir, registry, tag, out, seen);
     return out;
 }
+
+// Whether the block called `name` is one that rests on or hangs from something, and which way.
+bool nameEnds(const std::string& name, std::string_view suffix) { return name.size() >= suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0; }
 
 // A class chain of block-behaviours.json: has("FlowerBlock") for ["FlowerBlock","VegetationBlock","Block"].
 using HasClass = std::function<bool(const char*)>;
@@ -72,7 +82,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
     out->halfProperty_.assign(n, 0);
     out->partProperty_.assign(n, 0);
     out->torchKind_.assign(n, 0);
-    out->bars_.assign(n, 0);
+    out->joins_.assign(n, Join::None);
     out->snowLayer_.assign(n, 0);
 
     // Every block tag the rules read, loaded once at the end.
@@ -189,6 +199,19 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
             rule = Rule::Tag;
             tag = "supports_vegetation";
         }
+        if (rule == Rule::None) {
+            if (name == "cocoa") rule = Rule::Cocoa;
+            else if (name == "lever" || nameEnds(name, "_button")) rule = Rule::Attached;
+            else if (name == "lantern" || nameEnds(name, "_lantern")) rule = name == "sea_lantern" || name == "jack_o_lantern" ? Rule::None : Rule::Hanging;
+            else if (name == "ladder" || nameEnds(name, "_wall_banner") || (nameEnds(name, "_wall_sign") && !nameEnds(name, "_wall_hanging_sign"))) rule = Rule::Behind;
+            else if (name == "hanging_roots" || name == "spore_blossom" || name == "weeping_vines" || name == "weeping_vines_plant" || name == "cave_vines" ||
+                     name == "cave_vines_plant")
+                rule = Rule::Ceiling;
+            else if (name == "repeater" || name == "comparator" || name == "rail" || nameEnds(name, "_rail") || nameEnds(name, "_pressure_plate") || nameEnds(name, "_carpet") ||
+                     name == "twisting_vines" || name == "twisting_vines_plant" || name == "kelp" || name == "kelp_plant" || (nameEnds(name, "_door") && !nameEnds(name, "_trapdoor")) ||
+                     (nameEnds(name, "_banner") && !nameEnds(name, "_wall_banner")) || (nameEnds(name, "_sign") && !nameEnds(name, "_hanging_sign")))
+                rule = Rule::Floor;
+        }
         out->rule_[i] = rule;
         out->supportTag_[i] = tagIndex(tag);
         if (has("SnowLayerBlock")) out->snowLayer_[i] = 1;
@@ -204,7 +227,23 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
     for (std::size_t i = 0; i < n; ++i) {
         const std::string& blockName = registry.blocks()[i].name;
         if (blockName.size() >= 5 && blockName.compare(blockName.size() - 5, 5, "torch") == 0) out->torchKind_[i] = blockName.find("wall_torch") != std::string::npos ? 2 : 1;
-        if (blockName.find("_bars") != std::string::npos) out->bars_[i] = 1;  // iron and copper bars: their four sides follow what they meet
+        if (blockName.find("_bars") != std::string::npos) out->joins_[i] = Join::Bars;  // iron and copper bars: their four sides follow what they meet
+        if (nameEnds(blockName, "_stairs")) out->joins_[i] = Join::Stairs;
+        if (nameEnds(blockName, "_fence")) out->joins_[i] = Join::Fence;
+        if (nameEnds(blockName, "_fence_gate")) out->joins_[i] = Join::Gate;
+        if (nameEnds(blockName, "_wall")) out->joins_[i] = Join::Wall;
+        if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
+        if (blockName == "bell") out->joins_[i] = Join::Bell;
+        if (blockName == "scaffolding") out->joins_[i] = Join::Scaffolding;
+        if (blockName == "big_dripleaf") out->joins_[i] = Join::Growing;
+        if (blockName == "pointed_dripstone") out->joins_[i] = Join::Dripstone;
+        for (const char* grows : {"kelp", "kelp_plant", "twisting_vines", "twisting_vines_plant", "weeping_vines", "weeping_vines_plant", "cave_vines", "cave_vines_plant"}) {
+            if (blockName == grows) out->joins_[i] = Join::Growing;
+        }
+        if (blockName == "vine" || blockName == "glow_lichen" || blockName == "sculk_vein" || blockName == "resin_clump") out->joins_[i] = Join::Clinging;
+        if (blockName == "water" || blockName == "bubble_column") out->joins_[i] = Join::Water;
+        if (blockName == "campfire" || blockName == "soul_campfire") out->joins_[i] = Join::Campfire;
+        if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
             if (p.name == "part" && std::find(p.values.begin(), p.values.end(), "head") != p.values.end()) out->partProperty_[i] = 1;
@@ -329,6 +368,24 @@ bool BlockSupport::canSurvive(Block block, int x, int y, int z, const Reader& at
             }
             return inTag(tag, belowBlock);
         }
+        case Rule::Floor:
+        case Rule::Ceiling:
+        case Rule::Behind:
+        case Rule::Attached:
+        case Rule::Hanging:
+        case Rule::Cocoa: {
+            const std::string_view facing = registry_->get(block, "facing");
+            const int fx = facing == "east" ? 1 : facing == "west" ? -1 : 0, fz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+            if (rule == Rule::Cocoa) {
+                const std::string& log = registry_->type(at(x + fx, y, z + fz)).name;
+                return log == "jungle_log" || log == "jungle_wood" || log == "stripped_jungle_log" || log == "stripped_jungle_wood";
+            }
+            const std::string_view face = registry_->get(block, "face");
+            const bool below = rule == Rule::Floor || (rule == Rule::Attached && face == "floor") || (rule == Rule::Hanging && registry_->get(block, "hanging") != "true");
+            const bool above = rule == Rule::Ceiling || (rule == Rule::Attached && face == "ceiling") || (rule == Rule::Hanging && !below);
+            const StateInfo& on = below ? belowInfo : above ? info(x, y + 1, z) : info(x - fx, y, z - fz);
+            return !on.has(kStateAir) && !(on.has(kStateLiquid));
+        }
         case Rule::None: break;
     }
     return true;
@@ -354,13 +411,141 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
         // half of a plant still needs its soil (VegetationBlock.updateShape).
         const bool lower = registry_->get(block, "half") == "lower";
         const Block other = at(x, y + (lower ? 1 : -1), z);
+        // DoorBlock.updateShape: a door takes after its other half, whatever kind of door that has become (a wax or a stage of rust on one of them).
+        if (nameEnds(registry_->type(block).name, "_door") && nameEnds(registry_->type(other).name, "_door") && registry_->get(other, "half") != registry_->get(block, "half")) {
+            const Block same = registry_->with(other, "half", lower ? "lower" : "upper");
+            return lower && !canSurvive(same, x, y, z, at, light) ? commonBlocks().air : same;
+        }
         if (registry_->state(other).block != registry_->state(block).block || registry_->get(other, "half") == registry_->get(block, "half")) {
             return commonBlocks().air;
         }
         if (lower && rule_[index] != Rule::None && !canSurvive(block, x, y, z, at, light)) return commonBlocks().air;
         return block;
     }
-    if (bars_[index] != 0) return connectedState(block, x, y, z, at);  // a bar's sides follow what is beside it now
+    if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
+    if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
+    if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // PointedDripstoneBlock.calculateDripstoneThickness: tip, frustum, middle and base along a spike; two tips that meet merge.
+    // (A spike with nothing to hold it is left to BlockPhysics.)
+    if (joins_[index] == Join::Dripstone) {
+        const std::string_view way = registry_->get(block, "tip_direction");
+        const int step = way == "down" ? -1 : 1;
+        const Block front = at(x, y + step, z);
+        const Block behind = at(x, y - step, z);
+        const auto spike = [&](Block b) { return registry_->state(b).block == registry_->state(block).block; };
+        if (!spike(behind) && !isSupport(behind)) return block;
+        const char* thickness = "tip";
+        if (spike(front) && registry_->get(front, "tip_direction") != way) {
+            thickness = "tip_merge";
+        } else if (spike(front)) {
+            const std::string_view next = registry_->get(front, "thickness");
+            if (next == "tip" || next == "tip_merge") thickness = "frustum";
+            else thickness = spike(behind) && registry_->get(behind, "tip_direction") == way ? "middle" : "base";
+        }
+        return registry_->with(block, "thickness", thickness);
+    }
+    // GrowingPlantHeadBlock and GrowingPlantBodyBlock.updateShape: only the end of a kelp or hanging vine is its head.
+    if (joins_[index] == Join::Growing) {
+        std::string name = registry_->type(static_cast<int>(index)).name;
+        // BigDripleafBlock.updateShape: a leaf with another put on top of it is a length of stem.
+        if (name == "big_dripleaf") {
+            const std::string& over = registry_->type(static_cast<int>(registry_->state(at(x, y + 1, z)).block)).name;
+            if (over == "big_dripleaf" || over == "big_dripleaf_stem") {
+                if (const auto stem = registry_->find("big_dripleaf_stem")) {
+                    return registry_->with(registry_->with(*stem, "facing", registry_->get(block, "facing")), "waterlogged", registry_->get(block, "waterlogged"));
+                }
+            }
+            return canSurvive(block, x, y, z, at, light) ? block : commonBlocks().air;
+        }
+        const bool body = name.ends_with("_plant");
+        if (body) name.resize(name.size() - 6);
+        const int way = name == "kelp" || name == "twisting_vines" ? 1 : -1;
+        const std::string& next = registry_->type(static_cast<int>(registry_->state(at(x, y + way, z)).block)).name;
+        const bool goesOn = next == name || next == name + "_plant";
+        if (goesOn != body) {
+            if (const auto other = registry_->find(goesOn ? name + "_plant" : name)) {
+                Block turned = *other;
+                if (!registry_->get(block, "berries").empty()) turned = registry_->with(turned, "berries", registry_->get(block, "berries"));
+                block = turned;
+            }
+        }
+        const std::size_t now = static_cast<std::size_t>(registry_->state(block).block);
+        return rule_[now] != Rule::None && !canSurvive(block, x, y, z, at, light) ? commonBlocks().air : block;
+    }
+    // VineBlock and MultifaceBlock.updateShape: a face with nothing behind it goes (a vine's side may hang from the same side of the vine
+    // above), and with no face left so does the block.
+    if (joins_[index] == Join::Clinging) {
+        static constexpr struct {
+            const char* name;
+            int dx, dy, dz;
+        } kFaces[6] = {{"east", 1, 0, 0}, {"west", -1, 0, 0}, {"up", 0, 1, 0}, {"down", 0, -1, 0}, {"south", 0, 0, 1}, {"north", 0, 0, -1}};
+        const bool vine = registry_->type(static_cast<int>(index)).name == "vine";
+        Block out = block;
+        bool any = false;
+        for (const auto& face : kFaces) {
+            if (registry_->get(block, face.name) != "true") continue;
+            bool held = isSupport(at(x + face.dx, y + face.dy, z + face.dz));
+            if (!held && vine && face.dy == 0) {
+                const Block above = at(x, y + 1, z);
+                held = registry_->state(above).block == registry_->state(block).block && registry_->get(above, face.name) == "true";
+            }
+            if (held) any = true;
+            else out = registry_->with(out, face.name, "false");
+        }
+        return any ? out : commonBlocks().air;
+    }
+    // BubbleColumnBlock.updateColumn: a source of water over soul sand or magma (or over a column) bubbles, and stops when that goes.
+    if (joins_[index] == Join::Water) {
+        const Block under = at(x, y - 1, z);
+        const std::string& below = registry_->type(static_cast<int>(registry_->state(under).block)).name;
+        const bool column = registry_->type(static_cast<int>(index)).name == "bubble_column";
+        if (!column && registry_->state(block).fluidLevel != 0) return block;
+        if (below == "soul_sand" || below == "magma_block" || below == "bubble_column") {
+            const auto bubbles = registry_->find("bubble_column");
+            if (!bubbles) return block;
+            const bool down = below == "magma_block" || (below == "bubble_column" && registry_->get(under, "drag") == "true");
+            return registry_->with(*bubbles, "drag", down ? "true" : "false");
+        }
+        if (!column) return block;
+        const auto water = registry_->find("water");
+        return water ? *water : block;
+    }
+    // Scaffolding changes on its own tick (BlockPhysics::updateScaffolding), which drops it or lets it fall.
+    if (joins_[index] == Join::Scaffolding) return block;
+    // CampfireBlock.updateShape: on a bale of hay it is a signal fire.
+    if (joins_[index] == Join::Campfire) {
+        return registry_->with(block, "signal_fire", registry_->type(static_cast<int>(registry_->state(at(x, y - 1, z)).block)).name == "hay_block" ? "true" : "false");
+    }
+    // BellBlock.updateShape: it falls with what holds it, and a wall bell with walls both ways hangs between them.
+    if (joins_[index] == Join::Bell) {
+        const std::string_view attachment = registry_->get(block, "attachment");
+        if (attachment == "floor") return isSupport(at(x, y - 1, z)) ? block : commonBlocks().air;
+        if (attachment == "ceiling") return isSupport(at(x, y + 1, z)) ? block : commonBlocks().air;
+        const std::string_view facing = registry_->get(block, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        const bool ahead = isSupport(at(x + dx, y, z + dz)), behind = isSupport(at(x - dx, y, z - dz));
+        if (ahead && behind) return registry_->with(block, "attachment", "double_wall");
+        if (ahead) return registry_->with(block, "attachment", "single_wall");
+        if (!behind) return commonBlocks().air;
+        const char* turned = facing == "east" ? "west" : facing == "west" ? "east" : facing == "south" ? "north" : "south";
+        return registry_->with(registry_->with(block, "attachment", "single_wall"), "facing", turned);
+    }
+    // SnowyBlock.updateShape: the sides of grass, podzol and mycelium turn white under snow.
+    if (joins_[index] == Join::Snowy) {
+        const std::string& over = registry_->type(static_cast<int>(registry_->state(at(x, y + 1, z)).block)).name;
+        return registry_->with(block, "snowy", over == "snow" || over == "snow_block" || over == "powder_snow" ? "true" : "false");
+    }
+    // FenceGateBlock.updateShape: a gate between walls sits three sixteenths lower.
+    if (joins_[index] == Join::Gate) {
+        const std::string_view facing = registry_->get(block, "facing");
+        const bool alongZ = facing == "north" || facing == "south";
+        const auto isWall = [&](int bx, int bz) {
+            const std::size_t o = static_cast<std::size_t>(registry_->state(at(bx, y, bz)).block);
+            return o < joins_.size() && joins_[o] == Join::Wall;
+        };
+        const bool inWall = alongZ ? isWall(x - 1, z) || isWall(x + 1, z) : isWall(x, z - 1) || isWall(x, z + 1);
+        return registry_->with(block, "in_wall", inWall ? "true" : "false");
+    }
     if (snowLayer_[index] != 0) {
         // SnowLayerBlock.canSurvive: the cell below must not be in cannot_support_snow_layer, and must be in support_override_snow_layer, have a
         // full collision face on top (a full block), or be a snow layer at its full eight layers. Removing the block under a snow layer drops the layer.
@@ -398,22 +583,132 @@ bool BlockSupport::isSupport(Block block) const {
     return registry_->state(block).has(kStateFullCollision);
 }
 
+bool BlockSupport::reaches(Join self, Block selfBlock, Block other, int dx, int dz) const {
+    const std::size_t o = static_cast<std::size_t>(registry_->state(other).block);
+    const Join theirs = o < joins_.size() ? joins_[o] : Join::None;
+    const std::string& name = registry_->type(static_cast<int>(o)).name;
+    // FenceBlock.isSameFence: wooden fences join wooden ones, nether brick joins only its own.
+    if (self == Join::Fence && theirs == Join::Fence) {
+        return (registry_->type(selfBlock).name == "nether_brick_fence") == (name == "nether_brick_fence");
+    }
+    // IronBarsBlock.attachsTo takes a wall too, and WallBlock.connectsTo takes walls and bars.
+    if ((self == Join::Bars || self == Join::Wall) && (theirs == Join::Bars || theirs == Join::Wall)) return true;
+    // Block.isExceptionForConnection: these are solid but nothing reaches for them.
+    // FenceGateBlock.connectsToDirection: a fence meets a gate's end posts, which lie across the way the gate faces.
+    if (theirs == Join::Gate) {
+        const std::string_view facing = registry_->get(other, "facing");
+        const bool gateAlongZ = facing == "north" || facing == "south";
+        return (self == Join::Fence || self == Join::Wall) && (dx != 0 ? gateAlongZ : dz != 0 && !gateAlongZ);
+    }
+    if (nameEnds(name, "_leaves") || nameEnds(name, "shulker_box") || name == "barrier" || name == "melon" || name == "pumpkin" || name == "carved_pumpkin" ||
+        name == "jack_o_lantern") {
+        return false;
+    }
+    return isSupport(other);
+}
+
+Block BlockSupport::wallShaped(Block block, int x, int y, int z, const Reader& at) const {
+    static constexpr const char* kName[4] = {"north", "east", "south", "west"};
+    static constexpr int kStepX[4] = {0, 1, 0, -1};
+    static constexpr int kStepZ[4] = {-1, 0, 1, 0};
+    const Block above = at(x, y + 1, z);
+    const std::size_t a = static_cast<std::size_t>(registry_->state(above).block);
+    const Join top = a < joins_.size() ? joins_[a] : Join::None;
+    const bool covered = registry_->state(above).has(kStateFullCollision);
+    Block out = block;
+    bool joined[4] = {};
+    bool tall[4] = {};
+    for (int i = 0; i < 4; ++i) {
+        joined[i] = reaches(Join::Wall, block, at(x + kStepX[i], y, z + kStepZ[i]), kStepX[i], kStepZ[i]);
+        // A side is tall where what stands above covers it: a full block, or a wall or a pane reaching the same way.
+        bool over = covered;
+        if (top == Join::Wall) over = over || registry_->get(above, kName[i]) != "none";
+        if (top == Join::Bars) over = over || registry_->get(above, kName[i]) == "true";
+        tall[i] = joined[i] && over;
+        out = registry_->with(out, kName[i], !joined[i] ? "none" : tall[i] ? "tall" : "low");
+    }
+    // WallBlock.shouldRaisePost: a straight run has no post, unless something above wants one under it.
+    bool post = true;
+    const bool none = !joined[0] && !joined[1] && !joined[2] && !joined[3];
+    const bool straight = joined[0] == joined[2] && joined[1] == joined[3] && !none;
+    if (top == Join::Wall && registry_->get(above, "up") == "true") {
+        post = true;
+    } else if (straight) {
+        const std::string& over = registry_->type(static_cast<int>(a)).name;
+        const bool wants = over.find("torch") != std::string::npos || nameEnds(over, "_sign") || nameEnds(over, "_banner") || nameEnds(over, "_pressure_plate");
+        post = !((tall[0] && tall[2]) || (tall[1] && tall[3])) && (wants || covered);
+    }
+    return registry_->with(out, "up", post ? "true" : "false");
+}
+
+Block BlockSupport::scaffoldingShaped(Block block, int x, int y, int z, const Reader& at) const {
+    static constexpr int kSides[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    const auto isScaffolding = [&](Block b) { return registry_->state(b).block == registry_->state(block).block; };
+    const auto distanceOf = [&](Block b) { return std::atoi(std::string(registry_->get(b, "distance")).c_str()); };
+    const Block below = at(x, y - 1, z);
+    int distance = 7;
+    if (isScaffolding(below)) distance = distanceOf(below);
+    else if (isSupport(below)) distance = 0;
+    for (const auto& side : kSides) {
+        const Block beside = at(x + side[0], y, z + side[1]);
+        if (isScaffolding(beside)) distance = std::min(distance, distanceOf(beside) + 1);
+    }
+    const Block out = registry_->with(block, "distance", std::to_string(std::min(distance, 7)));
+    return registry_->with(out, "bottom", distance > 0 && !isScaffolding(below) ? "true" : "false");
+}
+
+Block BlockSupport::stairsShaped(Block block, int x, int y, int z, const Reader& at) const {
+    // The four horizontal ways, clockwise: north, east, south, west.
+    static constexpr const char* kName[4] = {"north", "east", "south", "west"};
+    static constexpr int kStepX[4] = {0, 1, 0, -1};
+    static constexpr int kStepZ[4] = {-1, 0, 1, 0};
+    const auto wayOf = [&](Block b) {
+        const std::string_view facing = registry_->get(b, "facing");
+        for (int i = 0; i < 4; ++i) {
+            if (facing == kName[i]) return i;
+        }
+        return 0;
+    };
+    const auto isStairs = [&](Block b) {
+        const std::size_t i = static_cast<std::size_t>(registry_->state(b).block);
+        return i < joins_.size() && joins_[i] == Join::Stairs;
+    };
+    const int facing = wayOf(block);
+    const std::string_view half = registry_->get(block, "half");
+    const auto sameHalf = [&](Block b) { return isStairs(b) && registry_->get(b, "half") == half; };
+    // canTakeShape: not when the block on that side is a stair of the very same turn, which already makes the straight run.
+    const auto canTake = [&](int side) {
+        const Block other = at(x + kStepX[side], y, z + kStepZ[side]);
+        return !sameHalf(other) || wayOf(other) != facing;
+    };
+    const int left = (facing + 3) % 4;
+    const Block behind = at(x + kStepX[facing], y, z + kStepZ[facing]);
+    if (sameHalf(behind)) {
+        const int turn = wayOf(behind);
+        if (turn % 2 != facing % 2 && canTake((turn + 2) % 4)) return registry_->with(block, "shape", turn == left ? "outer_left" : "outer_right");
+    }
+    const Block front = at(x - kStepX[facing], y, z - kStepZ[facing]);
+    if (sameHalf(front)) {
+        const int turn = wayOf(front);
+        if (turn % 2 != facing % 2 && canTake(turn)) return registry_->with(block, "shape", turn == left ? "inner_left" : "inner_right");
+    }
+    return registry_->with(block, "shape", "straight");
+}
+
 // A bar reaches for the block beside it when that is another bar or has a solid face there, so a run of them draws joined and a bar
 // put against stone meets it; nothing beside it leaves that side open. (Walls are in the same family in the game; Falcon follows the
 // bars, whose model is exactly these four sides.)
 Block BlockSupport::connectedState(Block block, int x, int y, int z, const Reader& at) const {
     const std::size_t index = static_cast<std::size_t>(registry_->state(block).block);
-    if (index >= bars_.size() || bars_[index] == 0) return block;
+    if (index >= joins_.size() || (joins_[index] != Join::Bars && joins_[index] != Join::Fence)) return block;
     static constexpr struct {
         const char* name;
         int dx, dz;
     } kSides[4] = {{"north", 0, -1}, {"south", 0, 1}, {"east", 1, 0}, {"west", -1, 0}};
     Block out = block;
     for (const auto& side : kSides) {
-        const StateInfo& neighbour = registry_->state(at(x + side.dx, y, z + side.dz));
-        const auto other = static_cast<std::size_t>(neighbour.block);
-        const bool joined = other < bars_.size() && bars_[other] != 0;  // (a block id is unsigned: there is no negative one to test for)
-        out = registry_->with(out, side.name, (joined || isSupport(at(x + side.dx, y, z + side.dz))) ? "true" : "false");
+        const bool joined = reaches(joins_[index], block, at(x + side.dx, y, z + side.dz), side.dx, side.dz);
+        out = registry_->with(out, side.name, joined ? "true" : "false");
     }
     return out;
 }

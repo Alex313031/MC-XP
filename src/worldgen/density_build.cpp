@@ -16,6 +16,7 @@
 // cave_layer, spaghetti_3d_1/2 and spaghetti_2d_elevation come out of this file bit for bit the same as the game's at the
 // very blocks in question.
 
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/java_math.hpp"
 #include "density_internal.hpp"
 
@@ -269,7 +270,6 @@ int DensityGraphBuilder::Impl::splineMulti(const JsonValue& v, std::vector<int>&
         const JsonValue* value = p.find("value");
         if (!value) return fail("spline point: 'value' missing");
         if (!splineValue(*value, sp, coords)) return -1;
-        if (!local.empty() && !(local.back().location < sp.location)) return fail("spline: points must be sorted by location");
         local.push_back(sp);
     }
     const int first = static_cast<int>(data->points.size());
@@ -279,15 +279,14 @@ int DensityGraphBuilder::Impl::splineMulti(const JsonValue& v, std::vector<int>&
 }
 
 int DensityGraphBuilder::Impl::fromRef(std::string_view ref) {
-    if (ref.substr(0, kNs.size()) != kNs && ref.find(':') != std::string_view::npos) return fail("density function '" + std::string(ref) + "': only the minecraft namespace is supported");
-    const std::string name(stripNs(ref));
+    const std::string name = fullId(ref);
     const auto cached = refCache.find(name);
     if (cached != refCache.end()) return cached->second;
     if (!inProgress.insert(name).second) return fail("density function '" + name + "' refers to itself");
     JsonValue json;
     std::string err;
     int id = -1;
-    if (!parseJsonFile(dfDir / (name + ".json"), json, err)) {
+    if (!parseJsonFile(dataFile(dfDir.parent_path().parent_path().parent_path(), "worldgen/density_function", name), json, err)) {
         fail(err);
     } else {
         id = fromValue(json);

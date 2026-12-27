@@ -55,6 +55,25 @@ int clockwise(int face) {  // Direction.getClockWise (about Y)
 
 }  // namespace
 
+Block doorHingedByNeighbours(const BlockRegistry& registry, Block door, int x, int y, int z, const std::function<Block(int, int, int)>& at) {
+    const std::string_view facing = registry.get(door, "facing");
+    const int way = facing == "east" ? kEast : facing == "west" ? kWest : facing == "south" ? kSouth : kNorth;
+    const int right = clockwise(way), left = opposite(right);
+    static constexpr int kStep[6][2] = {{1, 0}, {-1, 0}, {0, 0}, {0, 0}, {0, 1}, {0, -1}};  // by Face: x and z
+    const auto full = [&](int side, int up) { return registry.state(at(x + kStep[side][0], y + up, z + kStep[side][1])).has(kStateFullCollision); };
+    const auto lowerDoor = [&](int side) {
+        const Block b = at(x + kStep[side][0], y, z + kStep[side][1]);
+        return endsWith(registry.type(static_cast<int>(registry.state(b).block)).name, "_door") && registry.get(b, "half") == "lower";
+    };
+    const int balance = (full(left, 0) ? -1 : 0) + (full(left, 1) ? -1 : 0) + (full(right, 0) ? 1 : 0) + (full(right, 1) ? 1 : 0);
+    const bool doorLeft = lowerDoor(left), doorRight = lowerDoor(right);
+    if ((!doorLeft || doorRight) && balance <= 0) {
+        if ((!doorRight || doorLeft) && balance >= 0) return door;
+        return registry.with(door, "hinge", "left");
+    }
+    return registry.with(door, "hinge", "right");
+}
+
 Block blockStateForPlacement(const PlacementContext& context) {
     const BlockRegistry& registry = context.registry;
     const BlockType& type = registry.type(context.blockIndex);
@@ -66,12 +85,58 @@ Block blockStateForPlacement(const PlacementContext& context) {
     const int player = horizontalFace(context.yaw);
     const auto set = [&](const char* property, const char* value) { state = registry.with(state, property, value); };
 
+    // LeavesBlock.getStateForPlacement: leaves a player put down are persistent, so they never rot away.
+    if (hasProperty(type, "persistent")) {
+        set("persistent", "true");
+        return state;
+    }
+
     // StandingAndWallBlockItem: a torch used on the side of a block hangs there as the wall torch (facing away from the wall); on top of one it stands.
     const bool torch = endsWith(name, "torch") && name.find("wall_") == std::string::npos;
     if (torch && sideClicked) {
         // torch -> wall_torch, soul_torch -> soul_wall_torch, redstone_torch -> redstone_wall_torch
         const std::string wall = name.substr(0, name.size() - 5) + "wall_torch";
         if (const auto block = registry.findBlock(wall)) return registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
+    }
+
+    // ... and a sign or a banner the same way (a hanging sign is its own thing).
+    if (sideClicked && !endsWith(name, "_hanging_sign") && name.find("_wall_") == std::string::npos && (endsWith(name, "_sign") || endsWith(name, "_banner"))) {
+        const std::size_t at = name.rfind('_');
+        if (const auto block = registry.findBlock(name.substr(0, at) + "_wall" + name.substr(at))) return registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
+    }
+
+    // ... and so do mob heads (WallSkullBlock) and coral fans (CoralWallFanBlock), whose wall blocks have names of their own.
+    if (sideClicked && name.find("_wall_") == std::string::npos && (endsWith(name, "_skull") || endsWith(name, "_head") || endsWith(name, "_coral_fan"))) {
+        const std::size_t at = name.rfind(endsWith(name, "_coral_fan") ? "_fan" : "_");
+        if (const auto block = registry.findBlock(name.substr(0, at) + "_wall" + name.substr(at))) {
+            Block hung = registry.with(registry.defaultState(static_cast<int>(*block)), "facing", kFaceName[clicked]);
+            if (!registry.get(hung, "waterlogged").empty()) hung = registry.with(hung, "waterlogged", "false");
+            return hung;
+        }
+    }
+
+    // StandingSignBlock, BannerBlock, SkullBlock: one of sixteen turns. A sign or a banner faces the player, a head looks their way
+    // (RotationSegment.convertToSegment).
+    if (hasProperty(type, "rotation")) {
+        const bool head = endsWith(name, "_skull") || endsWith(name, "_head");
+        const float degrees = context.yaw + (head ? 0.0f : 180.0f);
+        const int segment = static_cast<int>(std::floor(degrees * 16.0f / 360.0f + 0.5f)) & 15;
+        set("rotation", std::to_string(segment).c_str());
+        return state;
+    }
+
+    // VineBlock and MultifaceBlock (glow lichen, sculk veins, resin clumps): the face that is filled is the one against the block clicked.
+    if (name == "vine" || name == "glow_lichen" || name == "sculk_vein" || name == "resin_clump") {
+        const int against = opposite(clicked);
+        if (hasProperty(type, kFaceName[against])) set(kFaceName[against], "true");
+        return state;
+    }
+
+    // PointedDripstoneBlock.getStateForPlacement: it hangs when put under a block (or aimed upward at a side) and stands otherwise.
+    if (name == "pointed_dripstone") {
+        set("tip_direction", clicked == kDown || (sideClicked && context.pitch < 0.0f) ? "down" : "up");
+        set("thickness", "tip");
+        return state;
     }
 
     if (hasProperty(type, "axis") && !endsWith(name, "portal")) {  // logs, pillars, chains, hay: along the face that was clicked
@@ -109,7 +174,7 @@ Block blockStateForPlacement(const PlacementContext& context) {
         set("facing", kFaceName[player]);
         return state;
     }
-    if ((name == "lever" || endsWith(name, "_button")) && hasProperty(type, "face")) {  // FaceAttachedHorizontalDirectionalBlock
+    if ((name == "lever" || name == "grindstone" || endsWith(name, "_button")) && hasProperty(type, "face")) {  // FaceAttachedHorizontalDirectionalBlock
         if (sideClicked) {
             set("face", "wall");
             set("facing", kFaceName[clicked]);
@@ -137,6 +202,46 @@ Block blockStateForPlacement(const PlacementContext& context) {
     }
     if (name == "ladder" && sideClicked) {
         set("facing", kFaceName[clicked]);
+        return state;
+    }
+    if (name == "cocoa" && sideClicked) {  // CocoaBlock: the pod faces the log it grows on
+        set("facing", kFaceName[opposite(clicked)]);
+        return state;
+    }
+    // CampfireBlock, DecoratedPotBlock and CalibratedSculkSensorBlock turn the way the player looks, not back at them.
+    if (endsWith(name, "campfire") || name == "decorated_pot" || name == "calibrated_sculk_sensor") {
+        set("facing", kFaceName[player]);
+        return state;
+    }
+    // TripWireHookBlock: it sticks out of the wall it was put on.
+    if (name == "tripwire_hook" && sideClicked) {
+        set("facing", kFaceName[clicked]);
+        return state;
+    }
+    // ShulkerBoxBlock and AmethystClusterBlock: out of the face that was clicked.
+    if (endsWith(name, "shulker_box") || name == "amethyst_cluster" || endsWith(name, "_amethyst_bud")) {
+        set("facing", kFaceName[clicked]);
+        return state;
+    }
+    // HopperBlock: its spout goes into the block that was clicked, and straight down when that was from above or below.
+    if (name == "hopper") {
+        set("facing", sideClicked ? kFaceName[opposite(clicked)] : "down");
+        return state;
+    }
+    // ObserverBlock: it watches the way the player looks (getNearestLookingDirection, opposite of the opposite).
+    if (name == "observer") {
+        set("facing", kFaceName[lookingFace(context.yaw, context.pitch)]);
+        return state;
+    }
+    // BellBlock.getStateForPlacement: standing, hanging, or on a wall, between two walls when there is one behind it as well.
+    if (name == "bell") {
+        if (sideClicked) {
+            set("attachment", "single_wall");
+            set("facing", kFaceName[opposite(clicked)]);
+        } else {
+            set("attachment", clicked == kUp ? "floor" : "ceiling");
+            set("facing", kFaceName[player]);
+        }
         return state;
     }
     if (name == "end_rod" || name == "lightning_rod") {

@@ -1,6 +1,7 @@
 #include "falcon/world/block_containers.hpp"
 
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/recipes.hpp"
 #include "falcon/world/world_save.hpp"
 
 #include <algorithm>
@@ -31,6 +32,10 @@ StorageKind storageKindOf(std::string_view name) {
     if (name == "lectern") return StorageKind::Lectern;
     if (name == "crafter") return StorageKind::Crafter;
     if (name == "spawner") return StorageKind::Spawner;
+    if (name == "chiseled_bookshelf") return StorageKind::ChiseledBookshelf;
+    if (name == "decorated_pot") return StorageKind::DecoratedPot;
+    if (name == "jukebox") return StorageKind::Jukebox;
+    if (name == "campfire" || name == "soul_campfire") return StorageKind::Campfire;
     return StorageKind::None;
 }
 
@@ -61,6 +66,10 @@ int storageSlotCount(StorageKind kind) {
         case StorageKind::Lectern: return 1;       // the book on it
         case StorageKind::Crafter: return 9;       // its 3 x 3 grid
         case StorageKind::Spawner: return 0;       // (a spawner keeps no slots)
+        case StorageKind::ChiseledBookshelf: return 6;
+        case StorageKind::DecoratedPot: return 1;
+        case StorageKind::Jukebox: return 1;
+        case StorageKind::Campfire: return 4;
         case StorageKind::ModContainer: break;     // (the count is the block's own: BlockBehaviours::containerSlots)
         case StorageKind::None: break;
     }
@@ -116,7 +125,8 @@ NbtTag BlockStorages::toNbt() const {
             !(storage->kind == StorageKind::Beacon && (storage->beacon.level > 0 || !storage->beacon.primary.empty())) &&
             !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
             !(storage->kind == StorageKind::Crafter && storage->crafter.disabled != 0) &&
-            !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty())) {
+            !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty()) && storage->kind != StorageKind::Hopper &&
+            !(storage->kind == StorageKind::ChiseledBookshelf && storage->lastShelfSlot >= 0)) {  // (an empty hopper still pulls)
             continue;
         }
         NbtTag t = NbtTag::compound();
@@ -138,6 +148,12 @@ NbtTag BlockStorages::toNbt() const {
             t.put("beaconLevel", integer(b.level)).put("primary", NbtTag::ofString(b.primary)).put("secondary", NbtTag::ofString(b.secondary));
         }
         if (storage->kind == StorageKind::Lectern) t.put("page", integer(storage->lectern.page));
+        if (storage->kind == StorageKind::ChiseledBookshelf) t.put("lastSlot", integer(storage->lastShelfSlot));
+        if (storage->kind == StorageKind::Campfire) {
+            for (int i = 0; i < 4; ++i) {
+                t.put("cook" + std::to_string(i), integer(storage->campfire.progress[i])).put("cookTotal" + std::to_string(i), integer(storage->campfire.total[i]));
+            }
+        }
         if (storage->kind == StorageKind::Crafter) {
             const CrafterState& c = storage->crafter;
             t.put("disabled", integer(c.disabled)).put("craftingTicks", integer(c.craftingTicks));
@@ -158,7 +174,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
     if (list.type != NbtTag::Type::List) return;
     for (const NbtTag& t : list.items) {
         const int kindNumber = static_cast<int>(t.getInt("kind", 0));
-        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Spawner)) continue;
+        if (kindNumber <= 0 || kindNumber > static_cast<int>(StorageKind::Campfire)) continue;
         const auto kind = static_cast<StorageKind>(kindNumber);
         const Pos pos = {static_cast<int>(t.getInt("x")), static_cast<int>(t.getInt("y")), static_cast<int>(t.getInt("z"))};
         // A mod container was written with its own slot count; every other kind has one.
@@ -190,6 +206,13 @@ void BlockStorages::fromNbt(const NbtTag& list) {
             storage.beacon.secondary = t.getString("secondary");
         }
         if (kind == StorageKind::Lectern) storage.lectern.page = std::max(0, static_cast<int>(t.getInt("page")));
+        if (kind == StorageKind::ChiseledBookshelf) storage.lastShelfSlot = static_cast<int>(t.getInt("lastSlot", -1));
+        if (kind == StorageKind::Campfire) {
+            for (int i = 0; i < 4; ++i) {
+                storage.campfire.progress[i] = static_cast<int>(t.getInt("cook" + std::to_string(i)));
+                storage.campfire.total[i] = static_cast<int>(t.getInt("cookTotal" + std::to_string(i)));
+            }
+        }
         if (kind == StorageKind::Crafter) {
             CrafterState& c = storage.crafter;
             c.disabled = static_cast<std::uint16_t>(t.getInt("disabled") & 0x1FF);
@@ -238,6 +261,10 @@ void burn(const CookingRecipe& recipe, SimpleContainer& items) {
     } else {
         out.grow(recipe.result.count);
     }
+    // A wet sponge dried with an empty bucket in the fuel slot gives up its water into it.
+    if (!input.isEmpty() && input.type().name == "wet_sponge" && !items.item(1).isEmpty() && items.item(1).type().name == "bucket") {
+        if (const auto full = itemRegistry().find("water_bucket")) items.item(1) = ItemStack(*full, 1);
+    }
     input.shrink(1);
     if (input.isEmpty()) input = ItemStack();
 }
@@ -268,10 +295,9 @@ FurnaceTickResult tickFurnace(BlockStorage& storage, const RecipeManager* recipe
             f.litTotalTime = duration;
             if (duration > 0) {
                 ItemStack& stack = items.item(1);
-                const std::string& remainder = stack.type().useRemainder;
-                if (!remainder.empty() && stack.count == 1) {  // a lava bucket leaves its bucket
-                    const auto item = itemRegistry().find(remainder);
-                    stack = item ? ItemStack(*item, 1) : ItemStack();
+                const Item remainder = craftingRemainder(stack.item);
+                if (remainder != Item::Air && stack.count == 1) {  // a lava bucket leaves its bucket
+                    stack = ItemStack(remainder, 1);
                 } else {
                     stack.shrink(1);
                     if (stack.isEmpty()) stack = ItemStack();
@@ -409,13 +435,17 @@ CrafterCraft craftFromGrid(BlockStorage& storage, const RecipeManager* recipes) 
     for (int i = 0; i < 9; ++i) {
         if (crafterSlotEnabled(storage.crafter, i)) grid[static_cast<std::size_t>(i)] = storage.items.item(i);
     }
-    const std::optional<CraftingMatch> match = recipes->find(CraftingInput::fromGrid(3, 3, grid));
+    const CraftingInput input = CraftingInput::fromGrid(3, 3, grid);
+    const std::optional<CraftingMatch> match = recipes->find(input);
     if (!match || match->result.isEmpty()) return out;
+    const int keptSlot = match->kept < 0 ? -1 : (match->kept / input.width + input.top) * 3 + match->kept % input.width + input.left;
     int used = 0;
     for (int i = 0; i < 9; ++i) {
         if (!crafterSlotEnabled(storage.crafter, i)) continue;
         ItemStack& stack = storage.items.item(i);
-        if (stack.isEmpty()) continue;
+        if (stack.isEmpty() || i == keptSlot) continue;
+        const Item left = craftingRemainder(stack.item);
+        if (left != Item::Air) out.remainders.emplace_back(left, 1);
         stack.shrink(1);
         if (stack.isEmpty()) stack = ItemStack();
         ++used;

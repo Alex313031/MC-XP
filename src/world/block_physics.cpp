@@ -15,7 +15,6 @@ namespace falcon {
 
 namespace {
 
-constexpr int kDifficulty = 2;  // Normal: FireBlock adds difficulty * 7 to a block's ignite odds
 constexpr int kRandomTickChunks = 4;
 
 int blockFloor(double v) { return static_cast<int>(std::floor(v)); }
@@ -72,8 +71,19 @@ void BlockPhysics::runScheduled(int x, int y, int z) {
     const int index = registry_.state(block(x, y, z)).block;
     if (behaviours_->isFallable(index)) {
         tryFall(x, y, z);
+    } else if (registry_.type(index).name == "pointed_dripstone") {
+        // PointedDripstoneBlock.spawnFallingStalactite: every length from here down to the tip comes away.
+        if (registry_.get(block(x, y, z), "tip_direction") != "down" || !registry_.isAir(block(x, y + 1, z)) || !host_.setBlock) return;
+        for (int py = y; py >= kMinY; --py) {
+            const Block b = block(x, py, z);
+            if (registry_.state(b).block != index || registry_.get(b, "tip_direction") != "down") break;
+            host_.setBlock(x, py, z, Block::Air);
+            spawnFalling(b, x + 0.5, py, z + 0.5);
+        }
     } else if (behaviours_->isSpreadingFire(index)) {
         fireTick(x, y, z);
+    } else {
+        specialTick(x, y, z, block(x, y, z));
     }
 }
 
@@ -112,7 +122,7 @@ void BlockPhysics::randomTicks() {
 // and a cauldron fills. Bare ground takes the first layer of a snowfall. FALCON_SNOW_LOG=1 prints every change (a test aid, as
 // FALCON_WEATHER_LOG is).
 void BlockPhysics::precipitationTicks() {
-    if (!host_.precipitation || !host_.player) return;
+    if (!host_.precipitation || !host_.player || !host_.setBlock) return;
     static constexpr int kRadius = 2;
     const PhysicsPlayer player = host_.player();
     const int cx = chunkOf(blockFloor((player.box.minX + player.box.maxX) * 0.5));
@@ -136,6 +146,16 @@ void BlockPhysics::columnPrecipitation(int x, int z) {
         if (!registry_.isAir(top)) break;
     }
     if (y < kMinY) return;
+    // Biome.shouldFreeze: in the cold, still water under the sky ices over from its edges, unless a lamp is by it (rain or no rain).
+    if (host_.coldAt && registry_.type(top).name == "water" && registry_.state(top).fluidLevel == 0 && host_.coldAt(x, y, z)) {
+        int sky = 0, lamp = 0;
+        if (host_.light) host_.light(x, y + 1, z, sky, lamp);
+        static constexpr int kSides[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        bool edge = false;
+        for (const auto& d : kSides) edge = edge || !registry_.state(block(x + d[0], y, z + d[1])).has(kStateWater);
+        if (const auto ice = registry_.find("ice"); ice && edge && lamp < 10) host_.setBlock(x, y, z, *ice);
+        return;
+    }
     const weather::Precipitation falls = host_.precipitation(x, y + 1, z);  // (Level.isRainingAt over the top of the column)
     if (falls == weather::Precipitation::None) return;
     if (cauldron::isCauldron(registry_, top)) {
@@ -161,8 +181,15 @@ void BlockPhysics::columnPrecipitation(int x, int z) {
     }
     // The first layer of a snowfall lies on the ground itself, where something solid stands under an open sky.
     if (falls != weather::Precipitation::Snow || maxSnowAccumulation_ <= 0 || y + 1 >= kMaxY) return;
+    // Biome.shouldSnow and SnowLayerBlock.canSurvive: not by a lamp, not on ice, packed ice or a barrier; on honey, soul sand and mud it does lie.
+    int sky = 0, lamp = 0;
+    if (host_.light) host_.light(x, y + 1, z, sky, lamp);
+    if (lamp >= 10) return;
+    const std::string& groundName = registry_.type(top).name;
+    if (groundName == "ice" || groundName == "packed_ice" || groundName == "barrier") return;
     const StateInfo& ground = registry_.state(top);
-    if (!ground.has(kStateFullCollision) && !ground.has(kStateOpaqueCube)) return;
+    const bool takesSnow = groundName == "honey_block" || groundName == "soul_sand" || groundName == "mud";
+    if (!takesSnow && !ground.has(kStateFullCollision) && !ground.has(kStateOpaqueCube)) return;
     if (!registry_.isAir(block(x, y + 1, z))) return;
     if (const auto snow = registry_.find("snow")) {
         host_.setBlock(x, y + 1, z, registry_.with(*snow, "layers", "1"));
@@ -334,6 +361,19 @@ void BlockPhysics::landFalling(FallingBlock& e) {
     const bool powder = behaviours_->isConcretePowder(index);
     const bool anvil = behaviours_->isAnvil(index);
     const bool inWater = registry_.state(block(bx, by, bz)).has(kStateWater);
+    if (registry_.type(index).name == "pointed_dripstone") {
+        // PointedDripstoneBlock.onBrokenAfterFall: a stalactite shatters into its item; its tip hurts whoever it lands on, six points a block fallen.
+        const int fell = static_cast<int>(std::ceil(e.fallDistance - 1.0));
+        if (fell > 0 && registry_.get(e.block, "thickness") == "tip" && host_.player && host_.hurtPlayer) {
+            const PhysicsPlayer player = host_.player();
+            if (player.hurtable && e.box().intersects(player.box)) host_.hurtPlayer(std::min(static_cast<float>(fell) * 6.0f, 40.0f));
+        }
+        if (host_.sound) host_.sound("block.pointed_dripstone.land", 1.0f, 1.0f, e.x, e.y, e.z);
+        const Item item = itemRegistry().itemOfBlock(index);
+        if (item != Item::Air) items_.spawn(ItemStack(item, 1), e.x, e.y, e.z, 0.0, 0.1, 0.0, 10, nextFloat() * 6.2831855f);
+        e.id = -1;
+        return;
+    }
     if (anvil) {
         const int i = static_cast<int>(std::ceil(e.fallDistance - 1.0));
         if (i >= 0) {
@@ -394,11 +434,45 @@ void BlockPhysics::blockPlaced(int x, int y, int z) {
         }
     } else if (behaviours_->isSpreadingFire(index)) {
         schedule(x, y, z, 30 + nextInt(10));
+    } else {
+        scheduleSpecial(x, y, z, b, [this](int a, int c, int d) { return block(a, c, d); });
     }
 }
 
 Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Reader& at) {
     const int index = registry_.state(b).block;
+    if (const std::string& name = registry_.type(index).name; name.rfind("attached_", 0) == 0) {
+        const std::string_view facing = registry_.get(b, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        const std::string fruit = name == "attached_melon_stem" ? "melon" : "pumpkin";
+        if (registry_.type(static_cast<int>(registry_.state(at(x + dx, y, z + dz)).block)).name != fruit) {
+            if (const auto stem = registry_.find(fruit + "_stem")) return registry_.with(*stem, "age", "7");
+        }
+        return b;
+    }
+    // FarmBlock / DirtPathBlock.canSurvive: a block put on top turns them back into dirt.
+    if (const std::string& name = registry_.type(index).name; name == "farmland" || name == "dirt_path") {
+        const StateInfo& above = registry_.state(at(x, y + 1, z));
+        if (above.has(kStateFullCollision) || above.has(kStateOpaqueCube)) {
+            if (const auto dirt = registry_.find("dirt")) return *dirt;
+        }
+        return b;
+    }
+    if (const std::string& name = registry_.type(index).name; name == "chorus_plant" || name == "chorus_flower") return chorusShape(b, x, y, z, at);
+    // PointedDripstoneBlock: a length with nothing to stand on breaks; a stalactite with nothing to hang from falls two ticks later.
+    if (registry_.type(index).name == "pointed_dripstone") {
+        const bool hangs = registry_.get(b, "tip_direction") == "down";
+        if (!registry_.isAir(at(x, hangs ? y + 1 : y - 1, z))) return b;
+        if (!hangs) return Block::Air;
+        schedule(x, y, z, 2);
+        return b;
+    }
+    // AmethystClusterBlock.canSurvive: a bud or a cluster needs the block it grew out of.
+    if (const std::string& name = registry_.type(index).name; name == "amethyst_cluster" || name.ends_with("_amethyst_bud")) {
+        const std::string_view facing = registry_.get(b, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dy = facing == "up" ? 1 : facing == "down" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        return registry_.isAir(at(x - dx, y - dy, z - dz)) ? Block::Air : b;
+    }
     if (behaviours_->isFallable(index)) {
         schedule(x, y, z, 2);
         if (behaviours_->isConcretePowder(index) && touchesWater(x, y, z, at)) {
@@ -412,6 +486,8 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
             const std::string_view age = registry_.get(b, "age");
             return fireWithAge(x, y, z, std::atoi(std::string(age).c_str()), at);  // the flames on its sides follow what burns round it
         }
+    } else if (registry_.type(index).name != "frosted_ice") {
+        scheduleSpecial(x, y, z, b, at);
     }
     return b;
 }
@@ -518,9 +594,11 @@ void BlockPhysics::fireTick(int x, int y, int z) {
     const bool rainedOn = host_.rainsAt && host_.rainsAt(x, y, z);
     const Block below = block(x, y - 1, z);
     const std::string& belowName = registry_.type(below).name;
-    const bool infiniburn = belowName == "netherrack" || belowName == "magma_block";  // #minecraft:infiniburn_overworld
+    // #minecraft:infiniburn_overworld, and the bedrock that #infiniburn_end adds.
+    const bool infiniburn = belowName == "netherrack" || belowName == "magma_block" || (bedrockBurns_ && belowName == "bedrock");
     const int age = std::atoi(std::string(registry_.get(state, "age")).c_str());
-    if (rainedOn && nextInt(4) == 0) {  // a fire the rain reaches does not last: it goes out within a few ticks
+    // FireBlock.tick: the rain puts a fire out, the sooner the older it is; one on an infiniburn block stays.
+    if (rainedOn && !infiniburn && nextFloat() < 0.2f + static_cast<float>(age) * 0.03f) {
         host_.setBlock(x, y, z, Block::Air);
         return;
     }
@@ -556,7 +634,7 @@ void BlockPhysics::fireTick(int x, int y, int z) {
                 const int mx = x + dx, my = y + dy, mz = z + dz;
                 const int ignite = igniteOddsAround(mx, my, mz);
                 if (ignite <= 0) continue;
-                const int odds = (ignite + 40 + kDifficulty * 7) / (age + 30);
+                const int odds = (ignite + 40 + difficulty_ * 7) / (age + 30);  // (FireBlock.tick: harder worlds burn faster)
                 if (odds > 0 && nextInt(rate) <= odds) {
                     const int fireAge = std::min(15, age + nextInt(5) / 4);
                     host_.setBlock(mx, my, mz, fireWithAge(mx, my, mz, fireAge, at));
@@ -568,6 +646,12 @@ void BlockPhysics::fireTick(int x, int y, int z) {
 
 // Lava sets fire to the air above it where something near burns, and to flammable blocks next to it.
 void BlockPhysics::lavaRandomTick(int x, int y, int z) {
+    if (fireSpreadRadius_ == 0) return;  // LavaFluid.randomTick: no fire where fire may not spread
+    if (fireSpreadRadius_ > 0 && host_.player) {
+        const PhysicsPlayer player = host_.player();
+        const double dx = x + 0.5 - (player.box.minX + player.box.maxX) * 0.5, dz = z + 0.5 - (player.box.minZ + player.box.maxZ) * 0.5;
+        if (dx * dx + dz * dz > static_cast<double>(fireSpreadRadius_) * fireSpreadRadius_) return;
+    }
     const auto flammable = [this](int a, int b, int c) { return registry_.state(block(a, b, c)).has(kStateIgnitedByLava); };
     const int i = nextInt(3);
     if (i > 0) {
@@ -670,7 +754,9 @@ void BlockPhysics::tickTnt(PrimedTnt& e) {
     if (--e.fuse <= 0) {
         const double x = e.x, y = e.y + 0.98 * 0.0625, z = e.z;
         e.id = -1;
+        tntBlast_ = true;
         explode(x, y, z, 4.0f);
+        tntBlast_ = false;
     }
 }
 
@@ -776,7 +862,8 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
         double dx, dy, dz;
         float impact;
         if (!affect(item.x, item.y, item.z, item.y + 0.125, 1.0f, dx, dy, dz, impact)) continue;
-        if (static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f) >= 5) {
+        // (ItemEntity.hurtServer: a nether star takes no harm from a blast, it is only thrown)
+        if (static_cast<int>((impact * impact + impact) / 2.0f * 7.0f * diameter + 1.0f) >= 5 && (item.stack.isEmpty() || item.stack.type().name != "nether_star")) {
             item.stack = ItemStack();
         } else {
             item.vx += dx * impact;
@@ -804,7 +891,15 @@ int BlockPhysics::explode(double cx, double cy, double cz, float radius, bool fi
         if (behaviours_->isTnt(index)) {
             primeTnt(pos[0], pos[1], pos[2], nextInt(20) + 10);  // TntBlock.onExplosionHit: a short fuse (80 / 8 .. 80 / 4 + 80 / 8)
         } else if (host_.drops) {
-            for (const ItemStack& drop : host_.drops(b)) {
+            // LootContext's explosion_radius: with the rule on, each item survives one time in `radius` (ApplyExplosionDecay).
+            const bool decay = host_.explosionDecay && host_.explosionDecay(tntBlast_);
+            for (ItemStack drop : host_.drops(b)) {
+                if (decay) {
+                    int kept = 0;
+                    for (int i = 0; i < drop.count; ++i) kept += nextFloat() <= 1.0f / radius ? 1 : 0;
+                    if (kept == 0) continue;
+                    drop.count = kept;
+                }
                 const auto jitter = [this] { return static_cast<double>(nextFloat()) * 0.5 - 0.25; };
                 items_.spawn(drop, pos[0] + 0.5 + jitter(), pos[1] + 0.5 + jitter() - 0.125, pos[2] + 0.5 + jitter(), static_cast<double>(nextFloat()) * 0.2 - 0.1, 0.2,
                              static_cast<double>(nextFloat()) * 0.2 - 0.1, 10, nextFloat() * 6.2831855f);

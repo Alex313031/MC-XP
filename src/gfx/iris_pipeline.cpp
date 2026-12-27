@@ -3,6 +3,8 @@
 #include "falcon/assets/image.hpp"
 
 #include "falcon/render/block_models.hpp"
+#include "falcon/shaderpacks/iris_blocks.hpp"
+#include "falcon/world/block_registry.hpp"
 #include "falcon/version.hpp"
 #include "falcon/util/log.hpp"
 
@@ -243,7 +245,7 @@ const char* const kFullscreenVertex = R"GLSL(#version 330 core
 IrisPipeline::~IrisPipeline() { release(); }
 
 void IrisPipeline::release() {
-    for (Pass* geometry : {&terrain_, &water_, &clouds_, &skybasic_, &skytextured_, &shadow_, &shadowWater_}) {
+    for (Pass* geometry : {&terrain_, &water_, &clouds_, &skybasic_, &skytextured_, &shadow_, &shadowWater_, &lodTerrain_, &lodWater_}) {
         if (geometry->fbo != 0) gl::DeleteFramebuffers(1, &geometry->fbo);
         if (geometry->program != 0) gl::DeleteProgram(geometry->program);
         if (geometry->timing.query != 0) gl::DeleteQueries(1, &geometry->timing.query);
@@ -259,6 +261,8 @@ void IrisPipeline::release() {
     if (shadowFbo_ != 0) gl::DeleteFramebuffers(1, &shadowFbo_);
     if (shadowDepth1Fbo_ != 0) gl::DeleteFramebuffers(1, &shadowDepth1Fbo_);
     if (atlas_ != 0) gl::DeleteTextures(1, &atlas_);
+    if (lodAtlas_ != 0) gl::DeleteTextures(1, &lodAtlas_);
+    lodAtlas_ = 0;
     shadowFbo_ = shadowDepth1Fbo_ = atlas_ = lightmap_ = 0;
     atlasLayers_ = 0;
     atlasTile_ = 0;
@@ -355,7 +359,7 @@ gl::GLint IrisPipeline::uniform(const Pass& pass, const std::string& name) const
     return it == pass.uniforms.end() ? -1 : it->second;
 }
 
-bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite) {
+bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite, bool lod) {
     pass.name = program.name;
     pass.targets = program.drawBuffers.empty() ? std::vector<int>{0} : program.drawBuffers;
     pass.geometry = !fullscreen;
@@ -364,9 +368,9 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
     pass.alphaTestOff = program.alphaTestOff;
     pass.srgb = program.srgb;
 
-    const std::string fragment = irisProgramSource(program, false);
+    const std::string fragment = irisProgramSource(program, false, false, lod);
     // (a screen pass runs the pack's own vertex shader, which is where packs work out their exposure and light colours)
-    const std::string vertex = fullscreen && program.vertexSource.empty() ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite);
+    const std::string vertex = fullscreen && program.vertexSource.empty() ? irisFullscreenVertexSource(fragment) : irisProgramSource(program, true, sprite, lod);
     if (vertex.find("void main") == std::string::npos) {
         error = program.name + ": the pack has no vertex shader for it";
         return false;
@@ -451,7 +455,8 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
                              "gbufferPreviousModelView", "gbufferPreviousProjection", "shadowModelView", "shadowModelViewInverse",
                              "shadowProjection", "shadowProjectionInverse", "modelViewMatrix", "modelViewMatrixInverse",
                              "projectionMatrix", "projectionMatrixInverse", "textureMatrix", "cameraPosition",
-                             "previousCameraPosition", "sunPosition", "moonPosition", "upPosition", "shadowLightPosition",
+                             "previousCameraPosition", "cameraPositionInt", "cameraPositionFract",
+                             "previousCameraPositionInt", "previousCameraPositionFract", "eyePosition", "sunPosition", "moonPosition", "upPosition", "shadowLightPosition",
                              "chunkOffset", "fogColor", "skyColor", "entityColor", "eyeBrightness", "eyeBrightnessSmooth",
                              "frameTimeCounter", "frameTime", "sunAngle", "shadowAngle", "rainStrength", "wetness",
                              "thunderStrength", "aspectRatio", "viewWidth", "viewHeight", "near", "far", "alphaTestRef",
@@ -460,7 +465,8 @@ bool IrisPipeline::buildPass(const IrisProgram& program, Pass& pass, std::string
                              "heldBlockLightValue", "heldBlockLightValue2", "worldTime", "worldDay", "moonPhase",
                              "entityId", "blockEntityId", "currentRenderedItemId", "texelSize", "renderStage",
                              "falconAtlasRows", "atlasSize", "falconAlphaRef", "fogStart", "fogEnd",
-                             "irisFog.color", "irisFog.start", "irisFog.end", "irisFog.scale", "irisFog.density"}) {
+                             "irisFog.color", "irisFog.start", "irisFog.end", "irisFog.scale", "irisFog.density",
+                             "falconLodCell", "falconLodPass", "falconLodFloor", "falconLodWaterId", "falconLodHole"}) {
         pass.uniforms[name] = gl::GetUniformLocation(pass.program, name);
     }
     for (const IrisStateValue& state : irisStateValues(IrisFrame{}, {})) pass.uniforms[state.name] = gl::GetUniformLocation(pass.program, state.name);
@@ -572,9 +578,19 @@ bool IrisPipeline::load(const std::vector<IrisProgram>& programs, const std::str
                 }
                 slot = std::move(built);
             };
+            // The same program over the far terrain. A pack whose program will not build that way keeps the game's own LODs.
+            const auto lodPass = [&](Pass& slot) {
+                if (slot.program != 0) return;
+                Pass far;
+                std::string farWhy;
+                if (buildPass(program, far, farWhy, false, false, true)) slot = std::move(far);
+                else log::warn("shaders", "'%s' pass %s did not compile for the LODs: %s", packName_.c_str(), name.c_str(), farWhy.c_str());
+            };
             if (name.rfind("gbuffers_terrain", 0) == 0) {
+                lodPass(lodTerrain_);
                 keep(terrain_, pass);
             } else if (name == "gbuffers_water") {
+                lodPass(lodWater_);
                 keep(water_, pass);
             } else if (name == "gbuffers_clouds") {
                 clouds_ = std::move(pass);
@@ -930,7 +946,7 @@ void IrisPipeline::ensureTargets(int width, int height) {
     }
 
     gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
-    for (Pass* geometry : {&skybasic_, &skytextured_, &terrain_, &water_, &clouds_, &shadow_, &shadowWater_}) {
+    for (Pass* geometry : {&skybasic_, &skytextured_, &terrain_, &water_, &clouds_, &shadow_, &shadowWater_, &lodTerrain_, &lodWater_}) {
         if (geometry->fbo != 0) gl::DeleteFramebuffers(1, &geometry->fbo);
         geometry->fbo = 0;
     }
@@ -1228,6 +1244,16 @@ void IrisPipeline::setUniforms(Pass& pass, const IrisFrame& frame, bool shadow) 
 
     vec3("cameraPosition", frame.camera[0], frame.camera[1], frame.camera[2]);
     vec3("previousCameraPosition", previousCamera_[0], previousCamera_[1], previousCamera_[2]);
+    // The same in two parts, as newer packs read it (whole blocks and the rest): left unset, everything a pack pins to the world with these
+    // came along with the player.
+    const auto split = [&](const char* whole, const char* rest, const auto& at) {
+        const float x = std::floor(at[0]), y = std::floor(at[1]), z = std::floor(at[2]);
+        if (const gl::GLint location = uniform(pass, whole); location >= 0) gl::Uniform3i(location, static_cast<int>(x), static_cast<int>(y), static_cast<int>(z));
+        vec3(rest, at[0] - x, at[1] - y, at[2] - z);
+    };
+    split("cameraPositionInt", "cameraPositionFract", frame.camera);
+    split("previousCameraPositionInt", "previousCameraPositionFract", previousCamera_);
+    vec3("eyePosition", frame.camera[0], frame.camera[1], frame.camera[2]);
     vec3("chunkOffset", chunkOffset_[0], chunkOffset_[1], chunkOffset_[2]);
 
     // The sun and moon in view space: (cos a, sin a, 0) turned per the camera, as the game's sky does.
@@ -1590,6 +1616,7 @@ void IrisPipeline::printSceneStats(const char* when) {
 void IrisPipeline::runDeferred() {
     checkGl("runDeferred");
     endTiming(opaqueTiming_);
+    objectViewSet_ = false;  // (the hand was drawn with its own lens: what follows is the world's)
     if (!geometryActive() || width_ <= 0 || height_ <= 0) return;
     if (std::getenv("FALCON_IRIS_NOCHAIN") != nullptr) return;
     // Snapshot opaque-only depth into depthtex1 before translucent water writes to depthtex0.
@@ -1790,6 +1817,13 @@ Matrix4f shadowViewMatrix(const IrisFrame& frame) {
     m.m[12] = -(s[0] * eye[0] + s[1] * eye[1] + s[2] * eye[2]);
     m.m[13] = -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]);
     m.m[14] = f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2];
+    // Held to a grid in the world (Iris's snapModelViewToGrid, shadowIntervalSize 2): the map's texels then stay put as the camera
+    // walks, where without this every shadow edge crawled along with the player.
+    constexpr float kInterval = 2.0f;
+    const float ox = std::fmod(frame.camera[0], kInterval) - kInterval * 0.5f;
+    const float oy = std::fmod(frame.camera[1], kInterval) - kInterval * 0.5f;
+    const float oz = std::fmod(frame.camera[2], kInterval) - kInterval * 0.5f;
+    for (int row = 0; row < 3; ++row) m.m[12 + row] += m.m[row] * ox + m.m[4 + row] * oy + m.m[8 + row] * oz;
     return m;
 }
 
@@ -1845,7 +1879,38 @@ void IrisPipeline::ensureAtlas(const BlockAtlasLayers& atlas) {
     atlasLayers_ = layers;
     atlasTile_ = tile;
     atlasRows_ = static_cast<int>(rows);
+
+    // The LODs' atlas: each picture's average colour. A cutout (leaves) is solid there, as a far crown is; a see-through one (water) keeps its alpha.
+    std::vector<unsigned char> mean(static_cast<std::size_t>(kColumns) * rows * 4, 0);
+    for (std::size_t layer = 0; layer < layers; ++layer) {
+        const std::size_t cellX = layer % columns * static_cast<std::size_t>(tile), cellY = layer / columns * static_cast<std::size_t>(tile);
+        std::array<std::uint64_t, 4> sum{};
+        std::uint64_t solid = 0;
+        bool holes = false;
+        for (int y = 0; y < tile; ++y) {
+            for (int x = 0; x < tile; ++x) {
+                const unsigned char* p = &pixels[((cellY + static_cast<std::size_t>(y)) * static_cast<std::size_t>(width) + cellX + static_cast<std::size_t>(x)) * 4];
+                if (p[3] < 26) {
+                    holes = true;
+                    continue;
+                }
+                for (std::size_t c = 0; c < 4; ++c) sum[c] += p[c];
+                ++solid;
+            }
+        }
+        if (solid == 0) continue;
+        for (std::size_t c = 0; c < 4; ++c) mean[layer * 4 + c] = static_cast<unsigned char>(sum[c] / solid);
+        if (holes) mean[layer * 4 + 3] = 255;
+    }
+    if (lodAtlas_ == 0) gl::GenTextures(1, &lodAtlas_);
+    gl::BindTexture(gl::TEXTURE_2D, lodAtlas_);
+    gl::TexImage2D(gl::TEXTURE_2D, 0, static_cast<gl::GLint>(gl::RGBA8), kColumns, static_cast<int>(rows), 0, gl::RGBA, gl::UNSIGNED_BYTE, mean.data());
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, static_cast<gl::GLint>(kNEAREST));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, static_cast<gl::GLint>(kNEAREST));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(kCLAMP));
+    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(kCLAMP));
 }
+
 
 void IrisPipeline::ensureShadowFbo() {
     if (shadowFbo_ != 0) return;
@@ -1923,13 +1988,8 @@ void IrisPipeline::drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture
     ensureCloudVao();
     (void)moonSlot;
 
-    // Into view space: the sun's direction, the world's east-west line (the square's x axis) and the
-    // square's other axis, as the game's sky draws them.
-    const float* m = frame_.view.m.data();
-    const auto toView = [&m](float x, float y, float z) {
-        return std::array<float, 3>{m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z,
-                                    m[2] * x + m[6] * y + m[10] * z};
-    };
+    // In world directions about the camera, like the clouds: the program turns them by gbufferModelView itself. (Turned here as well, they
+    // were turned twice, and the sun swung about as the camera did.) The square's x axis is the world's +Z, across the sun's east-west path.
     const auto normalize = [](std::array<float, 3> v) {
         const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         if (l > 1e-5f) {
@@ -1939,8 +1999,8 @@ void IrisPipeline::drawSkyTextured(gl::GLuint sunTexture, gl::GLuint moonTexture
         }
         return v;
     };
-    const std::array<float, 3> sun = normalize(toView(sunDir[0] / length, sunDir[1] / length, sunDir[2] / length));
-    const std::array<float, 3> across = normalize(std::array<float, 3>{m[8], m[9], m[10]});
+    const std::array<float, 3> sun = {sunDir[0] / length, sunDir[1] / length, sunDir[2] / length};
+    const std::array<float, 3> across = {0.0f, 0.0f, 1.0f};
     const std::array<float, 3> up = normalize(std::array<float, 3>{
         across[1] * sun[2] - across[2] * sun[1], across[2] * sun[0] - across[0] * sun[2],
         across[0] * sun[1] - across[1] * sun[0]});
@@ -2220,6 +2280,40 @@ bool IrisPipeline::useTerrain(bool translucent) {
         }
     }
     return true;
+}
+
+bool IrisPipeline::useLod(bool water, float floorLayer, float holeX, float holeZ, float holeRadius2) {
+    Pass& pass = water ? lodWater_ : lodTerrain_;
+    if (pass.program == 0) return false;
+    pass.texture0 = lodAtlas_;
+    pass.stage = water ? 15 : 6;
+    if (!use(pass, false)) return false;
+    const auto location = [&](const char* name) { return uniform(pass, name); };
+    if (const gl::GLint at = location("falconLodPass"); at >= 0) gl::Uniform1i(at, water ? 1 : lodWater_.program != 0 ? 0 : 2);
+    if (const gl::GLint at = location("falconLodFloor"); at >= 0) gl::Uniform1f(at, floorLayer);
+    if (const gl::GLint at = location("falconLodWaterId"); at >= 0) {
+        const std::shared_ptr<const IrisBlockIds> ids = currentIrisBlockIds();
+        const auto sea = blockRegistry().find("water");
+        gl::Uniform1f(at, ids && sea ? static_cast<float>(ids->of(*sea)) : 0.0f);
+    }
+    if (const gl::GLint at = location("falconLodHole"); at >= 0) gl::Uniform3f(at, holeX, holeZ, holeRadius2);
+    if (water) {
+        for (std::size_t slot = 0; slot < pass.targets.size(); ++slot) {
+            const int index = pass.targets[slot];
+            bool blend = true;
+            if (const auto it = pass.blend.find(index); it != pass.blend.end()) blend = it->second;
+            else if (const auto all = pass.blend.find(-1); all != pass.blend.end()) blend = all->second;
+            if (blend) gl::Enablei(gl::BLEND, static_cast<gl::GLuint>(slot));
+            else gl::Disablei(gl::BLEND, static_cast<gl::GLuint>(slot));
+        }
+    }
+    return true;
+}
+
+void IrisPipeline::setLodTile(float x, float y, float z, float cell) {
+    setChunkOffset(x, y, z);
+    if (current_ == nullptr) return;
+    if (const gl::GLint at = uniform(*current_, "falconLodCell"); at >= 0) gl::Uniform1f(at, cell);
 }
 
 bool IrisPipeline::useShadow(bool translucent) { return use(translucent && shadowWater_.program != 0 ? shadowWater_ : shadow_, true); }

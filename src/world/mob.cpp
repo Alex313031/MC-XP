@@ -5,6 +5,8 @@
 #include "falcon/world/player.hpp"
 #include "falcon/world/world_save.hpp"
 
+#include "mob_brain.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -37,7 +39,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"spider", MobKind::Hostile, 16.0f, 0.3f, 2.0f, 16.0f, kMobNeutralInDaylight | kMobLeaps | kMobClimbs, 5, {{{"string", 0, 2, 1.0f}, {"spider_eye", 1, 1, 0.33f}}}},
         {"cave_spider", MobKind::Hostile, 12.0f, 0.3f, 2.0f, 16.0f, kMobLeaps | kMobClimbs, 5, {{{"string", 0, 2, 1.0f}, {"spider_eye", 1, 1, 0.33f}}}},
         {"iron_golem", MobKind::Neutral, 100.0f, 0.25f, 7.0f, 16.0f, kMobAngryWhenHurt, 5, {{{"iron_ingot", 0, 2, 1.0f}, {"poppy", 0, 2, 1.0f}}}},
-        {"snow_golem", MobKind::Passive, 4.0f, 0.2f, 0.0f, 16.0f, kMobNoFallDamage, 1, {{{"snowball", 0, 15, 1.0f}}}},
+        {"snow_golem", MobKind::Passive, 4.0f, 0.2f, 0.0f, 16.0f, kMobNoFallDamage | kMobHurtByWater, 1, {{{"snowball", 0, 15, 1.0f}}}},
         {"piglin", MobKind::Neutral, 16.0f, 0.23f, 5.0f, 35.0f, kMobAngryWhenHurt | kMobFireImmune, 5, {{{"gold_nugget", 0, 1, 1.0f}}}},
         {"piglin_brute", MobKind::Hostile, 50.0f, 0.23f, 7.0f, 35.0f, kMobFireImmune, 5, {{{"gold_nugget", 0, 1, 1.0f}}}},
         {"drowned", MobKind::Hostile, 20.0f, 0.23f, 3.0f, 35.0f, 0, 5, {{{"rotten_flesh", 0, 2, 1.0f}, {"copper_ingot", 1, 1, 0.11f}}}},
@@ -66,25 +68,47 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"bat", MobKind::Passive, 6.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
         {"silverfish", MobKind::Hostile, 8.0f, 0.3f, 1.0f, 16.0f, 0, 5, {{}}},
         {"endermite", MobKind::Hostile, 8.0f, 0.3f, 2.0f, 16.0f, 0, 3, {{}}},
-        {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobLeaps, 1, {{{"slime_ball", 0, 2, 1.0f}}}},
-        {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"ink_sac", 1, 3, 1.0f}}}},
+        {"slime", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube, 1, {{{"slime_ball", 0, 2, 1.0f}}}},
+        {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f}}}},
+        {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"ink_sac", 1, 3, 1.0f}}}},
+        {"glow_squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"glow_ink_sac", 1, 3, 1.0f}}}},
+        {"dolphin", MobKind::Neutral, 10.0f, 0.2f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1, {{{"cod", 0, 1, 1.0f}}}},
+        {"axolotl", MobKind::Passive, 14.0f, 0.2f, 2.0f, 16.0f, kMobSwims, 1, {{}}},
+        {"frog", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobNoFallDamage, 1, {{}}},
+        {"guardian", MobKind::Hostile, 30.0f, 0.2f, 6.0f, 16.0f, kMobSwims, 10, {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.4f}, {"prismarine_crystals", 1, 1, 0.4f}}}},
+        {"elder_guardian", MobKind::Hostile, 80.0f, 0.2f, 8.0f, 16.0f, kMobSwims, 10,
+         {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.5f}, {"prismarine_crystals", 1, 1, 0.33f}, {"wet_sponge", 1, 1, 1.0f}}}},
+        {"shulker", MobKind::Hostile, 30.0f, 0.0f, 4.0f, 16.0f, kMobRooted, 5, {{{"shulker_shell", 1, 1, 0.5f}}}},
+        {"vex", MobKind::Hostile, 14.0f, 0.3f, 4.0f, 16.0f, kMobFlies | kMobNoClip | kMobNoFallDamage, 3, {{}}},
+        {"wither", MobKind::Hostile, 300.0f, 0.6f, 8.0f, 40.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage, 50, {{{"nether_star", 1, 1, 1.0f}}}},
+        {"skeleton_horse", MobKind::Passive, 15.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"bone", 0, 2, 1.0f}}}},
+        {"zombie_horse", MobKind::Passive, 25.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"rotten_flesh", 2, 3, 1.0f}}}},
+        {"ravager", MobKind::Hostile, 100.0f, 0.3f, 12.0f, 32.0f, 0, 20, {{{"saddle", 1, 1, 1.0f}}}},
+        {"zoglin", MobKind::Hostile, 40.0f, 0.3f, 6.0f, 16.0f, kMobFireImmune, 5, {{{"rotten_flesh", 1, 3, 1.0f}}}},
+        {"camel", MobKind::Passive, 32.0f, 0.09f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"armadillo", MobKind::Passive, 12.0f, 0.14f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"sniffer", MobKind::Passive, 14.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"allay", MobKind::Passive, 20.0f, 0.1f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 0, {{}}},
+        {"breeze", MobKind::Hostile, 30.0f, 0.63f, 3.0f, 24.0f, kMobNoFallDamage, 10, {{{"breeze_rod", 1, 2, 1.0f}}}},
+        {"creaking", MobKind::Hostile, 1.0f, 0.4f, 3.0f, 32.0f, 0, 0, {{}}},
+        {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
-        {"bee", MobKind::Passive, 10.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{}}},
-        {"strider", MobKind::Passive, 20.0f, 0.2f, 0.0f, 16.0f, kMobFireImmune, 1, {{{"string", 2, 5, 1.0f}}}},
-        {"phantom", MobKind::Hostile, 20.0f, 0.3f, 2.0f, 35.0f, kMobFlies | kMobNoFallDamage, 5, {{{"phantom_membrane", 0, 1, 1.0f}}}},
+        {"bee", MobKind::Neutral, 10.0f, 0.3f, 2.0f, 16.0f, kMobFlies | kMobNoFallDamage | kMobAngryWhenHurt, 1, {{}}},
+        {"strider", MobKind::Passive, 20.0f, 0.2f, 0.0f, 16.0f, kMobFireImmune | kMobHurtByWater, 1, {{{"string", 2, 5, 1.0f}}}},
+        {"phantom", MobKind::Hostile, 20.0f, 0.3f, 2.0f, 35.0f, kMobFlies | kMobNoFallDamage | kMobBurnsInDaylight, 5, {{{"phantom_membrane", 0, 1, 1.0f}}}},
         {"warden", MobKind::Hostile, 500.0f, 0.3f, 30.0f, 35.0f, 0, 5, {{{"sculk_catalyst", 1, 1, 1.0f}}}},
         {"enderman", MobKind::Neutral, 40.0f, 0.3f, 7.0f, 64.0f, kMobTeleports | kMobAngryWhenLookedAt | kMobHurtByWater, 5, {{{"ender_pearl", 0, 1, 1.0f}}}},
         {"zombified_piglin", MobKind::Neutral, 20.0f, 0.23f, 5.0f, 35.0f, kMobAngryWhenHurt | kMobFireImmune, 5, {{{"rotten_flesh", 0, 1, 1.0f}, {"gold_nugget", 0, 1, 1.0f}}}},
-        {"blaze", MobKind::Hostile, 20.0f, 0.23f, 6.0f, 48.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage, 10, {{{"blaze_rod", 0, 1, 1.0f}}}},
+        {"blaze", MobKind::Hostile, 20.0f, 0.23f, 6.0f, 48.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage | kMobHurtByWater, 10, {{{"blaze_rod", 0, 1, 1.0f}}}},
         {"ender_dragon", MobKind::Hostile, 200.0f, 0.4f, 10.0f, 150.0f, kMobFlies | kMobFireImmune | kMobNoFallDamage | kMobDragon, 0, {{}}},  // (its experience and their timing are EnderDragon.tickDeath's: EnderDragon has no loot table)
         {"end_crystal", MobKind::Passive, 1.0f, 0.0f, 0.0f, 0.0f, kMobCrystal | kMobFireImmune | kMobNoFallDamage, 0, {{}}},
         {"ghast", MobKind::Hostile, 10.0f, 0.1f, 0.0f, 100.0f, kMobFlies | kMobFireballs | kMobFireImmune | kMobNoFallDamage, 5, {{{"ghast_tear", 0, 1, 1.0f}, {"gunpowder", 0, 2, 1.0f}}}},
         // The four fish a bucket carries (MobBucketItem). They are fish: no attack, no brain worth the name, and what a catch gives.
-        {"cod", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"cod", 1, 1, 1.0f}}}},
-        {"salmon", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"salmon", 1, 1, 1.0f}}}},
-        {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{{"pufferfish", 1, 1, 1.0f}}}},
-        {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, 0, 1, {{}}},
+        {"cod", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"cod", 1, 1, 1.0f}}}},
+        {"salmon", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"salmon", 1, 1, 1.0f}}}},
+        {"pufferfish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"pufferfish", 1, 1, 1.0f}}}},
+        {"tropical_fish", MobKind::Passive, 3.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{}}},
     };
     return table;
 }
@@ -130,7 +154,7 @@ void moveBody(const Level& level, Mob& m, double dx, double dy, double dz, bool 
     const bool hitX = std::abs(dx - actual[0]) > 1.0e-5, hitZ = std::abs(dz - actual[2]) > 1.0e-5;
     const bool groundedAfter = m.onGround || (dy < 0.0 && std::abs(dy - actual[1]) > 1.0e-9);
     if (step && groundedAfter && (hitX || hitZ)) {
-        const double up = collideAabb(level, box, 0.0, 0.6, 0.0)[1];
+        const double up = collideAabb(level, box, 0.0, mountStepHeight(m.species->id), 0.0)[1];
         if (up > 0.0) {
             const auto over = collideAabb(level, box.moved(0.0, up, 0.0), dx, 0.0, dz);
             if (over[0] * over[0] + over[2] * over[2] > actual[0] * actual[0] + actual[2] * actual[2]) {
@@ -206,30 +230,32 @@ struct KitRule {
     int pickUp = 0;
 };
 
-// The four tiers a mob's armour set comes in, [material][head, chest, legs, feet], in the game's own order (a zombie's getArmorItemForSlot: leather,
-// chainmail, iron, diamond). The whole set is one material: a mob wears a matching set, never a mix.
-constexpr const char* kArmorSets[4][4] = {
+// The six tiers a mob's armour set comes in, [material][head, chest, legs, feet] (Mob.getEquipmentForSlot). The whole set is one material.
+constexpr const char* kArmorSets[6][4] = {
     {"leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"},
+    {"copper_helmet", "copper_chestplate", "copper_leggings", "copper_boots"},
+    {"golden_helmet", "golden_chestplate", "golden_leggings", "golden_boots"},
     {"chainmail_helmet", "chainmail_chestplate", "chainmail_leggings", "chainmail_boots"},
     {"iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"},
     {"diamond_helmet", "diamond_chestplate", "diamond_leggings", "diamond_boots"},
 };
 
-// The kits of the species Falcon has. The armour roll and the 0.55 pick-up roll are the zombie's and the skeleton's (the game gives both the same
-// numbers); a zombie's iron sword is set to a drop chance of 2.0, which the game reads as "always drops", and that is where its iron comes from.
+// The kits of the species Falcon has. The weapons that are rolled (the zombie's family, the piglins, the drowned) are in rollMobKit itself.
 const KitRule kKits[] = {
-    {"zombie", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
-    {"husk", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
-    {"drowned", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
-    {"zombie_villager", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
+    {"zombie", nullptr, nullptr, 1.0f, 0.085f, true, -1},
+    {"husk", nullptr, nullptr, 1.0f, 0.085f, true, -1},
+    {"drowned", nullptr, nullptr, 1.0f, 0.085f, false, -1},
+    {"zombie_villager", nullptr, nullptr, 1.0f, 0.085f, true, -1},
     {"skeleton", "bow", nullptr, 1.0f, 0.085f, true, -1},  // (an archer carries its bow: it shoots through the archer brain, not this)
     {"stray", "bow", nullptr, 1.0f, 0.085f, true, -1},
     {"bogged", "bow", nullptr, 1.0f, 0.085f, true, -1},
     {"wither_skeleton", "stone_sword", nullptr, 1.0f, 0.085f, false, 0},
-    {"piglin", "golden_sword", "crossbow", 1.0f, 0.085f, false, 1},
+    {"piglin", nullptr, nullptr, 1.0f, 0.085f, false, 1},
+    {"zombified_piglin", nullptr, nullptr, 1.0f, 0.085f, false, 0},
     {"piglin_brute", "golden_axe", nullptr, 1.0f, 0.085f, false, 1},
     {"pillager", "crossbow", nullptr, 1.0f, 0.085f, false, 0},
     {"vindicator", "iron_axe", nullptr, 1.0f, 0.085f, false, 0},
+    {"vex", "iron_sword", nullptr, 1.0f, 0.0f, false, 0},
 };
 
 const KitRule* kitRuleOf(const std::string& type) {
@@ -301,20 +327,33 @@ MobKit rollMobKit(const std::string& type, int difficulty, const std::function<f
     // time a chunk has been inhabited and the phase of the moon; Falcon keeps neither, so the difficulty is the whole of it here.)
     const float special = difficulty <= 0 ? 0.0f : difficulty == 1 ? 0.75f : difficulty == 2 ? 1.0f : 1.5f;
     if (rule->pickUp != 0) kit.canPickUpLoot = rule->pickUp > 0 || random() < 0.55f * special;
-    if (rule->hand2 != nullptr) {
-        kit.hand = random() < 0.5f ? rule->hand : rule->hand2;
-    } else if (rule->hand != nullptr && (rule->handChance >= 1.0f || random() < rule->handChance * special)) {
+    const auto roll = [&](int bound) { return std::min(bound - 1, static_cast<int>(random() * static_cast<float>(bound))); };
+    if (type == "zombie" || type == "husk" || type == "zombie_villager") {  // Zombie: a sword one time in six, a spear one, a shovel the other four
+        if (special > 0.0f && random() < (difficulty >= 3 ? 0.05f : 0.01f)) {
+            const int which = roll(6);
+            kit.hand = which == 0 ? "iron_sword" : which == 1 ? "iron_spear" : "iron_shovel";
+        }
+    } else if (type == "drowned") {  // Drowned: one in ten holds something, a trident ten times in sixteen
+        if (random() > 0.9f) kit.hand = roll(16) < 10 ? "trident" : "fishing_rod";
+    } else if (type == "piglin") {  // Piglin.createSpawnWeapon, and each piece of gold armour on its own one in ten
+        kit.hand = random() < 0.5f ? "crossbow" : roll(10) == 0 ? "golden_spear" : "golden_sword";
+        for (int piece = 0; piece < 4; ++piece) {
+            if (random() < 0.1f) kit.armor[static_cast<std::size_t>(piece)] = kArmorSets[2][piece];
+        }
+    } else if (type == "zombified_piglin") {
+        kit.hand = roll(20) == 0 ? "golden_spear" : "golden_sword";
+    } else if (rule->hand != nullptr) {
         kit.hand = rule->hand;
     }
     if (kit.hand != nullptr) kit.handDropChance = rule->handDrop;
     if (!rule->armor || special <= 0.0f || random() >= 0.15f * special) return kit;
-    // The armour itself: a tier to start in (leather or chainmail), three rolls of 9.5 % that move the set up a tier each, and then the pieces
-    // from the head down, a side chance (a quarter of the set on Easy and Normal, a tenth on Hard) of stopping at each one.
-    int tier = random() < 0.5f ? 0 : 1;
-    if (random() < 0.095f) ++tier;
-    if (random() < 0.095f) ++tier;
-    if (random() < 0.095f) ++tier;
-    tier = std::min(tier, 3);
+    // Mob.populateDefaultEquipmentSlots: a tier to start in, three rolls that move the set up a tier each, and then the pieces from the head
+    // down, with a chance before each one after the first (a quarter on Easy and Normal, a tenth on Hard) of stopping there.
+    int tier = roll(3);
+    for (int i = 0; i < 3; ++i) {
+        if (random() < 0.1087f) ++tier;
+    }
+    tier = std::min(tier, 5);
     const float stop = difficulty >= 3 ? 0.1f : 0.25f;
     for (int piece = 0; piece < 4; ++piece) {
         if (piece > 0 && random() < stop) break;
@@ -394,14 +433,47 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.z = m.zo = z;
     m.yaw = m.yawo = random() * 360.0f - 180.0f;
     m.health = species->health;
-    m.persistent = persistent;
+    rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
+    m.persistent = persistent || type == "elder_guardian" || type == "shulker" || type == "wither";  // (the ones that never go away)
     m.ambientTimer = -randomInt(80);
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
+    if (type == "axolotl") m.variant = randomInt(4);  // (the four common colours; the blue one only comes of breeding)
     if (type == "villager") m.trader.emplace();  // (a villager is born with no job: it takes one from a workstation, Villager.assignProfessionWhenSpawned)
     rollEquipment(m);
+    if ((species->traits & kMobCube) != 0) setCubeSize(m, 1 << randomInt(3));  // (Slime.finalizeSpawn: 1, 2 or 4)
     mobs_.push_back(std::move(m));
     return &mobs_.back();
+}
+
+void Mobs::setCubeSize(Mob& m, int size) const {
+    m.size = std::clamp(size, 1, 127);
+    const float f = static_cast<float>(m.size);
+    m.baseHealth = f * f;
+    m.health = m.baseHealth;
+    if (std::string_view(m.species->id) == "slime") m.baseSpeed = 0.2f + 0.1f * f;
+    m.width = m.height = 0.52f * f;
+}
+
+void Mobs::convert(Mob& m, const char* into) {
+    const MobSpecies* species = mobSpecies(into);
+    if (species == nullptr) return;
+    m.species = species;
+    float w = 0.6f, h = 1.8f;
+    MobRenderer::sizeOf(into, w, h);
+    m.width = w;
+    m.height = h;
+    applyAgeSize(m);
+    m.baseHealth = m.baseSpeed = 0.0f;
+    m.health = species->health;
+    m.effects.clear();
+    m.path.clear();
+    m.target = m.angry = m.fuse = m.stateTicks = m.variant = m.love = 0;
+    if (std::string_view(into) == "villager") {
+        if (!m.trader) m.trader.emplace();
+    } else {
+        m.trader.reset();
+    }
 }
 
 Mob* Mobs::find(int id) {
@@ -434,7 +506,7 @@ int Mobs::pick(const std::array<double, 3>& eye, const std::array<double, 3>& lo
     int found = -1;
     double best = maxDistance;
     for (const Mob& m : mobs_) {
-        if (m.dead()) continue;
+        if (m.dead() || m.mount.ridden) continue;  // (the crosshair never rests on what one is sitting on)
         const Aabb b = m.box();
         const double lo[3] = {b.minX, b.minY, b.minZ}, hi[3] = {b.maxX, b.maxY, b.maxZ};
         double tNear = 0.0, tFar = best;
@@ -482,7 +554,18 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (dragon && m->dragonPhase == 9) return false;  // (EnderDragon.hurt: a dying dragon takes no more blows)
     // What it wears takes its share first (CombatRules.getDamageAfterAbsorb, in LivingEntity.actuallyHurt before the half second of invulnerability
     // is looked at), so a blow of the same strength does the same to an armoured mob as to an armoured player.
-    float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, mobArmorOf(m->equipment));
+    MobArmor worn = mobArmorOf(m->equipment);
+    if (!m->mount.bodyArmor.isEmpty()) {  // (a horse's armour is in the body slot, outside the four a humanoid fills)
+        worn.points += m->mount.bodyArmor.type().armor;
+        worn.toughness += m->mount.bodyArmor.type().armorToughness;
+    }
+    if ((m->species->traits & kMobRooted) != 0 && m->action <= 0.0f) worn.points += 20.0f;  // (a closed shulker: Shulker's covered armour modifier)
+    if (std::string_view(m->species->id) == "wither") {
+        if (m->stateTicks > 0) return false;  // (WitherBoss: nothing hurts it while it forms)
+        worn.points += 4.0f;
+    }
+    float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn);
+    if (std::string_view(m->species->id) == "armadillo" && m->action > 0.5f) applied = std::max(0.0f, (applied - 1.0f) / 2.0f);  // (rolled up: Armadillo.hurtServer)
     if (applied <= 0.0f) return false;
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
         if (applied <= m->lastHurt) return false;
@@ -495,6 +578,13 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->hurtTime = 10;
     }
     m->health -= applied;
+    const std::string_view kind = m->species->id;
+    if (byPlayer && !m->tamed && kind != "creeper" && kind != "end_crystal") ownerFoe_ = m->id;
+    // Guardian.hurtServer: its spines answer a blow struck by hand (knockback is what tells one from an arrow or the world's own harm).
+    if (byPlayer && knockback > 0.0f && (kind == "guardian" || kind == "elder_guardian") && std::abs(fromX - playerAt_[0]) < 0.6 && std::abs(fromZ - playerAt_[1]) < 0.6 && host_.hurtPlayer) {
+        host_.hurtPlayer(2.0f, m->x, m->z, 0.0f);
+    }
+    knockback *= kind == "ravager" ? 0.25f : kind == "zoglin" ? 0.4f : 1.0f;  // (KNOCKBACK_RESISTANCE)
     if (knockback > 0.0f && !dragon) push(id, knockback, fromX - m->x, fromZ - m->z);  // (pushed away from where the blow came from; the dragon keeps its course)
     const bool hostile = m->species->kind != MobKind::Passive;
     const std::string base = std::string("entity.") + m->species->id + ".";
@@ -528,12 +618,12 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (m->species->kind == MobKind::Passive) {
         m->panic = 100;
         m->path.clear();
-    } else {
+    } else if (!m->tamed && !m->playerCreated && (byPlayer || m->species->kind == MobKind::Hostile)) {
         m->target = 1;
-        if ((m->species->traits & (kMobAngryWhenHurt | kMobAngryWhenLookedAt | kMobNeutralInDaylight)) != 0 && byPlayer) m->angry = 600 + randomInt(400);
-        if ((m->species->traits & kMobAngryWhenHurt) != 0) {  // the others near it join in
+        if ((m->species->traits & (kMobAngryWhenHurt | kMobAngryWhenLookedAt | kMobNeutralInDaylight)) != 0 && byPlayer && !m->playerCreated) m->angry = 600 + randomInt(400);
+        if ((m->species->traits & kMobAngryWhenHurt) != 0 && byPlayer) {  // the others near it join in
             for (Mob& other : mobs_) {
-                if (&other != m && other.species == m->species && std::abs(other.x - m->x) < 16.0 && std::abs(other.z - m->z) < 16.0 && std::abs(other.y - m->y) < 10.0) {
+                if (&other != m && !other.tamed && other.species == m->species && std::abs(other.x - m->x) < 16.0 && std::abs(other.z - m->z) < 16.0 && std::abs(other.y - m->y) < 10.0) {
                     other.angry = 600 + randomInt(400);
                     other.target = 1;
                 }
@@ -565,9 +655,42 @@ void Mobs::die(Mob& m) {
     const bool byPlayer = m.lastHurt < 0.0f;
     const bool hostile = m.species->kind != MobKind::Passive;
     if (host_.sound) host_.sound(std::string("entity.") + m.species->id + ".death", m.x, m.y + 0.5, m.z, 1.0f, 1.0f + (random() - random()) * 0.2f, hostile);
-    // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
-    if (m.baby()) return;
+    if (m.mount.saddled && host_.dropItem) {  // (a saddle is the player's own: it is always given back)
+        if (const auto saddle = itemRegistry().find("saddle")) host_.dropItem(ItemStack(*saddle, 1), m.x, m.y + 0.3, m.z);
+    }
+    if (!m.mount.bodyArmor.isEmpty() && host_.dropItem) host_.dropItem(m.mount.bodyArmor, m.x, m.y + 0.3, m.z);
+    if (m.mount.chested && host_.dropItem) {  // AbstractChestedHorse.dropEquipment: the chest and everything in it
+        if (const auto chest = itemRegistry().find("chest")) host_.dropItem(ItemStack(*chest, 1), m.x, m.y + 0.3, m.z);
+        for (const ItemStack& stack : m.mount.chest) {
+            if (!stack.isEmpty()) host_.dropItem(stack, m.x, m.y + 0.3, m.z);
+        }
+    }
+    if (chargedBlast_ && host_.dropItem) {  // (the game's charged_creeper loot: one head a blast)
+        const std::string_view id = m.species->id;
+        const char* head = id == "zombie" ? "zombie_head" : id == "skeleton" ? "skeleton_skull" : id == "wither_skeleton" ? "wither_skeleton_skull" : id == "creeper" ? "creeper_head" : id == "piglin" ? "piglin_head" : nullptr;
+        if (const auto item = head != nullptr ? itemRegistry().find(head) : std::nullopt) {
+            host_.dropItem(ItemStack(*item, 1), m.x, m.y + 0.3, m.z);
+            chargedBlast_ = false;
+        }
+    }
+    // An animal that has not grown up drops no loot and pays no experience; a baby monster pays 12 (Zombie.getBaseExperienceReward, two and a half times).
+    if (m.baby() && m.species->kind != MobKind::Hostile && std::string_view(m.species->id) != "piglin" && std::string_view(m.species->id) != "zombified_piglin") return;
+    bool loot = true;
+    if ((m.species->traits & kMobCube) != 0) {
+        // AbstractCubeMob.remove: a big one breaks into two to four of half its size. Their loot tables: a slime's ball only from the smallest, a magma
+        // cube's cream only from the bigger ones.
+        const bool magma = std::string_view(m.species->id) == "magma_cube";
+        loot = magma ? m.size > 1 : m.size == 1;
+        for (int i = 0, n = m.size > 1 ? 2 + randomInt(3) : 0; i < n; ++i) {
+            const double half = static_cast<double>(m.width) * 0.25;
+            queueSpawn(m.species->id, m.x + (i % 2 == 0 ? -half : half), m.y + 0.5, m.z + (i / 2 == 0 ? -half : half), m.size / 2);
+        }
+    }
     if (host_.dropItem) {
+        // Enderman.dropCustomDeathLoot: what it was carrying.
+        if (m.carried != Block::Air) {
+            if (const auto item = itemRegistry().find(blockRegistry().type(m.carried).name)) host_.dropItem(ItemStack(*item, 1), m.x, m.y + 0.3, m.z);
+        }
         // What it wore and held (Mob.dropCustomDeathLoot): every slot with something in it is rolled for, the game's DEFAULT_EQUIPMENT_DROP_CHANCE
         // of 8.5 % a piece, and a slot the mob set to 1 or more always drops (a zombie's iron sword is set to 2.0). What is taken up off the ground
         // is dropped the same way, so a mob's kit is a thing to go and collect.
@@ -579,17 +702,39 @@ void Mobs::die(Mob& m) {
             if (mobLogEnabled()) falcon::log::line("mob: %s #%d dropped its %s (chance %.3f)\n", m.species->id, m.id, m.equipment[slot].type().name.c_str(), static_cast<double>(chance));
         }
         for (const MobDrop& drop : m.species->drops) {
-            if (drop.item == nullptr) break;
+            if (drop.item == nullptr || !loot) break;
+            std::string_view name = drop.item;
+            // killed_by_player in the tables: a blaze's rod, a spider's eye and the undead's rare iron only come of the player's own kill.
+            if (!byPlayer && (name == "blaze_rod" || name == "spider_eye" || drop.chance < 0.2f)) continue;
             if (random() >= drop.chance) continue;
+            // Sheep's loot goes by its colour, and a shorn one has none to leave.
+            std::string wool;
+            if (name == "white_wool") {
+                if (m.sheared) continue;
+                wool = woolItemName(m.woolColor);
+                name = wool;
+            }
+            // furnace_smelt on a burning kill: it comes already cooked.
+            if (m.burn > 0) {
+                name = name == "porkchop" ? "cooked_porkchop" : name == "beef" ? "cooked_beef" : name == "mutton" ? "cooked_mutton" : name == "chicken" ? "cooked_chicken" :
+                       name == "rabbit" ? "cooked_rabbit" : name == "cod" ? "cooked_cod" : name == "salmon" ? "cooked_salmon" : name;
+            }
             const int n = drop.min + (drop.max > drop.min ? randomInt(drop.max - drop.min + 1) : 0);
-            const auto item = itemRegistry().find(drop.item);
+            const auto item = itemRegistry().find(name);
             if (n <= 0 || !item) continue;
             host_.dropItem(ItemStack(*item, n), m.x, m.y + 0.3, m.z);
+        }
+        // The rare drops no row above holds: a zombie's iron, carrot or potato and a wither skeleton's skull, one kill in forty.
+        const std::string_view id = m.species->id;
+        if (byPlayer && random() < 0.025f) {
+            const char* rare = id == "zombie" || id == "husk" ? (randomInt(2) == 0 ? "carrot" : "potato") : id == "wither_skeleton" ? "wither_skeleton_skull" : nullptr;
+            if (const auto item = rare != nullptr ? itemRegistry().find(rare) : std::nullopt) host_.dropItem(ItemStack(*item, 1), m.x, m.y + 0.3, m.z);
         }
     }
     // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
     // ExperienceOrb.award); it is not added to the bar from here.
-    if (byPlayer && host_.addExperience) host_.addExperience(m.species->xp > 1 ? m.species->xp : 1 + randomInt(3), m.x, m.y + 0.5, m.z);
+    const int points = (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? m.species->xp * 5 / 2 : m.species->xp) : 1 + randomInt(3);
+    if (byPlayer && host_.addExperience) host_.addExperience(points, m.x, m.y + 0.5, m.z);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -601,12 +746,54 @@ void Mobs::die(Mob& m) {
 void Mobs::pickUpItems(std::vector<ItemEntity>& items) {
     if (items.empty()) return;
     for (Mob& m : mobs_) {
-        if (!m.canPickUpLoot || m.dead()) continue;
+        if (!m.dead() && std::string_view(m.species->id) == "allay" && !m.equipment[kMobHand].isEmpty() && m.shootCooldown <= 0) {
+            // AllayAi: it looks for dropped items like the one it holds, and gathers them up to a stack.
+            double best = 16.0 * 16.0;
+            const Aabb at = m.box();
+            const Aabb reach{at.minX - 0.6, at.minY - 0.6, at.minZ - 0.6, at.maxX + 0.6, at.maxY + 0.6, at.maxZ + 0.6};
+            for (ItemEntity& item : items) {
+                if (item.stack.isEmpty() || item.pickupDelay > 0 || item.stack.item != m.equipment[kMobHand].item || m.stateTicks >= 64) continue;
+                if (item.box().intersects(reach)) {
+                    const int take = std::min(item.stack.count, 64 - m.stateTicks);
+                    m.stateTicks += take;
+                    item.stack.shrink(take);
+                    if (item.stack.isEmpty()) item.stack = ItemStack();
+                    if (host_.sound) host_.sound("entity.item.pickup", m.x, m.y, m.z, 0.2f, 2.0f, false);
+                    continue;
+                }
+                const double x = item.x - m.x, y = item.y - m.y, z = item.z - m.z;
+                if (x * x + y * y + z * z < best) {
+                    best = x * x + y * y + z * z;
+                    m.flyTargetX = item.x;
+                    m.flyTargetY = item.y;
+                    m.flyTargetZ = item.z;
+                    m.flyTimer = 5;
+                }
+            }
+        }
+        // Piglin.wantsToPickUp: a grown one takes a thrown ingot and barters for it.
+        if (std::string_view(m.species->id) == "piglin" && !m.dead() && !m.baby() && m.stateTicks == 0 && m.angry == 0) {
+            const Aabb at = m.box();
+            for (ItemEntity& item : items) {
+                if (item.pickupDelay > 0 || item.stack.isEmpty() || item.stack.type().name != "gold_ingot") continue;
+                if (!item.box().intersects({at.minX - 1.0, at.minY - 0.5, at.minZ - 1.0, at.maxX + 1.0, at.maxY + 0.5, at.maxZ + 1.0})) continue;
+                item.stack.shrink(1);
+                if (item.stack.isEmpty()) item.stack = ItemStack();
+                m.stateTicks = 120;
+                if (host_.sound) host_.sound("entity.piglin.admiring_item", m.x, m.y, m.z, 1.0f, 1.0f, false);
+                break;
+            }
+        }
+        if ((!m.canPickUpLoot && !m.trader) || m.dead()) continue;
         const Aabb box = m.box();
         const Aabb reach{box.minX - 1.0, box.minY - 0.5, box.minZ - 1.0, box.maxX + 1.0, box.maxY + 0.5, box.maxZ + 1.0};
         for (ItemEntity& item : items) {
             if (item.pickupDelay > 0 || item.stack.isEmpty()) continue;
             if (!item.box().intersects(reach)) continue;
+            if (m.trader) {
+                if (villagerTakesFood(m, item.stack)) break;
+                continue;
+            }
             MobSlot slot = kMobSlotCount;
             if (!mobWantsItem(m.equipment, item.stack, &slot)) continue;
             if (mobLogEnabled()) {
@@ -690,6 +877,7 @@ bool Mobs::tame(int id) {
     emitAround(*m, "heart", 7);
     m->tamed = true;
     m->sitting = false;
+    if (std::string_view(m->species->id) == "wolf") m->health = m->baseHealth = 40.0f;  // (Wolf.applyTamingSideEffects)
     m->collarColor = std::string_view(m->species->id) == "wolf" ? kWolfCollarRed : kSheepWoolWhite;  // (a wolf's collar is red, a cat's white)
     falcon::log::line("animal: %s #%d tamed\n", m->species->id, m->id);
     return true;
@@ -741,18 +929,27 @@ bool Mobs::dye(int id, int color) {
 void Mobs::breed(Mob& a, Mob& b) {
     a.love = b.love = 0;
     a.growingAge = b.growingAge = kAnimalBreedCooldown;
+    if (a.trader && b.trader) {  // Villager.eatAndDigestFood: each child costs both twelve points
+        a.trader->food -= 12;
+        b.trader->food -= 12;
+    }
     births_.push_back({a.id, b.id});
 }
 
 // And its second half: the baby between them, at half the size, with the mean of their speed and health (Animal's attribute inheritance, drawn a
 // twentieth either way), and the player paid the one to seven points a new animal is worth.
 void Mobs::finishBirths() {
+    for (const PendingSpawn& p : pending_) {
+        if (Mob* made = spawn(p.type, p.x, p.y, p.z); made != nullptr && (made->species->traits & kMobCube) != 0) setCubeSize(*made, p.size);
+    }
+    pending_.clear();
     for (const std::array<int, 2>& birth : births_) {
         const Mob* a = find(birth[0]);
         const Mob* b = find(birth[1]);
-        if (a == nullptr || b == nullptr || a->dead() || b->dead() || a->species != b->species) continue;
+        if (a == nullptr || b == nullptr || a->dead() || b->dead()) continue;
+        if (a->species != b->species && !mountSpeciesMate(a->species->id, b->species->id)) continue;
         // Everything the baby needs of its parents is read before it is put into the list: that list is what holds them, and it may move.
-        const std::string type = a->species->id;
+        const std::string type = a->species != b->species ? std::string("mule") : std::string(a->species->id);  // (a horse and a donkey make a mule)
         const int idA = a->id, idB = b->id;
         const float speed = animalInherit(a->speedValue(), b->speedValue(), random());
         const float healthMax = animalInherit(a->healthValue(), b->healthValue(), random());
@@ -763,9 +960,14 @@ void Mobs::finishBirths() {
         baby->baseSpeed = speed;
         baby->baseHealth = healthMax;
         baby->health = baby->healthValue();
+        if (isHorseKind(type)) {  // (find again: spawning may have moved the parents)
+            const Mob* first = find(idA);
+            const Mob* second = find(idB);
+            if (first != nullptr && second != nullptr) inheritMountAttributes(*baby, *first, *second, [this] { return random(); });
+        }
         applyAgeSize(*baby);
         // Animal.spawnChildFromBreeding drops the one to seven points a new animal is worth as an ExperienceOrb between its parents.
-        if (host_.addExperience) host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), x, y + 0.5, z);
+        if (host_.addExperience && type != "villager") host_.addExperience(kAnimalBreedXpMin + randomInt(kAnimalBreedXpMax - kAnimalBreedXpMin + 1), x, y + 0.5, z);
         falcon::log::line("animal: %s #%d born of #%d and #%d at %.1f %.1f %.1f (speed %.2f, health %.1f)\n", baby->species->id, baby->id, idA, idB, baby->x, baby->y, baby->z,
                           static_cast<double>(baby->speedValue()), static_cast<double>(baby->healthValue()));
     }
@@ -775,27 +977,41 @@ void Mobs::finishBirths() {
 // ---------------------------------------------------------------------------------------------------------------
 // The brain
 
-struct MobBrain {
-    Mobs& mobs;
-    Mob& m;
-    const MobTick& in;
-    const Level& level;
-    double dx, dy, dz, distSq;  // to the player's feet
-
-    MobBrain(Mobs& mobs_, Mob& m_, const MobTick& in_) : mobs(mobs_), m(m_), in(in_), level(*in_.level) {
-        dx = in.player[0] - m.x;
-        dy = in.player[1] - m.y;
-        dz = in.player[2] - m.z;
-        distSq = dx * dx + dy * dy + dz * dz;
+struct MobBrain final : MobActs {
+    using MobActs::MobActs;
+    float random() override { return mobs.random(); }
+    int randomInt(int bound) override { return mobs.randomInt(bound); }
+    void hurtPlayer(float amount, float knockback) override {
+        if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
+    }
+    void effectPlayer(const char* effect, int ticks, int amplifier) override {
+        if (mobs.host_.effectPlayer) mobs.host_.effectPlayer(effect, ticks, amplifier);
+    }
+    void particle(const char* name, double x, double y, double z) override {
+        if (mobs.host_.particle) mobs.host_.particle(name, x, y, z, 0.0, 0.0, 0.0);
+    }
+    bool setBlock(int x, int y, int z, Block b) override { return mobs.host_.setBlock && mobs.host_.setBlock(x, y, z, b); }
+    void barter() override {
+        if (mobs.host_.barter) mobs.host_.barter(m.x, m.y + static_cast<double>(m.height) * 0.7, m.z);
+    }
+    void explode(float power) override {
+        if (mobs.host_.explode && in.mobGriefing) mobs.host_.explode(m.x, m.y + static_cast<double>(m.height) * 0.5, m.z, power);
+    }
+    void drop(const char* item, int count) override {
+        const auto found = itemRegistry().find(item);
+        if (found && count > 0 && mobs.host_.dropItem) mobs.host_.dropItem(ItemStack(*found, count), m.x, m.y + 0.3, m.z);
+    }
+    void sound(const char* event, float volume, float pitch) override {
+        if (mobs.host_.sound) mobs.host_.sound(event, m.x, m.y + 0.5, m.z, volume, pitch, m.species->kind != MobKind::Passive);
     }
     [[nodiscard]] const MobSpecies& sp() const { return *m.species; }
     [[nodiscard]] bool has(std::uint32_t trait) const { return (sp().traits & trait) != 0; }
 
-    [[nodiscard]] bool canSeePlayer() const {
+    [[nodiscard]] bool canSeePlayer() const override {
         return lineClear(level, m.x, m.eyeY(), m.z, in.player[0], in.playerEyeY, in.player[2]);
     }
 
-    void stop() {
+    void stop() override {
         m.moveSpeed = 0.0f;
         m.path.clear();
     }
@@ -811,7 +1027,7 @@ struct MobBrain {
     }
 
     // Walks towards a cell with a path, found again now and then (a path takes some time to make: only a few are made each tick).
-    void walkTo(double tx, double ty, double tz, float speed) {
+    void walkTo(double tx, double ty, double tz, float speed) override {
         const std::array<int, 3> goal{fl(tx), fl(ty), fl(tz)};
         const double goalMoved = std::abs(goal[0] - m.pathGoal[0]) + std::abs(goal[1] - m.pathGoal[1]) + std::abs(goal[2] - m.pathGoal[2]);
         const bool done = m.pathIndex >= m.path.size();
@@ -867,20 +1083,20 @@ struct MobBrain {
         }
     }
 
-    void turnBody(float target, float maxStep) {
+    void turnBody(float target, float maxStep) override {
         const float d = std::clamp(wrapDegrees(target - m.yaw), -maxStep, maxStep);
         m.yaw += d;
     }
 
     // The head follows what the mob looks at (the player, or straight ahead), at most 75 degrees off the body.
-    void lookAt(double tx, double ty, double tz) {
+    void lookAt(double tx, double ty, double tz) override {
         const double ddx = tx - m.x, ddz = tz - m.z, ddy = ty - m.eyeY();
         const float wantYaw = std::clamp(wrapDegrees(yawTo(ddx, ddz) - m.yaw), -75.0f, 75.0f);
         const float wantPitch = std::clamp(static_cast<float>(-std::atan2(ddy, std::sqrt(ddx * ddx + ddz * ddz))) * kDegrees, -40.0f, 40.0f);
         m.headYaw += std::clamp(wantYaw - m.headYaw, -30.0f, 30.0f);
         m.headPitch += std::clamp(wantPitch - m.headPitch, -20.0f, 20.0f);
     }
-    void lookAhead() {
+    void lookAhead() override {
         m.headYaw *= 0.8f;
         m.headPitch *= 0.8f;
     }
@@ -894,11 +1110,37 @@ struct MobBrain {
             lookAhead();
             return true;
         }
+        if (m.trader) return m.love > 0 && seekPartner();  // (VillagerMakeLove)
         if (animalRule(sp().id) == nullptr) return false;
-        if (m.baby()) return followParent();
         if (m.love > 0) return seekPartner();
-        if (m.tamed) return followOwner();
+        if (tempted()) return true;
+        if (m.baby()) return followParent();
+        if (m.tamed && !isHorseKind(sp().id)) return followOwner();  // (a tamed horse stays where it was left)
         return false;
+    }
+
+    // TemptGoal: food held out within ten blocks is walked after, up to two and a half blocks off. A pig comes for a carrot on a stick too, a strider for
+    // its fungus on one. A tamed one minds its owner instead.
+    bool tempted() {
+        if (m.tamed || m.mount.ridden || in.foods == nullptr || distSq > 100.0) return false;
+        bool wanted = false;
+        for (const Item held : in.playerHolds) {
+            if (held == Item::Air) continue;
+            const std::string_view stick = steeringItem(sp().id);
+            wanted = wanted || in.foods->isFood(sp().id, held);
+            if (!stick.empty()) {
+                const auto id = itemRegistry().find(std::string(stick));
+                wanted = wanted || (id && *id == held);
+            }
+        }
+        if (!wanted) return false;
+        lookAt(in.player[0], in.playerEyeY, in.player[2]);
+        if (distSq > 6.25) {
+            walkTo(in.player[0], in.player[1], in.player[2], 1.2f);
+        } else {
+            stop();
+        }
+        return true;
     }
 
     // Animal.getBreedingPartner (what BreedGoal asks for): the nearest of its kind that is in love too, within eight blocks. At a block and a half the
@@ -908,7 +1150,12 @@ struct MobBrain {
         const double reach = kAnimalLoveRange * kAnimalLoveRange;
         double best = reach;
         for (Mob& other : mobs.mobs_) {
-            if (&other == &m || other.dead() || other.species != m.species) continue;
+            if (&other == &m || other.dead()) continue;
+            if (isHorseKind(sp().id)) {  // Horse.canMate: a horse and a donkey too, and only tamed, unhurt ones
+                if (!mountSpeciesMate(sp().id, other.species->id) || !mountCanParent(m) || !mountCanParent(other)) continue;
+            } else if (other.species != m.species) {
+                continue;
+            }
             if (!animalCanMate(m.growingAge, m.love, other.growingAge, other.love)) continue;
             if (std::abs(other.y - m.y) > 4.0) continue;
             const double ddx = other.x - m.x, ddz = other.z - m.z;
@@ -1026,6 +1273,8 @@ struct MobBrain {
         const float follow = sp().follow;
         if (distSq > static_cast<double>(follow) * static_cast<double>(follow)) return false;
         if (m.angry > 0) return true;
+        // PiglinAi.isWearingSafeArmor: a grown piglin goes for a player with no gold on them.
+        if (std::string_view(sp().id) == "piglin") return !in.playerWearsGold && !m.baby() && distSq < 256.0 && (m.target != 0 || canSeePlayer());
         if (has(kMobAngryWhenLookedAt)) {  // EnderMan.isLookingAtMe: the player's view is on its head and it can be seen
             const double ddx = m.x - in.player[0], ddy = m.eyeY() - in.playerEyeY, ddz = m.z - in.player[2];
             const double length = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
@@ -1039,6 +1288,11 @@ struct MobBrain {
                 return true;
             }
             return false;
+        }
+        // PolarBear's PolarBearAttackPlayersGoal: a grown one with a cub beside it goes for a player who comes within eight blocks.
+        if (std::string_view(sp().id) == "polar_bear" && !m.baby() && distSq < 64.0 &&
+            std::any_of(mobs.mobs_.begin(), mobs.mobs_.end(), [&](const Mob& o) { return o.species == m.species && o.baby() && std::abs(o.x - m.x) < 8.0 && std::abs(o.z - m.z) < 8.0; })) {
+            return true;
         }
         if (has(kMobAngryWhenHurt)) return false;
         if (has(kMobNeutralInDaylight)) {  // a spider only hunts where it is dim (or once it was hit)
@@ -1081,7 +1335,16 @@ struct MobBrain {
             m.attackCooldown = 20;
             const ItemStack& held = m.equipment[kMobHand];
             const float weapon = held.isEmpty() ? 0.0f : held.type().attackDamageBonus;
-            if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack + weapon, in.difficulty), m.x, m.z, 0.4f);
+            // (HoglinBase.throwTarget: a hoglin's blow throws far harder than a fist.)
+            const float shove = std::string_view(sp().id) == "hoglin" ? 1.2f : 0.4f;
+            if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(sp().attack + weapon, in.difficulty), m.x, m.z, shove);
+            // doHurtTarget's extras: CaveSpider's poison (7 s on Normal, 15 s on Hard), Husk's hunger, WitherSkeleton's wither, and the flames a
+            // burning zombie passes on (Zombie.doHurtTarget).
+            const std::string_view who = sp().id;
+            if (who == "cave_spider" && in.difficulty >= 2) effectPlayer("poison", in.difficulty >= 3 ? 300 : 140, 0);
+            if (who == "husk" && held.isEmpty()) effectPlayer("hunger", 140 * in.difficulty, 0);
+            if (who == "wither_skeleton") effectPlayer("wither", 200, 0);
+            if (who == "zombie" && held.isEmpty() && m.burn > 0 && mobs.random() < static_cast<float>(in.difficulty) * 0.3f && mobs.host_.burnPlayer) mobs.host_.burnPlayer(40 * in.difficulty);
         }
         if (has(kMobLeaps) && m.onGround && dist > 2.0 && dist < 4.0 && std::abs(dy) < 1.5 && mobs.randomInt(10) == 0) {  // LeapAtTargetGoal
             m.vx += dx / dist * 0.4 + m.vx * 0.2;
@@ -1091,7 +1354,7 @@ struct MobBrain {
         if (has(kMobTeleports)) enderman(dist);
     }
 
-    void wander() {
+    void wander() override {
         if (m.pathIndex < m.path.size()) {
             follow(0.8f);
             if (++m.stuckTimer > 100) stop();
@@ -1156,6 +1419,9 @@ struct MobBrain {
             const double speed = 1.6;
             mobs.shoot(Projectile::Kind::Arrow, m.x, m.eyeY() - 0.1, m.z, (ax / len + gauss() * 0.0075 * inaccuracy) * speed, (dirY / len + gauss() * 0.0075 * inaccuracy) * speed,
                        (az / len + gauss() * 0.0075 * inaccuracy) * speed, 2.0f, m.id);
+            // Stray.getArrow and Bogged.getArrow: tipped with slowness (30 s) or poison (5 s).
+            if (std::string_view(sp().id) == "stray") mobs.shots_.back().effects.push_back({"slowness", 600, 0, true, 1.0f});
+            if (std::string_view(sp().id) == "bogged") mobs.shots_.back().effects.push_back({"poison", 100, 0, true, 1.0f});
             if (mobs.host_.sound) mobs.host_.sound("entity.skeleton.shoot", m.x, m.eyeY(), m.z, 1.0f, 1.0f / (mobs.random() * 0.4f + 0.8f), true);
         }
     }
@@ -1164,6 +1430,15 @@ struct MobBrain {
     // feet towards its target, 1.25 blocks apart, each one a tick later than the last, and each biting for six when it has come up. The spell takes
     // a moment and leaves it open, so it only casts with the player three blocks off or more, and it still swings at anything that comes closer.
     void caster(double dist) {
+        // EvokerSummonSpellGoal: three vexes, when there are not already a swarm of them.
+        if (m.stateTicks > 0) {
+            --m.stateTicks;
+        } else if (dist < 16.0 && canSeePlayer() && std::count_if(mobs.mobs_.begin(), mobs.mobs_.end(), [](const Mob& o) { return std::string_view(o.species->id) == "vex"; }) < 4) {
+            m.stateTicks = 340;
+            m.shootCooldown = 100;
+            for (int i = 0; i < 3; ++i) mobs.queueSpawn("vex", m.x - 2.0 + mobs.randomInt(5), m.y + 1.0, m.z - 2.0 + mobs.randomInt(5));
+            sound("entity.evoker.prepare_summon", 1.0f, 1.0f);
+        }
         if (m.shootCooldown > 0) --m.shootCooldown;
         if (m.shootCooldown > 0 || dist < 3.0 || dist > 16.0 || !canSeePlayer()) return;
         m.shootCooldown = 100;  // (three seconds between spells; SpellcasterIllager's own timer)
@@ -1222,7 +1497,7 @@ struct MobBrain {
         }
         return true;
     }
-    bool teleportRandom() {
+    bool teleportRandom() override {
         for (int tries = 0; tries < 6; ++tries) {
             if (teleportTo(m.x + (static_cast<double>(mobs.random()) - 0.5) * 64.0, m.y + static_cast<double>(mobs.randomInt(64)) - 32.0, m.z + (static_cast<double>(mobs.random()) - 0.5) * 64.0)) return true;
         }
@@ -1596,9 +1871,15 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     // ---- AgeableMob's age, and Animal's love ----
     // The age counts towards 0: a baby's up to being grown (twenty minutes), a parent's down through the five minutes it takes to be ready again. At 0
     // it has grown up, and its box is the species' again.
-    if (m.growingAge != 0) {
-        m.growingAge += m.growingAge < 0 ? 1 : -1;
+    const bool monster = sp.kind == MobKind::Hostile || std::string_view(sp.id) == "piglin" || std::string_view(sp.id) == "zombified_piglin";  // (a baby monster never grows up)
+    if (m.growingAge != 0 && !(monster && m.growingAge < 0)) {
+        const bool young = m.growingAge < 0;
+        m.growingAge += young ? 1 : -1;
         if (m.growingAge == 0) applyAgeSize(m);
+        // Turtle.ageBoundaryReached: growing up sheds a scute.
+        if (m.growingAge == 0 && young && std::string_view(sp.id) == "turtle" && host_.dropItem) {
+            if (const auto scute = itemRegistry().find("turtle_scute")) host_.dropItem(ItemStack(*scute, 1), m.x, m.y + 0.1, m.z);
+        }
     }
     if (m.growingAge != 0) m.love = 0;  // (Animal.aiStep: hearts are only for a grown animal that is not in a cooldown)
     if (m.love > 0 && --m.love % 10 == 0) emitAround(m, "heart", 1);  // (Animal.aiStep)
@@ -1636,21 +1917,28 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         MobBrain brain(*this, m, in);
         m.moveSpeed = 0.0f;
         m.wantsJump = false;
-        if (sp.kind == MobKind::Passive) brain.passive();
+        if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
+        if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
+        else if (tickGoals(brain)) {}
+        else if (tickSpecialBrain(brain)) {}
+        else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();
         else if (flies) brain.flyer();
         else brain.hostile();
         // Creeper: the fuse swells or calms; at 30 (a second and a half) it goes off. Creeper.explodeCreeper: power 3, and Explosion's hurt for the player and the mobs alike
         // ((impact² + impact) / 2 * 7 * power + 1 at the middle of the blast, nothing past six blocks); only the blocks themselves are held back by mobGriefing.
         if ((sp.traits & kMobCreeper) != 0) {
+            if (m.ignited) m.fuseDir = 1;
             m.fuse = std::clamp(m.fuse + m.fuseDir, 0, 30);
             if (m.fuse >= 30) {
-                constexpr float kPower = 3.0f;
-                constexpr double kReach = 6.0;
+                const float kPower = m.charged ? 6.0f : 3.0f;
+                const double kReach = static_cast<double>(kPower) * 2.0;
                 const double ex = m.x, ey = m.y + static_cast<double>(m.height) / 2.0, ez = m.z;
                 m.health = 0.0f;
                 m.deathTime = 100;  // (gone at once)
+                chargedBlast_ = m.charged;
                 if (host_.explode && in.mobGriefing) host_.explode(ex, ey, ez, kPower);
+                chargedBlast_ = false;
                 const auto blast = [&](double cx, double cy, double cz) {
                     const double bx = cx - ex, by = cy - ey, bz = cz - ez;
                     const double dist = std::sqrt(bx * bx + by * by + bz * bz);
@@ -1675,6 +1963,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     const Block atBody = level.block(fl(m.x), fl(m.y + static_cast<double>(m.height) * 0.5), fl(m.z));
     m.inWater = registry.state(atFeet).has(kStateWater);
     m.inLava = registry.state(atFeet).has(kStateLava) || registry.state(atBody).has(kStateLava);
+    // Entity.isInWaterOrRain: rain puts a fire out, keeps the sun off the undead and hurts what water hurts.
+    const bool rained = in.rainsAt && in.rainsAt(fl(m.x), fl(m.y + static_cast<double>(m.height)), fl(m.z));
 
     if (!m.dead()) {
         // Sheep: a shorn one grows its wool back after a while, and eats the grass it stands on to do it (EatBlockGoal and Sheep.eat's turning the grass
@@ -1691,6 +1981,40 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 }
             }
         }
+        // Zombie.tick, Skeleton.tick, AbstractPiglin and Hoglin.customServerAiStep: the places that turn one creature into another. A zombie held under
+        // water drowns into one (600 ticks and 300 more), a husk loses its sand first, a skeleton in powder snow freezes into a stray, and what lives
+        // in the Nether rots outside it.
+        {
+            const std::string_view id = m.species->id;
+            const char* into = nullptr;
+            const char* sound = nullptr;
+            int need = 0;
+            if ((id == "zombie" || id == "husk") && registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
+                into = id == "husk" ? "zombie" : "drowned";
+                sound = id == "husk" ? "entity.husk.converted_to_zombie" : "entity.zombie.converted_to_drowned";
+                need = 900;
+            } else if (id == "skeleton" && std::string_view(registry.type(atBody).name) == "powder_snow") {
+                into = "stray";
+                sound = "entity.skeleton.converted_to_stray";
+                need = 440;
+            } else if (in.dimension != 1 && (id == "piglin" || id == "piglin_brute" || id == "hoglin")) {
+                into = id == "hoglin" ? "zoglin" : "zombified_piglin";
+                sound = id == "hoglin" ? "entity.hoglin.converted_to_zombified" : "entity.piglin.converted_to_zombified";
+                need = 300;
+            }
+            if (id == "zombie_villager") {  // ZombieVillager.tick: the cure that was begun runs out, and it is a villager again
+                if (m.conversion > 0 && --m.conversion == 0) {
+                    if (host_.sound) host_.sound("entity.zombie_villager.converted", m.x, m.y + 0.5, m.z, 2.0f, 1.0f, false);
+                    convert(m, "villager");
+                }
+            } else if (into == nullptr) {
+                m.conversion = 0;
+            } else if (++m.conversion >= need) {
+                m.conversion = 0;
+                if (host_.sound) host_.sound(sound, m.x, m.y + 0.5, m.z, 2.0f, 1.0f, true);
+                convert(m, into);
+            }
+        }
         // (Every blow the world itself deals goes through the armour: `#minecraft:bypasses_armor` holds in_fire, on_fire, lava, fall and the void, and
         // an enderman's water is the game's magic, which armour does not stop either. Only what a player, a mob or an explosion does is absorbed.)
         const bool fireImmune = (sp.traits & kMobFireImmune) != 0;
@@ -1698,23 +2022,84 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             if (m.age % 10 == 0) hurt(m.id, 4.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             m.burn = 300;
         }
+        // What the blocks it stands in and on do to it (BaseFireBlock and CampfireBlock.entityInside, MagmaBlock.stepOn, CactusBlock's contact).
+        // Each at most once in half a second, as the blows' own grace time has it.
+        {
+            const double half = static_cast<double>(m.width) / 2.0;
+            float fire = 0.0f;
+            bool cactus = false;
+            for (int y = fl(m.y + 0.001); y <= fl(m.y + static_cast<double>(m.height) - 0.001); ++y) {
+                for (int x = fl(m.x - half - 0.07); x <= fl(m.x + half + 0.07); ++x) {
+                    for (int z = fl(m.z - half - 0.07); z <= fl(m.z + half + 0.07); ++z) {
+                        const std::string_view name = registry.type(level.block(x, y, z)).name;
+                        if (name == "cactus") cactus = true;  // (its sides stand a sixteenth in, so touching is enough)
+                        const bool inside = x + 1 > m.x - half && x < m.x + half && z + 1 > m.z - half && z < m.z + half;
+                        if (inside && (name == "fire" || name == "soul_fire")) {
+                            fire = std::max(fire, name == "fire" ? 1.0f : 2.0f);
+                            if (!fireImmune) m.burn = std::max(m.burn, 160);
+                        }
+                    }
+                }
+            }
+            const Block under = level.block(fl(m.x), fl(m.y - 0.05), fl(m.z));
+            const std::string_view floor = registry.type(under).name;
+            if (m.onGround && floor == "magma_block") fire = std::max(fire, 1.0f);
+            if ((floor == "campfire" || floor == "soul_campfire") && registry.get(under, "lit") == "true") fire = std::max(fire, floor == "campfire" ? 1.0f : 2.0f);
+            if (m.age % 10 == 0) {
+                if (fire > 0.0f && !fireImmune) hurt(m.id, fire, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+                else if (cactus) hurt(m.id, 1.0f, m.x, m.z, 0.0f, false);
+            }
+        }
         if (m.burn > 0) {
             --m.burn;
-            if (m.inWater) m.burn = 0;
+            if (m.inWater || rained) m.burn = 0;
             if (m.burn % 20 == 0 && !fireImmune) {
                 m.invulnerable = 0;
                 hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             }
         }
-        if ((sp.traits & kMobBurnsInDaylight) != 0 && in.daylightBurns && isDay(in.dayTime) && !m.inWater && host_.light) {
+        if ((sp.traits & kMobBurnsInDaylight) != 0 && in.daylightBurns && isDay(in.dayTime) && !m.inWater && !rained && host_.light) {
             int sky = 0, block = 0;
             host_.light(fl(m.x), fl(m.y + static_cast<double>(m.height) - 0.1), fl(m.z), sky, block);
-            if (sky >= 15) m.burn = std::max(m.burn, 160);  // (sunlight on its head: Zombie.isSunBurnTick)
+            // Mob.burnUndead: a helmet takes the sun instead, and wears out under it.
+            ItemStack& helmet = m.equipment[kMobHead];
+            if (sky >= 15 && helmet.isEmpty()) {
+                m.burn = std::max(m.burn, 160);  // (sunlight on its head: Zombie.isSunBurnTick)
+            } else if (sky >= 15 && helmet.isDamageable() && random() < 0.5f) {
+                if (++helmet.damage >= helmet.maxDamage()) helmet = ItemStack();
+            }
         }
-        if ((sp.traits & kMobHurtByWater) != 0 && m.inWater && m.age % 10 == 0) {
+        if ((sp.traits & kMobHurtByWater) != 0 && (m.inWater || rained) && m.age % 10 == 0) {
             hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
-            MobBrain brain(*this, m, in);
-            (void)brain.teleportRandom();
+            if ((sp.traits & kMobTeleports) != 0) {
+                MobBrain brain(*this, m, in);
+                (void)brain.teleportRandom();
+            }
+        }
+        if ((sp.traits & kMobWaterBound) != 0) {
+            if (m.inWater) {
+                m.air = 300;
+            } else if (--m.air <= -20) {
+                m.air = 0;
+                hurt(m.id, 2.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+            }
+        }
+        // LivingEntity.baseTick: a head inside a solid block suffocates, a point every half second (Entity.isInWall).
+        if ((sp.traits & (kMobNoClip | kMobDragon | kMobRooted)) == 0 && m.age % 10 == 0 && registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateOpaqueCube)) {
+            hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+        }
+        // LivingEntity.baseTick's air: what breathes drowns after fifteen seconds with its head under. The undead, the golems and what lives in the
+        // water do not.
+        if ((sp.traits & (kMobWaterBound | kMobSwims)) == 0) {
+            const std::string_view id = m.species->id;
+            const bool breathless = id.find("zombi") != std::string_view::npos || id.find("skeleton") != std::string_view::npos || id.find("golem") != std::string_view::npos ||
+                                    id == "husk" || id == "drowned" || id == "stray" || id == "bogged" || id == "phantom" || id == "wither" || id == "zoglin" || id == "warden" || id == "turtle";
+            if (breathless || !registry.state(level.block(fl(m.x), fl(m.eyeY()), fl(m.z))).has(kStateWater)) {
+                m.air = 300;
+            } else if (--m.air <= -20) {
+                m.air = 0;
+                hurt(m.id, 2.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+            }
         }
         if (m.y < static_cast<double>(kMinY) - 64.0) {
             m.invulnerable = 0;
@@ -1733,6 +2118,21 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.x += m.vx;
         m.y += m.vy;
         m.z += m.vz;
+    } else if ((sp.traits & kMobRooted) != 0) {
+        m.vx = m.vy = m.vz = 0.0;
+    } else if ((sp.traits & kMobSwims) != 0 && m.inWater) {  // (the brain sets the velocity: the water only slows it)
+        moveBody(level, m, m.vx, m.vy, m.vz, false);
+        m.vx *= 0.9;
+        m.vy = m.dead() ? m.vy * 0.9 - 0.01 : m.vy * 0.9;
+        m.vz *= 0.9;
+        m.fallDistance = 0.0;
+    } else if ((sp.traits & kMobNoClip) != 0 && !m.dead()) {
+        m.x += m.vx;
+        m.y += m.vy;
+        m.z += m.vz;
+        m.vx *= 0.91;
+        m.vy *= 0.91;
+        m.vz *= 0.91;
     } else if (flies) {
         moveBody(level, m, m.vx, m.vy, m.vz, false);
         m.vx *= 0.91;
@@ -1752,20 +2152,37 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vy = 0.42 * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor);
         }
         if ((sp.traits & kMobClimbs) != 0 && m.horizontalCollision && m.target != 0) m.vy = std::max(m.vy, 0.2);  // a spider climbs a wall
-        const float speed = m.speedValue() * m.moveSpeed;
+        // (and Strider.setSuffocating: a strider out of the lava shivers along at two thirds of its pace)
+        const bool cold = std::string_view(sp.id) == "strider" && !m.inLava && !striderStands(level, m);
+        const float speed = m.speedValue() * m.moveSpeed * (monster && m.baby() ? 1.5f : 1.0f) * (cold ? 0.66f : 1.0f);  // (Zombie's baby speed modifier: half as fast again)
         // What a walking mob pushes itself with: Mob.setSpeed makes its forward input its speed too, and the input is 0.98 of that, so it speeds up by its speed times itself (a player's
         // input is 1, so a player speeds up by the speed alone): a zombie (0.23) walks at about 2.3 blocks a second, a panicking pig at about 4.
         const double input = static_cast<double>(speed) * 0.98;
+        // Which way the push goes: straight ahead, or (LivingEntity.travelRidden) as the rider's keys say, sideways and back as well.
+        const bool reins = m.mount.ridden && m.mount.steered && !m.dead();
+        const double ahead = reins ? static_cast<double>(m.mount.ahead) : input, aside = reins ? static_cast<double>(m.mount.sideways) : 0.0;
+        const double px = fx * ahead + fz * aside, pz = fz * ahead - fx * aside;
+        if (reins && m.mount.jumpPending > 0.0f && m.onGround) {  // AbstractHorse.executeRidersJump
+            const double scale = static_cast<double>(m.mount.jumpPending);
+            const float jumpFactor = registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor;
+            m.vy = static_cast<double>(m.mount.jumpStrength) * scale * static_cast<double>(jumpFactor);
+            if (ahead > 0.0) {  // (and a push forward)
+                m.vx += fx * 0.4 * scale;
+                m.vz += fz * 0.4 * scale;
+            }
+            m.mount.jumpPending = 0.0f;
+            if (host_.sound) host_.sound("entity.horse.jump", m.x, m.y, m.z, 0.4f, 1.0f, false);
+        }
         if (m.inWater) {
-            if (m.moveSpeed > 0.0f) { m.vx += fx * 0.02 * input; m.vz += fz * 0.02 * input; }
+            if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             if (m.moveSpeed > 0.0f && m.horizontalCollision) m.vy += 0.04;
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             m.vx *= 0.8;
             m.vz *= 0.8;
             m.vy = m.vy * 0.8 - 0.02;
             m.fallDistance = 0.0;
-        } else if (m.inLava) {
-            if (m.moveSpeed > 0.0f) { m.vx += fx * 0.02 * input; m.vz += fz * 0.02 * input; }
+        } else if (m.inLava && !striderStands(level, m)) {
+            if (m.moveSpeed > 0.0f) { m.vx += px * 0.02; m.vz += pz * 0.02; }
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             m.vx *= 0.5;
             m.vz *= 0.5;
@@ -1776,16 +2193,20 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             const double friction = static_cast<double>(blockFriction) * 0.91;
             // On slippery ground (more than 0.6) the speed is cut by the cube of the BLOCK's friction (not of the block's times 0.91); in the air 0.02.
             const double groundSpeed = blockFriction > 0.6f ? static_cast<double>(speed) * (0.21600002 / (static_cast<double>(blockFriction) * blockFriction * blockFriction)) : static_cast<double>(speed);
-            const double accel = (m.onGround ? groundSpeed : 0.02) * input;
-            m.vx += fx * accel;
-            m.vz += fz * accel;
+            const double accel = m.onGround ? groundSpeed : reins ? static_cast<double>(speed) * 0.1 : 0.02;  // (a ridden one's flying speed is a tenth of its speed)
+            m.vx += px * accel;
+            m.vz += pz * accel;
             const bool wasGround = m.onGround;
             moveBody(level, m, m.vx, m.vy, m.vz, true);
             if (m.onGround && !wasGround) {  // landed: the fall is paid for
                 const double fall = m.fallDistance;
-                if (fall > 3.0 && (sp.traits & kMobNoFallDamage) == 0 && !m.dead()) {
+                if (m.mount.ridden) m.mount.landedFall = static_cast<float>(fall);
+                const bool horse = isHorseKind(sp.id);  // (safe_fall_distance 6 and fall_damage_multiplier 0.5)
+                const double safe = horse ? 6.0 : 3.0;
+                if (fall > safe && (sp.traits & kMobNoFallDamage) == 0 && !m.dead()) {
                     m.invulnerable = 0;
-                    hurt(m.id, static_cast<float>(std::ceil(fall - 3.0)), m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
+                    const double damage = horse ? std::floor((fall + 1.0e-6 - safe) * 0.5) : std::ceil(fall - safe);
+                    if (damage > 0.0) hurt(m.id, static_cast<float>(damage), m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
                 }
             }
             if (m.onGround) m.fallDistance = 0.0;
@@ -1794,6 +2215,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vx *= friction;
             m.vz *= friction;
         }
+        striderFloat(level, m);
         // (A path the mob cannot walk — a wall it did not know about — is given up in follow(), as PathNavigation.doStuckDetection does.)
     }
 
@@ -1841,7 +2263,8 @@ bool Mobs::addTrades(Mob& m, int level, const MobTick& in) {
 // (Villager.assignProfessionWhenSpawned and the "acquire_job" behaviour, PoiManager's sixteen-block search); a workstation that is gone takes
 // the job and its offers away; and a used-up offer comes back twice a day (Villager.restock, its restock timer and its two a day).
 void Mobs::tickVillager(Mob& m, const MobTick& in) {
-    if (!m.trader || in.level == nullptr || m.dead()) return;
+    if (!m.trader || in.level == nullptr || m.dead() || m.baby()) return;  // (a child has no job)
+    tickVillagerLove(m, in);
     VillagerTrader& trader = *m.trader;
     const Level& level = *in.level;
     const bool check = m.age % 20 == 0;
@@ -1957,9 +2380,35 @@ void Mobs::tickShots(const MobTick& in) {
             if (p.age > p.warmup + 20) p.age = 100000;
             continue;
         }
+        if (p.kind == Projectile::Kind::ShulkerBullet) {
+            // ShulkerBullet.tick: it steers after its target; a hit is four damage and ten seconds of Levitation.
+            const double tx = in.player[0] - p.x, ty = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - p.y, tz = in.player[2] - p.z;
+            const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
+            p.vx += (tx / length * 0.15 - p.vx) * 0.1;
+            p.vy += (ty / length * 0.15 - p.vy) * 0.1;
+            p.vz += (tz / length * 0.15 - p.vz) * 0.1;
+            p.x += p.vx;
+            p.y += p.vy;
+            p.z += p.vz;
+            if (in.playerTargetable && length < 0.8) {
+                if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
+                if (host_.effectPlayer) host_.effectPlayer("levitation", 200, 0);
+                if (host_.sound) host_.sound("entity.shulker_bullet.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                p.age = 100000;
+            } else if (mobBlocks(level.block(fl(p.x), fl(p.y), fl(p.z)))) {
+                if (host_.sound) host_.sound("entity.shulker_bullet.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                p.age = 100000;
+            }
+            continue;
+        }
         if (p.kind == Projectile::Kind::Arrow && p.stuck > 0) {
             ++p.stuck;
-            continue;
+            // AbstractArrow.shouldFall / startFalling: the block it was in has gone, so it drops with a little of a push.
+            if (mobBlocks(level.block(p.inBlock[0], p.inBlock[1], p.inBlock[2]))) continue;
+            p.stuck = 0;
+            p.age = 0;
+            p.vx = static_cast<double>(random()) * 0.2 - 0.1;
+            p.vz = static_cast<double>(random()) * 0.2 - 0.1;
         }
         // Two half steps, so a fast arrow does not jump through a wall.
         bool hitBlock = false;
@@ -1983,25 +2432,118 @@ void Mobs::tickShots(const MobTick& in) {
         if (hitBlock && host_.projectileHitBlock) {
             const double ax = std::fabs(p.vx), ay = std::fabs(p.vy), az = std::fabs(p.vz);
             const int face = ax >= ay && ax >= az ? (p.vx > 0.0 ? 1 : 0) : ay >= az ? (p.vy > 0.0 ? 3 : 2) : (p.vz > 0.0 ? 5 : 4);
-            host_.projectileHitBlock(hitX, hitY, hitZ, face, p.x, p.y, p.z, p.kind == Projectile::Kind::Arrow);
+            host_.projectileHitBlock(hitX, hitY, hitZ, face, p.x, p.y, p.z, p.kind == Projectile::Kind::Arrow, p.flame);
+        }
+        if (p.kind == Projectile::Kind::WindCharge) {
+            // BreezeWindCharge: a point of damage and a hard shove; it bursts on whatever it meets.
+            const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
+            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.5 &&
+                             p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
+            if (met && host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 1.2f);
+            if (met || hitBlock) {
+                if (host_.particle) host_.particle("gust_emitter_small", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+                if (host_.sound) host_.sound("entity.breeze.wind_burst", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                p.age = 100000;
+            }
+            continue;
+        }
+        if (p.kind == Projectile::Kind::Potion) {
+            // ThrownSplashPotion: it breaks on a block or a body, and a player within four blocks of it gets what it holds.
+            const double dx = in.player[0] - p.x, dy = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - p.y, dz = in.player[2] - p.z;
+            const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (hitBlock || distance < 0.8 || p.age > 100) {
+                if (in.playerTargetable && distance < 4.0 && host_.arrowEffects) host_.arrowEffects(p.effects);
+                if (host_.sound) host_.sound("entity.splash_potion.break", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                if (host_.particle) host_.particle("splash", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+                p.age = 100000;
+            }
+            p.vx *= 0.99;
+            p.vy = p.vy * 0.99 - 0.05;
+            p.vz *= 0.99;
+            continue;
+        }
+        if (p.kind == Projectile::Kind::Snowball) {
+            // Snowball.onHitEntity: a push for any monster, three damage for a blaze, and it breaks on what it meets.
+            bool met = false;
+            for (const Mob& m : mobs_) {
+                if (m.dead() || m.species->kind != MobKind::Hostile || !m.box().intersects({p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25})) continue;
+                const int id = m.id;
+                if (std::string_view(m.species->id) == "blaze") hurt(id, p.damage, p.x - p.vx, p.z - p.vz, 0.4f, false);
+                else push(id, 0.4f, -p.vx, -p.vz);
+                met = true;
+                break;
+            }
+            if (met || hitBlock || p.age > 100) {
+                if (host_.particle) host_.particle("item_snowball", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+                p.age = 100000;
+            }
+            p.vx *= 0.99;
+            p.vy = p.vy * 0.99 - 0.03;
+            p.vz *= 0.99;
+            continue;
+        }
+        if (p.kind == Projectile::Kind::WitherSkull) {
+            // WitherSkull.onHit: eight damage and Wither II, and a small blast where it lands.
+            const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
+            const bool met = in.playerTargetable && std::abs(p.x - in.player[0]) < hw && std::abs(p.z - in.player[2]) < hw && p.y > in.player[1] - 0.3 &&
+                             p.y < in.player[1] + static_cast<double>(in.playerHeight) + 0.3;
+            if (met) {
+                if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.3f);
+                if (host_.effectPlayer && in.difficulty >= 2) host_.effectPlayer("wither", in.difficulty >= 3 ? 800 : 200, 1);
+            }
+            if (met || hitBlock) {
+                if (host_.explode && in.mobGriefing) host_.explode(p.x, p.y, p.z, 1.0f);
+                p.age = 100000;
+            }
+            continue;
         }
         // The player's own arrow (projectiles::kPlayerOwner, a negative id): what it meets is a mob, and the blow counts as the player's
         // (Mobs::hurt's byPlayer, so a kill drops its loot and pays its experience exactly as a blow by hand does). A piercing arrow goes
         // through the body and on to the next.
-        if (p.ownerId < 0) {
+        // (nobody's shot -- owner 0, a dispenser's -- meets creatures as well, and the kill is not the player's)
+        // EnderMan.hurtServer: a projectile never reaches it; it is somewhere else before the arrow gets there.
+        if (in.level != nullptr) {
+            const Aabb dodge{p.x - 1.0, p.y - 1.0, p.z - 1.0, p.x + 1.0, p.y + 1.0, p.z + 1.0};
+            for (Mob& m : mobs_) {
+                if (m.dead() || m.id == p.ownerId || (m.species->traits & kMobTeleports) == 0 || !dodge.intersects(m.box())) continue;
+                MobBrain brain(*this, m, in);
+                (void)brain.teleportRandom();
+            }
+        }
+        const bool mobArrow = p.ownerId > 0 && p.kind == Projectile::Kind::Arrow;  // (a skeleton's arrow meets whatever stands in its way)
+        if (p.ownerId <= 0 || mobArrow) {
             const Aabb point{p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25};
             for (Mob& m : mobs_) {
-                if (m.dead() || !point.intersects(m.box())) continue;
+                if (m.dead() || m.id == p.ownerId || !point.intersects(m.box()) || std::find(p.pierced.begin(), p.pierced.end(), m.id) != p.pierced.end()) continue;
+                if (p.kind == Projectile::Kind::Arrow && std::string_view(m.species->id) == "breeze") {  // (Breeze.deflection: arrows bounce off its wind)
+                    p.vx *= -0.5;
+                    p.vy *= -0.5;
+                    p.vz *= -0.5;
+                    if (host_.sound) host_.sound("entity.breeze.deflect", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                    break;
+                }
                 // AbstractArrow.onHitEntity: the damage is the arrow's own base damage times the speed it still has, and a critical arrow
                 // (a full draw) gains a random part of half of it again.
                 const double speed = std::sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
                 float amount = static_cast<float>(std::ceil(speed * static_cast<double>(p.damage)));
                 if (p.crit) amount += static_cast<float>(randomInt(static_cast<int>(amount) / 2 + 2));
-                hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f + p.knockback, /*byPlayer=*/true);
-                if (p.flame) m.burn = std::max(m.burn, 100);  // (flame: four seconds alight, as fire aspect's own)
+                const bool fireball = p.kind == Projectile::Kind::SmallFireball;
+                if (fireball) amount = p.damage;
+                hurt(m.id, amount, p.x - p.vx, p.z - p.vz, 0.4f + p.knockback, /*byPlayer=*/p.ownerId < 0);
+                if (p.flame || fireball) m.burn = std::max(m.burn, 100);  // (flame: four seconds alight, as fire aspect's own)
+                // #creeper_drop_music_discs: a creeper a skeleton shoots dead leaves a disc.
+                if (mobArrow && m.dead() && std::string_view(m.species->id) == "creeper" && host_.dropItem) {
+                    if (const Mob* shooter = find(p.ownerId); shooter != nullptr && (shooter->species->traits & kMobArcher) != 0 && std::string_view(shooter->species->id) != "pillager") {
+                        static constexpr const char* kDiscs[] = {"music_disc_13", "music_disc_cat", "music_disc_blocks", "music_disc_chirp", "music_disc_far", "music_disc_mall",
+                                                                 "music_disc_mellohi", "music_disc_stal", "music_disc_strad", "music_disc_ward", "music_disc_11", "music_disc_wait"};
+                        if (const auto disc = itemRegistry().find(kDiscs[randomInt(12)])) host_.dropItem(ItemStack(*disc, 1), m.x, m.y + 0.3, m.z);
+                    }
+                }
+                for (const MobEffectSpec& spec : p.effects) addEffect(m.id, spec.id, spec.duration, spec.amplifier);
                 if (host_.sound) host_.sound("entity.arrow.hit_player", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
                 if (p.pierce > 0) {
                     --p.pierce;
+                    p.pierced.push_back(m.id);
                     continue;  // (through it, to the next body)
                 }
                 p.age = 100000;  // (gone)
@@ -2018,6 +2560,7 @@ void Mobs::tickShots(const MobTick& in) {
                     const float amount = static_cast<float>(std::ceil(speed * static_cast<double>(p.damage)));
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
                     p.age = 100000;  // (gone)
+                    if (host_.arrowEffects && !p.effects.empty()) host_.arrowEffects(p.effects);
                     if (host_.sound) host_.sound("entity.arrow.hit_player", in.player[0], in.player[1], in.player[2], 1.0f, 1.0f, true);
                 } else if (p.kind == Projectile::Kind::SmallFireball) {
                     if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.2f);
@@ -2032,13 +2575,16 @@ void Mobs::tickShots(const MobTick& in) {
         if (hitBlock) {
             if (p.kind == Projectile::Kind::Arrow) {
                 p.stuck = 1;
+                p.inBlock = {hitX, hitY, hitZ};
                 p.vx = p.vy = p.vz = 0.0;
                 if (host_.sound) host_.sound("entity.arrow.hit", p.x, p.y, p.z, 1.0f, 1.2f / (random() * 0.2f + 0.9f), true);
             } else if (p.kind == Projectile::Kind::LargeFireball) {
                 if (host_.explode) host_.explode(p.x, p.y, p.z, 1.0f);
                 p.age = 100000;
             } else {
-                p.age = 100000;  // (a small fireball sets fire to what it hits: no fire is lit yet)
+                // SmallFireball.onHitBlock: a fire in the cell it came from (a creature's only where creatures may change the world).
+                if (host_.lightFire && (p.ownerId <= 0 || in.mobGriefing)) host_.lightFire(fl(p.x), fl(p.y), fl(p.z));
+                p.age = 100000;
             }
             continue;
         }
@@ -2051,7 +2597,7 @@ void Mobs::tickShots(const MobTick& in) {
         }
     }
     shots_.erase(std::remove_if(shots_.begin(), shots_.end(),
-                                [](const Projectile& p) { return p.age > 600 || (p.kind == Projectile::Kind::Arrow && p.stuck > 1200); }),
+                                [](const Projectile& p) { return p.age >= 10000 || (p.stuck == 0 && p.age > 600) || p.stuck > 1200; }),
                  shots_.end());
 }
 
@@ -2062,6 +2608,7 @@ void Mobs::tick(const MobTick& in) {
     if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
     ++tickCount_;
     pathBudget_ = 3;
+    playerAt_ = {in.player[0], in.player[2]};
     openTestPack(in);
     for (Mob& m : mobs_) {
         const int mcx = chunkOf(fl(m.x));
@@ -2076,6 +2623,17 @@ void Mobs::tick(const MobTick& in) {
         // The Ender Dragon is the boss of the arena: it ticks with its loaded chunk wherever its fight is, as the game's boss keeps to its own chunk ticket.
         if ((m.species->traits & kMobDragon) == 0 && dx * dx + dz * dz > maxTickDist * maxTickDist) continue;
         tickMob(m, in);
+    }
+    // LivingEntity.pushEntities and the maxEntityCramming rule: a mob squeezed in with 24 others takes six points now and then.
+    if (tickCount_ % 10 == 0 && mobs_.size() > 24) {
+        std::vector<int> crammed;
+        for (const Mob& m : mobs_) {
+            if (m.dead()) continue;
+            const Aabb box = m.box();
+            const auto touching = std::count_if(mobs_.begin(), mobs_.end(), [&](const Mob& o) { return &o != &m && !o.dead() && box.intersects(o.box()); });
+            if (touching >= 24 && randomInt(4) == 0) crammed.push_back(m.id);
+        }
+        for (const int id : crammed) hurt(id, 6.0f, find(id)->x, find(id)->z, 0.0f, false, true);
     }
     finishBirths();  // (Animal.spawnChildFromBreeding's baby: a new mob goes in once every one of them has thought this tick)
     tickShots(in);
@@ -2151,19 +2709,51 @@ NbtTag Mobs::toNbt() const {
         t.put("yaw", flt(static_cast<double>(m.yaw)));
         t.put("health", flt(static_cast<double>(m.health)));
         t.put("persistent", NbtTag::ofBool(m.persistent));
+        if (m.variant != 0) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.variant));
+        if (m.stateTicks != 0) t.put("StateTicks", NbtTag::ofInteger(NbtTag::Type::Int, m.stateTicks));
+        if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
+        if (m.charged) t.put("powered", NbtTag::ofBool(true));
+        if (m.hornsLost != 0) t.put("HornsLost", NbtTag::ofInteger(NbtTag::Type::Int, m.hornsLost));
+        if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
+        if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
+        if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
         t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
         // The animals: AgeableMob's age (a baby's is negative), Animal's love, TamableAnimal's taming and sitting, and what a sheep or a collar was dyed
         // (the game's own tag names: Age, InLove, Tame, Sitting, CollarColor, Color, Sheared).
         t.put("Age", NbtTag::ofInteger(NbtTag::Type::Int, m.growingAge));
         t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
         t.put("Tame", NbtTag::ofBool(m.tamed));
+        t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
+        if (!m.tags.empty()) {
+            std::vector<NbtTag> tags;
+            for (const std::string& tag : m.tags) tags.push_back(NbtTag::ofString(tag));
+            t.put("Tags", NbtTag::ofList(std::move(tags)));
+        }
+        if (!m.customName.empty()) t.put("CustomName", NbtTag::ofString(m.customName));
         t.put("Sitting", NbtTag::ofBool(m.sitting));
         t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
         t.put("Sheared", NbtTag::ofBool(m.sheared));
+        if (m.mount.saddled) t.put("Saddle", NbtTag::ofBool(true));
+        if (isHorseKind(m.species->id)) t.put("Variant", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.variant));
+        if (m.mount.strength > 0) t.put("Strength", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.strength));
+        if (m.mount.chested) {
+            t.put("ChestedHorse", NbtTag::ofBool(true));
+            std::vector<NbtTag> items;
+            for (std::size_t slot = 0; slot < m.mount.chest.size(); ++slot) {
+                if (m.mount.chest[slot].isEmpty()) continue;
+                NbtTag entry = NbtTag::compound();
+                entry.put("Slot", NbtTag::ofInteger(NbtTag::Type::Int, static_cast<int>(slot))).put("item", stackToNbt(m.mount.chest[slot]));
+                items.push_back(std::move(entry));
+            }
+            if (!items.empty()) t.put("Items", NbtTag::ofList(std::move(items)));
+        }
+        if (!m.mount.bodyArmor.isEmpty()) t.put("body_armor", stackToNbt(m.mount.bodyArmor));
+        if (m.mount.temper > 0) t.put("Temper", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.temper));
         if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
         if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
+        if (m.mount.jumpStrength > 0.0f) t.put("JumpStrength", flt(static_cast<double>(m.mount.jumpStrength)));
         {  // what it wears and holds (Mob's own tags: HandItems and ArmorItems, CanPickUpLoot, and the drop chance of every slot the game keeps)
             NbtTag kit = NbtTag::compound();
             for (std::size_t slot = 0; slot < static_cast<std::size_t>(kMobSlotCount); ++slot) {
@@ -2187,6 +2777,7 @@ NbtTag Mobs::toNbt() const {
             const VillagerTrader& trader = *m.trader;
             NbtTag job = NbtTag::compound();
             if (!trader.profession.empty()) job.put("profession", NbtTag::ofString(trader.profession));
+            job.put("food", NbtTag::ofInteger(NbtTag::Type::Int, trader.food));
             job.put("level", NbtTag::ofInteger(NbtTag::Type::Int, trader.level)).put("xp", NbtTag::ofInteger(NbtTag::Type::Int, trader.xp));
             if (trader.workstation[0] >= 0) {
                 NbtTag site;
@@ -2230,19 +2821,53 @@ void Mobs::fromNbt(const NbtTag& tag) {
         for (const NbtTag& t : list->items) {
             Mob* m = spawn(t.getString("id"), t.getDouble("x"), t.getDouble("y"), t.getDouble("z"), t.getBool("persistent"));
             if (m == nullptr) continue;
+            if ((m->species->traits & kMobCube) != 0) setCubeSize(*m, static_cast<int>(t.getInt("Size", m->size)));
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
             m->burn = static_cast<int>(t.getInt("burn"));
+            m->charged = t.getBool("powered");
+            m->hornsLost = static_cast<int>(t.getInt("HornsLost"));
+            if (const auto carried = blockRegistry().find(t.getString("carriedBlockState"))) m->carried = *carried;
+            m->ignited = t.getBool("ignited");
+            m->conversion = static_cast<int>(t.getInt("ConversionTime"));
+            m->variant = static_cast<int>(t.getInt("Variant"));
+            m->stateTicks = static_cast<int>(t.getInt("StateTicks"));
             m->angry = static_cast<int>(t.getInt("angry"));
             m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->tamed = t.getBool("Tame");
+            m->playerCreated = t.getBool("PlayerCreated");
+            if (const NbtTag* tags = t.get("Tags"); tags != nullptr) {
+                for (const NbtTag& entry : tags->items) m->tags.insert(entry.text);
+            }
+            m->customName = t.getString("CustomName");
+            if (!m->customName.empty()) m->persistent = true;
             m->sitting = t.getBool("Sitting");
             m->collarColor = std::clamp(static_cast<int>(t.getInt("CollarColor", kWolfCollarRed)), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->sheared = t.getBool("Sheared");
+            m->mount.saddled = t.getBool("Saddle");
+            m->mount.variant = static_cast<int>(t.getInt("Variant", m->mount.variant));
+            m->mount.strength = std::clamp(static_cast<int>(t.getInt("Strength", m->mount.strength)), 0, 5);
+            m->mount.chested = t.getBool("ChestedHorse");
+            m->mount.chest.clear();
+            if (m->mount.chested) {
+                m->mount.chest.resize(15);
+                if (const NbtTag* items = t.get("Items"); items != nullptr) {
+                    for (const NbtTag& entry : items->items) {
+                        const int slot = static_cast<int>(entry.getInt("Slot"));
+                        if (const NbtTag* stack = entry.get("item"); stack != nullptr && slot >= 0 && slot < 15) m->mount.chest[static_cast<std::size_t>(slot)] = stackFromNbt(*stack);
+                    }
+                }
+            }
+            m->mount.bodyArmor = ItemStack();
+            if (const NbtTag* armor = t.get("body_armor"); armor != nullptr) m->mount.bodyArmor = stackFromNbt(*armor);
+            m->mount.temper = std::clamp(static_cast<int>(t.getInt("Temper")), 0, 100);
             if (m->sheared) m->woolTimer = kSheepRegrowTicks / 2;
             m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));
-            m->baseHealth = static_cast<float>(t.getDouble("HealthAttr"));
+            // (a horse saved before it rolled its own numbers keeps the ones spawn() has just rolled for it)
+            if (t.get("SpeedAttr") != nullptr || !isHorseKind(m->species->id)) m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));
+            if (t.get("HealthAttr") != nullptr || !isHorseKind(m->species->id)) m->baseHealth = static_cast<float>(t.getDouble("HealthAttr"));
+            m->mount.jumpStrength = static_cast<float>(t.getDouble("JumpStrength", static_cast<double>(m->mount.jumpStrength)));
             // What it wears and holds, as it was saved: the kit a loaded mob has is the saved one (the roll at spawn is overwritten, as the game's
             // own NBT overwrites the equipment of a mob it reads), so a zombie in an iron helmet does not come back in leather.
             m->equipment = {};
@@ -2278,6 +2903,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             trader.profession = job->getString("profession");
             trader.level = static_cast<int>(job->getInt("level"));
             trader.xp = static_cast<int>(job->getInt("xp"));
+            trader.food = static_cast<int>(job->getInt("food"));
             trader.restocksToday = static_cast<int>(job->getInt("restocksToday"));
             trader.lastRestock = static_cast<int>(job->getInt("lastRestock"));
             trader.lastRestockDay = static_cast<int>(job->getInt("lastRestockDay", -1));

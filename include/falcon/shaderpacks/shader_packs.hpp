@@ -1,8 +1,10 @@
 #pragma once
 
 #include "falcon/assets/image.hpp"
+#include "falcon/shaderpacks/shader_options.hpp"
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,6 +55,12 @@ public:
     [[nodiscard]] std::optional<Image> icon(const ShaderPackInfo& pack) const;
     [[nodiscard]] std::optional<Image> banner(const ShaderPackInfo& pack) const;
 
+    // The pack's own settings, and the player's choices for them (kept as <pack>.txt beside it, as Iris keeps them). Files
+    // read through readShaderFile have the choices written into them.
+    [[nodiscard]] std::vector<ShaderOption> options(const ShaderPackInfo& pack) const;
+    [[nodiscard]] std::map<std::string, std::string> chosen(const ShaderPackInfo& pack) const;
+    void choose(const ShaderPackInfo& pack, const std::map<std::string, std::string>& values);
+
     // One file of a pack, given its path inside the pack's shaders/ folder (nullopt when it has none).
     [[nodiscard]] std::optional<std::string> readShaderFile(const ShaderPackInfo& pack, const std::string& path) const;
     // Every file of the pack, as readShaderFile takes them ("shaders/lib/settings.glsl").
@@ -66,6 +74,7 @@ private:
     void readInfo(ShaderPackInfo& pack) const;
 
     std::filesystem::path directory_;
+    mutable std::map<std::string, std::map<std::string, std::string>> chosen_;  // by pack id, read from its file once
     std::vector<ShaderPackInfo> packs_;
 };
 

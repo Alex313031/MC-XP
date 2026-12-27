@@ -14,6 +14,7 @@ extern int g_logicFailures;
     } while (false)
 
 void testDayCycle();
+void testSelectors();  // (test_logic_commands.cpp)
 void testMobPath();
 void testMobMovement();
 void testMobFloats();
@@ -37,6 +38,7 @@ void testWeather();
 void testSnowLayers();
 void testSnowfall();
 void testSnowMeltsInLight();
+void testPlantTicks();
 void testCauldrons();
 void testPowderSnowCold();
 void testDeathExperience();

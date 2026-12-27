@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/structure_place.hpp"
 
 #include "falcon/util/log.hpp"
@@ -151,7 +152,7 @@ TemplateProcessors readProcessorList(const nlohmann::json& list, const BlockRegi
 
 TemplateProcessors readProcessorListNamed(const std::string& dataRoot, const std::string& name, const BlockRegistry& registry) {
     TemplateProcessors out;
-    const fs::path path = fs::path(dataRoot) / "data" / "minecraft" / "worldgen" / "processor_list" / (withoutNamespace(name) + ".json");
+    const fs::path path = dataFile(fs::path(dataRoot) / "data", "worldgen/processor_list", name);
     std::ifstream in(path, std::ios::binary);
     if (!in) return out;
     nlohmann::json doc = nlohmann::json::parse(in, nullptr, false, true);

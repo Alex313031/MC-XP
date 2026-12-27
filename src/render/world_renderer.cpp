@@ -504,7 +504,7 @@ WorldRenderer::TerrainUniforms WorldRenderer::queryUniforms(const ShaderProgram&
 // The world shader without its alpha test, made the first time a frame draws with it: the opaque pass uses it, so the card
 // may keep early-Z there (a shader with a discard loses it, even when the discard can never fire). Measured on a canopy scene,
 // 94 sections: the world pass 4.74 ms with the alpha-tested program, 3.56 ms with this one. A pack's programs replace all of
-// this; on Vulkan the twin is precompiled SPIR-V without the variant, so the alpha-tested program draws the opaque pass too.
+// this; Vulkan's precompiled twin has the variant as a specialization constant.
 void WorldRenderer::ensureVariantPrograms() {
     // Two switches, so each can be measured on its own: the discard-free program used by the opaque pass, and the depth
     // prepass of the cutout pass.
@@ -541,11 +541,11 @@ void WorldRenderer::selectWorldPrograms(bool endPortal) {
 }
 
 WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads,
-                             std::shared_ptr<const worldgen::OverworldGenerator> overworld)
+                             std::shared_ptr<const worldgen::OverworldGenerator> overworld, const std::filesystem::path& dataRoot)
     : models_(models),
       generator_(seed, style),
       overworld_(std::move(overworld)),
-      decorator_(overworld_ ? std::make_shared<Decorator>(*overworld_, models.registry(), seed, models.resources().dataRoot()) : nullptr),
+      decorator_(overworld_ ? std::make_shared<Decorator>(*overworld_, models.registry(), seed, dataRoot.empty() ? models.resources().dataRoot() : dataRoot) : nullptr),
       world_("world", worldShaderSource(kWorldVertexBody).c_str(), worldShaderSource(kWorldFragmentBody).c_str()),
       sky_("sky", kSkyVertex, kSkyFragment),
       lines_("lines", kLineVertex, kLineFragment),
@@ -1163,12 +1163,6 @@ void WorldRenderer::setCutoutLeaves(bool on) {
     remeshAll();
 }
 
-void WorldRenderer::setMergeVariants(bool on) {
-    if (on == mergeVariants_) return;
-    mergeVariants_ = on;
-    remeshAll();
-}
-
 void WorldRenderer::setCarriedLight(int x, int y, int z, int level) {
     level = std::clamp(level, 0, 15);
     if (level == 0) {
@@ -1205,7 +1199,7 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
         const int far = wantedRadius_.load() + 3;
         if (ddx * ddx + ddz * ddz <= far * far || inZoom({key.x, key.z}, true)) {
             auto started = std::chrono::steady_clock::now();
-            SectionMesh mesh = meshSection(around, models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, mergeVariants_, merge);
+            SectionMesh mesh = meshSection(around, models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, merge);
             addStageTime(kStageMesh, started);
             result.visibility = mesh.visibility;
             started = std::chrono::steady_clock::now();
@@ -1462,7 +1456,36 @@ void WorldRenderer::setLods(const LodSettings& settings) {
             trees.resize(overworld_->biomes().size());
             for (std::size_t i = 0; i < trees.size(); ++i) trees[i] = decorator_->treeFacts(static_cast<worldgen::BiomeId>(i));
         }
-        lod_ = std::make_unique<LodRenderer>(overworld_, std::move(trees), overworld_->seed(), pool_, models_);
+        // A data pack's ground is drawn with the blocks its own surface rules name: their pictures are looked up here, on this
+        // thread, and the LOD workers only read the table.
+        std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers;
+        if (overworld_->options().dataPacks) {
+            worldgen::LodChunkSummary probe{};
+            auto table = std::make_shared<std::unordered_map<std::uint16_t, std::pair<std::uint16_t, std::uint16_t>>>();
+            for (const Block block : overworld_->surfaceBlocks()) {
+                for (worldgen::LodRealColumn& column : probe.columns) column = {};
+                worldgen::LodRealColumn& one = *std::begin(probe.columns);
+                one.topBlock = static_cast<std::uint16_t>(stateId(block));
+                resolveLodLayers(probe, models_);
+                (*table)[one.topBlock] = {one.topLayer, one.sideLayer};
+            }
+            layers = [table](Block block) {
+                const auto it = table->find(static_cast<std::uint16_t>(stateId(block)));
+                return it != table->end() ? it->second : std::pair<std::uint16_t, std::uint16_t>{};
+            };
+        }
+        lod_ = std::make_unique<LodRenderer>(overworld_, std::move(trees), overworld_->seed(), pool_, models_, std::move(layers));
+        if (decorator_ && overworld_->options().dataPacks) {
+            const std::shared_ptr<const Features> features = decorator_->featureTable();
+            if (features && features->hasSkyIslands()) {
+                lod_->setIslands([features](int chunkX, int chunkZ, std::vector<std::array<int, 3>>& blocks) {
+                    std::vector<Features::Write> writes;
+                    features->skyIslands(chunkX, chunkZ, writes);
+                    blocks.reserve(writes.size());
+                    for (const Features::Write& w : writes) blocks.push_back({w.x, w.y, w.z});
+                });
+            }
+        }
     }
     if (lod_) lod_->setSettings(lodSettings_);
     if (lod_) lod_->setSmoothLighting(smoothLighting_);

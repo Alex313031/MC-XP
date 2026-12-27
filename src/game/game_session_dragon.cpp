@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <string_view>
 #include <utility>
 
 namespace falcon {
@@ -501,14 +502,27 @@ void GameSession::drawBossBars(GuiGraphics& g, int guiWidth, int guiHeight) {
     std::vector<BossBar> withDragon;  // (only built when the fight is on: otherwise the list is used as it is)
     const std::vector<BossBar>* bars = &overlays_.bossBars().bars();
     const Mob* dragon = mobSim_ != nullptr && dimension_ == 2 ? findDragon(*mobSim_) : nullptr;
+    if (mobSim_ != nullptr) {  // WitherBoss.bossEvent: a purple bar for each one
+        for (const Mob& m : mobSim_->mobs()) {
+            if (m.dead() || std::string_view(m.species->id) != "wither") continue;
+            BossBar bar;
+            bar.id = "falcon:wither";
+            bar.name = plainStyledText(services_.language.get("entity.minecraft.wither"));
+            bar.progress = m.health / m.healthValue();
+            bar.color = BossBarColor::Purple;
+            if (withDragon.empty()) withDragon = *bars;
+            withDragon.insert(withDragon.begin(), std::move(bar));
+        }
+        if (!withDragon.empty()) bars = &withDragon;
+    }
     if (dragon != nullptr && !dragon->dead() && dragon->dragonPhase != 9) {
         BossBar bar;
         bar.id = "falcon:ender_dragon";
         bar.name = plainStyledText(services_.language.get("entity.minecraft.ender_dragon"));
         bar.progress = dragon->species->health > 0.0f ? dragon->health / dragon->species->health : 0.0f;
         bar.color = BossBarColor::Pink;
-        withDragon.push_back(std::move(bar));
-        withDragon.insert(withDragon.end(), bars->begin(), bars->end());
+        if (withDragon.empty()) withDragon = *bars;
+        withDragon.insert(withDragon.begin(), std::move(bar));
         bars = &withDragon;
     }
     if (bars->empty()) return;

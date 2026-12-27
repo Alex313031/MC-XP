@@ -1,5 +1,7 @@
 #include "http.hpp"
 
+#include "falcon/platform/tls_http.hpp"
+
 #include "util.hpp"
 
 #include <windows.h>
@@ -19,10 +21,15 @@ class WinHttpClient final : public HttpClient {
 public:
     explicit WinHttpClient(const std::string& userAgent) {
         session_ = WinHttpOpen(widen(userAgent).c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        // (The automatic proxy setting came with Windows 8.1: older Windows has the default one.)
+        if (session_ == nullptr) session_ = WinHttpOpen(widen(userAgent).c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (session_ != nullptr) {
             WinHttpSetTimeouts(session_, 15000, 15000, 30000, 60000);
             DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | 0x00002000;  // TLS 1.2 and 1.3 (the 1.3 flag is newer than some headers)
-            WinHttpSetOption(session_, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+            if (!WinHttpSetOption(session_, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols))) {
+                protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;  // (Windows 7 refuses the pair, and has 1.2 switched off unless asked)
+                WinHttpSetOption(session_, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
+            }
             DWORD decompress = WINHTTP_DECOMPRESSION_FLAG_ALL;
             WinHttpSetOption(session_, WINHTTP_OPTION_DECOMPRESSION, &decompress, sizeof(decompress));
         }
@@ -207,6 +214,6 @@ private:
 
 std::unique_ptr<HttpClient> makeWinHttpClient(const std::string& userAgent) { return std::make_unique<WinHttpClient>(userAgent); }
 
-std::unique_ptr<HttpClient> makeSystemHttpClient(const std::string& userAgent) { return makeWinHttpClient(userAgent); }
+std::unique_ptr<HttpClient> makeSystemHttpClient(const std::string& userAgent) { return falcon::needsOwnTls() ? makeSocketHttpClient(userAgent) : makeWinHttpClient(userAgent); }
 
 }  // namespace launcher

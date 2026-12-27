@@ -28,6 +28,9 @@ struct Image;
 struct MaskFilter;
 struct ColorFilter;
 
+// Windows XP (src/ui/xp.hpp): the 2019 Skia, whose C interface differs in places and which can load no font there.
+inline bool legacy = false;
+
 struct Rect {
     float left, top, right, bottom;
 };
@@ -61,6 +64,11 @@ struct HbBlob;
 struct HbFace;
 struct HbFont;
 struct HbBuffer;
+struct HbDrawFuncs;
+struct HbExtents {
+    std::int32_t ascender, descender, lineGap;
+    std::int32_t reserved[9];
+};
 struct GlyphInfo {
     std::uint32_t codepoint, mask, cluster, var1, var2;
 };
@@ -118,6 +126,7 @@ struct GlyphPosition {
     X(void, sk_path_delete, (Path*))                                                                                         \
     X(bool, sk_path_parse_svg_string, (Path*, const char*))                                                                  \
     X(FontMgr*, sk_fontmgr_create_default, ())                                                                               \
+    X(Typeface*, sk_fontmgr_create_from_data, (FontMgr*, Data*, int))                                                                                                                                       \
     X(Typeface*, sk_fontmgr_match_family_style, (FontMgr*, const char*, FontStyle*))                                         \
     X(FontStyle*, sk_fontstyle_new, (int, int, int))                                                                         \
     X(void, sk_fontstyle_delete, (FontStyle*))                                                                               \
@@ -149,6 +158,15 @@ struct GlyphPosition {
     X(void, sk_colorfilter_unref, (ColorFilter*))
 
 #define FALCON_HARFBUZZ(X)                                                                              \
+    X(HbFace*, hb_face_create, (HbBlob*, unsigned))                                                      \
+    X(int, hb_font_get_h_extents, (HbFont*, HbExtents*))                                                 \
+    X(HbDrawFuncs*, hb_draw_funcs_create, ())                                                            \
+    X(void, hb_draw_funcs_set_move_to_func, (HbDrawFuncs*, void (*)(HbDrawFuncs*, void*, void*, float, float, void*), void*, void*)) \
+    X(void, hb_draw_funcs_set_line_to_func, (HbDrawFuncs*, void (*)(HbDrawFuncs*, void*, void*, float, float, void*), void*, void*)) \
+    X(void, hb_draw_funcs_set_quadratic_to_func, (HbDrawFuncs*, void (*)(HbDrawFuncs*, void*, void*, float, float, float, float, void*), void*, void*)) \
+    X(void, hb_draw_funcs_set_cubic_to_func, (HbDrawFuncs*, void (*)(HbDrawFuncs*, void*, void*, float, float, float, float, float, float, void*), void*, void*)) \
+    X(void, hb_draw_funcs_set_close_path_func, (HbDrawFuncs*, void (*)(HbDrawFuncs*, void*, void*, void*), void*, void*)) \
+    X(void, hb_font_draw_glyph, (HbFont*, std::uint32_t, HbDrawFuncs*, void*))                           \
     X(HbBlob*, hb_blob_create, (const char*, unsigned, int, void*, void (*)(void*)))                     \
     X(HbFace*, hb_face_create_for_tables, (HbBlob * (*)(HbFace*, std::uint32_t, void*), void*, void (*)(void*))) \
     X(void, hb_face_set_upem, (HbFace*, unsigned))                                                       \
@@ -163,8 +181,18 @@ struct GlyphPosition {
     X(GlyphInfo*, hb_buffer_get_glyph_infos, (HbBuffer*, unsigned*))                                     \
     X(GlyphPosition*, hb_buffer_get_glyph_positions, (HbBuffer*, unsigned*))
 
+// Only in the old library (letters are built as paths, and images filtered through the paint).
+#define FALCON_SKIA_LEGACY(X)                                       \
+    X(void, sk_path_move_to, (Path*, float, float))                 \
+    X(void, sk_path_line_to, (Path*, float, float))                 \
+    X(void, sk_path_quad_to, (Path*, float, float, float, float))   \
+    X(void, sk_path_cubic_to, (Path*, float, float, float, float, float, float)) \
+    X(void, sk_path_close, (Path*))                                 \
+    X(void, sk_paint_set_filter_quality, (Paint*, int))
+
 #define FALCON_DECLARE(result, name, args) inline result(*name) args = nullptr;
 FALCON_SKIA(FALCON_DECLARE)
+FALCON_SKIA_LEGACY(FALCON_DECLARE)
 FALCON_HARFBUZZ(FALCON_DECLARE)
 #undef FALCON_DECLARE
 

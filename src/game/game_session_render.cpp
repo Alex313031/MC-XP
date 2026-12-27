@@ -136,10 +136,17 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         // An animal that has not grown up is drawn at half the size, from the game's own baby model and picture; a shorn sheep has no fleece and a
         // dyed one's is its dye (AgeableMob's scale, Sheep's color).
         pose.baby = m.baby();
-        pose.scale = animalScale(m.growingAge);
-        pose.tamed = m.tamed;
+        pose.scale = m.renderScale();
+        pose.variant = m.variant;
+        pose.tamed = m.tamed || m.mount.cold;  // (a cold strider has a picture of its own, as a tamed wolf does)
         pose.sheared = m.sheared;
+        pose.saddled = m.mount.saddled;
+        pose.coat = coatPicture(m.species->id, m.mount.variant);
+        pose.markings = markingsPicture(m.species->id, m.mount.variant);
+        pose.ridden = m.mount.ridden;
+        pose.bodyArmor = m.mount.bodyArmor.isEmpty() ? std::string() : horseArmorMaterial(m.mount.bodyArmor.type().name);
         pose.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
+        pose.collarColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.collarColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
         // What it wears: the item's name per armour slot, head first (the renderer draws them as the mob model's own armour layers).
         for (std::size_t piece = 0; piece < 4; ++piece) {
             const ItemStack& armor = m.equipment[static_cast<std::size_t>(kMobHead) + piece];
@@ -148,6 +155,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.hurt = m.hurtTime > 0 || (m.dead() && !dragon) ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead() && !dragon) pose.hurt = 1.0f;
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
+        pose.action = m.action;
         pose.flapTime = m.oFlapTime + (m.flapTime - m.oFlapTime) * partial;
         pose.swell = m.fuse > 0 ? (static_cast<float>(m.fuse) + (m.fuseDir > 0 ? partial : -partial)) / 28.0f : 0.0f;
         int sky = 15, block = 0;
@@ -155,7 +163,11 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.light = entityLightColor(sky, block, effectiveGamma());
         pose.skyLight = sky;
         pose.blockLight = block;
-        mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog);
+        const ItemStack& held = m.equipment[kMobHand];
+        pose.mainHand = held.isEmpty() ? std::string() : held.type().name;
+        MobHands mobHands;
+        mobs_->render(viewProj, camPos, m.species->id, pose, mobFogColor, mobFogRange, envFog, held.isEmpty() ? nullptr : &mobHands);
+        if (mobHands.valid) hand_.renderItemInHand(renderer_, viewProj, held, mobHands.right, false, sky, block);  // (ItemInHandLayer)
         // A mob that is on fire wears the game's flames (EntityRenderDispatcher draws them for every entity that is burning, whatever set it alight: the sun, lava or a blow).
         if (m.burn > 0 && !m.dead()) {
             mobs_->renderFlame(viewProj, camPos, pose.position, m.width, m.height, static_cast<long long>(playerAgeTicks_ + partialTick_), mobFogColor, mobFogRange, envFog);
@@ -181,7 +193,14 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             renderer_.lightAtWithCarried(static_cast<int>(std::floor(pose.position[0])), static_cast<int>(std::floor(pose.position[1])), static_cast<int>(std::floor(pose.position[2])), sky, block);
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
-            if (p.stuck == 0) mobs_->render(viewProj, camPos, "arrow", pose, mobFogColor, mobFogRange, envFog);
+            if (p.stuck == 0) mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
+        } else if (p.kind == Projectile::Kind::ShulkerBullet || p.kind == Projectile::Kind::WitherSkull) {
+            MobPose pose;
+            pose.bodyYaw = static_cast<float>(std::atan2(-p.vx, p.vz) * 180.0 / 3.14159265358979);
+            pose.position = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
+            pose.ageTicks = static_cast<double>(p.age) + partialTick_;
+            pose.light = entityLightColor(15, 15, effectiveGamma());
+            mobs_->render(viewProj, camPos, p.kind == Projectile::Kind::WitherSkull ? "wither_skull" : "shulker_bullet", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind == Projectile::Kind::Fangs) {  // an evoker's fang, standing where it was raised (it does not move)
             MobPose pose;
             pose.position = {p.x, p.y, p.z};
@@ -190,7 +209,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.age < p.warmup + 20) mobs_->render(viewProj, camPos, "evoker_fangs", pose, mobFogColor, mobFogRange, envFog);
         } else {
-            const auto charge = itemRegistry().find("fire_charge");
+            const auto charge = itemRegistry().find(p.kind == Projectile::Kind::WindCharge ? "wind_charge" : p.kind == Projectile::Kind::Snowball ? "snowball" : p.kind == Projectile::Kind::Potion ? "splash_potion" : "fire_charge");
             if (!charge) continue;
             ItemEntity e;
             e.stack = ItemStack(*charge, 1);
@@ -218,7 +237,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     itemIcons_.setUseState(itemUseState());
     if (ready_) {  // start culling the entities and particles on the workers while the terrain is prepared and drawn
         const float aspect = framebufferWidth > 0 && framebufferHeight > 0 ? static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight) : lastAspect_;
-        const float farPlane = WorldRenderer::farPlaneFor(renderer_.drawRadius(renderDistance()), cam.y);
+        const float farPlane = renderer_.sharedFarPlane(renderer_.drawRadius(renderDistance()), cam.y);
         const float nearPlane = cam.y > 256.0 ? std::clamp(farPlane / 4096.0f, 0.05f, 0.25f) : 0.05f;
         const Matrix4f frameViewProj = falcon::perspective(cam.fov, aspect, nearPlane, farPlane) * cameraView(cam);
         const std::array<double, 3> frameCamPos = {cam.x, cam.y, cam.z};
@@ -278,6 +297,51 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
     if (mobs_) mobs_->setPack(renderer_.iris());
     if (perspective_ != 0 || remote_) ensurePlayerBody();  // (F5 and the players of a server: made when first looked at)
     if (body_) body_->setPack(renderer_.iris());
+    // With a pack that draws the world, the hand goes in with the opaque things, before the deferred passes, as Iris draws it: drawn after
+    // them it was missing from depthtex1, and the pack's later passes took it for glass or water and drew the world through it.
+    const bool handWithWorld = renderer_.iris() != nullptr && renderer_.iris()->geometryActive();
+    const auto drawHand = [&] {
+        if (ready_ && perspective_ == 0 && !hudHidden_ && info_.gameType != 3 && !usingSpyglass_) {  // the hand (F1 hides it, and spectators have none; spyglass view hides hand)
+            HandFrame frame;
+            frame.width = framebufferWidth;
+            frame.height = framebufferHeight;
+            frame.partialTick = partialTick_;
+            frame.yaw = viewYaw();
+            frame.pitch = player_.pitch;
+            frame.player = {player_.x, player_.y, player_.z};
+            frame.spawn = spawn_;
+            frame.lastDeath = lastDeath_;
+            frame.dimension = dimension_;
+            frame.rightHanded = services_.options.mainHandRight;
+            frame.underwater = eyesInWater;
+            frame.sleeve = services_.options.modelParts[frame.rightHanded ? 3 : 2];  // right_sleeve, left_sleeve
+            frame.brightness = effectiveGamma();
+            frame.preserveDepth = services_.shaderActive && services_.shaderActive();
+            renderer_.lightAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)), frame.sky, frame.block);
+            frame.block = std::max(frame.block, carried);  // the hand holding the torch is lit by it
+            if (cam.bobX != 0.0f || cam.bobY != 0.0f || cam.bobRollDegrees != 0.0f || cam.bobPitchDegrees != 0.0f) {
+                frame.bob = bobTransform(cam.bobX, cam.bobY, cam.bobRollDegrees, cam.bobPitchDegrees);
+            }
+            // A filled map is drawn as the map itself in the hand, not as the flat parchment its item model is (ItemInHandRenderer
+            // takes a stack carrying a map_id out of the item's own model): the picture the world has filled in, which
+            // GameSession::mapTexture already keeps for the frame and the cartography window.
+            const ItemStack& mapHeld = inventory_.selectedItem();
+            const ItemStack& mapOff = inventory_.offhand();
+            if (!mapHeld.isEmpty() && mapHeld.type().name == "filled_map" && mapHeld.mapId >= 0) frame.mapMain = mapTexture(mapHeld.mapId);
+            if (!mapOff.isEmpty() && mapOff.type().name == "filled_map" && mapOff.mapId >= 0) frame.mapOff = mapTexture(mapOff.mapId);
+            if (usingItem_ && useDuration_ > 0) {
+                frame.useDuration = useDuration_;
+                frame.useRemaining = static_cast<float>(useTicksLeft_) - static_cast<float>(partialTick_) + 1.0f;
+                frame.useOffhand = usedOffhand_;
+            }
+            // The hand is at the camera, so fog never reaches it: it fades into the same colour and span as the world anyway, as the
+            // game's own shader fog does, rather than into black.
+            frame.fogRange = cameraFogRange;
+            frame.fogColor = cameraFogColor;
+            frame.envFog = renderer_.envFog();
+            hand_.render(renderer_, frame);
+        }
+    };
     // The game draws the entities after the solid and cutout terrain and before the translucent terrain: water then blends over a mob
     // that is in it instead of the mob being painted on top of the water (and through it, from outside).
     const auto drawEntities = [&] {
@@ -315,6 +379,9 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             // head turns with the look.
             const LocalBoat* riding = ridingLocalBoat() ? localBoat(ridingBoatId_) : nullptr;
             pose.bodyYaw = riding != nullptr ? riding->yawo + wrap(riding->body.yaw - riding->yawo) * t : bodyYawOld_ + wrap(bodyYaw_ - bodyYawOld_) * t;
+            if (const Mob* mount = ridingMobId_ >= 0 && mobSim_ ? mobSim_->find(ridingMobId_) : nullptr; mount != nullptr) {
+                pose.bodyYaw = mount->yawo + wrap(mount->yaw - mount->yawo) * t;
+            }
             pose.headYaw = wrap(viewYaw() - pose.bodyYaw);
             pose.headPitch = player_.pitch;
             pose.walkPosition = walkPosition_ - walkSpeed_ * (1.0f - t);
@@ -323,7 +390,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             pose.swingOffHand = hand_.swingOffHand();
             pose.crouching = player_.sneaking;
             pose.invisible = hasEffect("invisibility");  // (the game draws no body for an invisible player: only what is in their hands is seen)
-            pose.riding = ridingLocalBoat() || ridingLocalMinecart();  // (sitting on the boat or in the cart: the legs go forward)
+            pose.riding = ridingLocalBoat() || ridingLocalMinecart() || ridingMobId_ >= 0;  // (sitting on the boat or in the cart: the legs go forward)
             pose.ageTicks = playerAgeTicks_ + partialTick_;
             pose.parts = services_.options.modelParts;
             if (const char* skin = std::getenv("FALCON_BODY_SKIN")) pose.skin = std::atoi(skin);  // (tests: one of the default skins, 0-17)
@@ -411,6 +478,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
                                        heldItemProperties(true));
             }
         }
+        if (handWithWorld) drawHand();
     };
     renderer_.render(cam, framebufferWidth, framebufferHeight, renderDistance(), drawEntities);
     // The particles over the finished world and under the hand, where the game draws its ParticleEngine: the frame is drawn between the tick it is on and the
@@ -445,45 +513,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
             modWorldDraw_.render(modFrame);
         }
     }
-    if (ready_ && perspective_ == 0 && !hudHidden_ && info_.gameType != 3 && !usingSpyglass_) {  // the hand (F1 hides it, and spectators have none; spyglass view hides hand)
-        HandFrame frame;
-        frame.width = framebufferWidth;
-        frame.height = framebufferHeight;
-        frame.partialTick = partialTick_;
-        frame.yaw = viewYaw();
-        frame.pitch = player_.pitch;
-        frame.player = {player_.x, player_.y, player_.z};
-        frame.spawn = spawn_;
-        frame.dimension = dimension_;
-        frame.rightHanded = services_.options.mainHandRight;
-        frame.underwater = eyesInWater;
-        frame.sleeve = services_.options.modelParts[frame.rightHanded ? 3 : 2];  // right_sleeve, left_sleeve
-        frame.brightness = effectiveGamma();
-        frame.preserveDepth = services_.shaderActive && services_.shaderActive();
-        renderer_.lightAt(static_cast<int>(std::floor(cam.x)), static_cast<int>(std::floor(cam.y)), static_cast<int>(std::floor(cam.z)), frame.sky, frame.block);
-        frame.block = std::max(frame.block, carried);  // the hand holding the torch is lit by it
-        if (cam.bobX != 0.0f || cam.bobY != 0.0f || cam.bobRollDegrees != 0.0f || cam.bobPitchDegrees != 0.0f) {
-            frame.bob = bobTransform(cam.bobX, cam.bobY, cam.bobRollDegrees, cam.bobPitchDegrees);
-        }
-        // A filled map is drawn as the map itself in the hand, not as the flat parchment its item model is (ItemInHandRenderer
-        // takes a stack carrying a map_id out of the item's own model): the picture the world has filled in, which
-        // GameSession::mapTexture already keeps for the frame and the cartography window.
-        const ItemStack& mapHeld = inventory_.selectedItem();
-        const ItemStack& mapOff = inventory_.offhand();
-        if (!mapHeld.isEmpty() && mapHeld.type().name == "filled_map" && mapHeld.mapId >= 0) frame.mapMain = mapTexture(mapHeld.mapId);
-        if (!mapOff.isEmpty() && mapOff.type().name == "filled_map" && mapOff.mapId >= 0) frame.mapOff = mapTexture(mapOff.mapId);
-        if (usingItem_ && useDuration_ > 0) {
-            frame.useDuration = useDuration_;
-            frame.useRemaining = static_cast<float>(useTicksLeft_) - static_cast<float>(partialTick_) + 1.0f;
-            frame.useOffhand = usedOffhand_;
-        }
-        // The hand is at the camera, so fog never reaches it: it fades into the same colour and span as the world anyway, as the
-        // game's own shader fog does, rather than into black.
-        frame.fogRange = cameraFogRange;
-        frame.fogColor = cameraFogColor;
-        frame.envFog = renderer_.envFog();
-        hand_.render(renderer_, frame);
-    }
+    if (!handWithWorld) drawHand();
     renderer_.endFrame();
 }
 
@@ -497,14 +527,15 @@ std::vector<std::string> GameSession::debugLines() const {
     const int bx = static_cast<int>(std::floor(player_.x));
     const int by = static_cast<int>(std::floor(player_.y));
     const int bz = static_cast<int>(std::floor(player_.z));
-    if (services_.options.reducedDebugInfo) {  // "Reduced Debug Info": no position, direction or biome, only where in its chunk the player is
+    const bool reducedInfo = services_.options.reducedDebugInfo || gameRuleOn("reduced_debug_info");
+    if (reducedInfo) {  // "Reduced Debug Info": no position, direction or biome, only where in its chunk the player is
         lines.push_back(format("Chunk-relative: %d %d %d", bx & 15, by & 15, bz & 15));
     } else {
         lines.push_back(format("XYZ: %.3f / %.3f / %.3f", player_.x, player_.y, player_.z));
         lines.push_back(format("Block: %d %d %d   Chunk: %d %d in %d %d", bx, by, bz, bx & 15, bz & 15, chunkOf(bx), chunkOf(bz)));
         lines.push_back(format("Facing: %s (%.1f / %.1f)", facing(player_.yaw), static_cast<double>(player_.yaw), static_cast<double>(player_.pitch)));
     }
-    if (activeGenerator() && !services_.options.reducedDebugInfo) {
+    if (activeGenerator() && !reducedInfo) {
         const std::string_view biome = activeGenerator()->biomeNameAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z)));
         lines.push_back("Biome: " + std::string(biome));
     }
@@ -563,7 +594,7 @@ std::vector<std::string> GameSession::debugLinesRight() const {
     lines.push_back("");
     lines.push_back(format("Display: %dx%d (%s)", framebufferWidth_, framebufferHeight_, gpuVendor_.c_str()));
     lines.insert(lines.end(), gpuLines_.begin(), gpuLines_.end());
-    if (target_ && !services_.options.reducedDebugInfo) {
+    if (target_ && !services_.options.reducedDebugInfo && !gameRuleOn("reduced_debug_info")) {
         const Block b = renderer_.level().block(target_->x, target_->y, target_->z);
         lines.push_back("");
         lines.push_back(format("Targeted Block: %d, %d, %d", target_->x, target_->y, target_->z));
@@ -675,9 +706,41 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     chatFont_ = &g.font();  // so a sent message can be word-wrapped
     if (!ready_) return;  // the loading screen (renderLoading) takes the place of the HUD until the world is ready
 
+    // Gui.extractCameraOverlays: a carved pumpkin worn on the head (its equippable camera_overlay, misc/pumpkinblur) covers the first person view.
+    if (perspective_ == 0 && info_.gameType != 3 && !inventory_.item(Inventory::kHead).isEmpty() && inventory_.item(Inventory::kHead).type().name == "carved_pumpkin" &&
+        resources_.readBytes(TextureManager::locationOf("misc/pumpkinblur.png"))) {
+        const Texture2D& blur = g.textures().get("misc/pumpkinblur.png");
+        g.blit(blur, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, blur.width(), blur.height(), blur.width(), blur.height());
+    }
+    // ScreenEffectRenderer.renderWater: with the eyes under water a faint picture of it drifts over the view as the head turns, lit as the
+    // spot is. The game's quad shows the tile about five sevenths of the screen's height wide, moved by a 64th of a tile a degree.
+    if (perspective_ == 0 && info_.gameType != 3 && player_.isUnderWater() && resources_.readBytes(TextureManager::locationOf("misc/underwater.png"))) {
+        const Texture2D& water = g.textures().get("misc/underwater.png");
+        int sky = 15, block = 0;
+        renderer_.lightAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y + player_.eyeHeight())), static_cast<int>(std::floor(player_.z)), sky, block);
+        const std::array<float, 3> light = entityLightColor(sky, block, effectiveGamma());
+        std::uint32_t color = 26u << 24;  // (alpha 0.1)
+        for (int i = 0; i < 3; ++i) color |= static_cast<std::uint32_t>(std::clamp(light[static_cast<std::size_t>(i)], 0.0f, 1.0f) * 255.0f) << (16 - 8 * i);
+        const int tile = std::max(1, guiHeight * 5 / 7);
+        const auto shift = [tile](float degrees) {
+            const float turns = std::fmod(-degrees / 64.0f, 1.0f);
+            return static_cast<int>((turns < 0.0f ? turns + 1.0f : turns) * static_cast<float>(tile));
+        };
+        for (int y = shift(player_.pitch) - tile; y < guiHeight; y += tile) {
+            for (int x = shift(player_.yaw) - tile; x < guiWidth; x += tile) {
+                g.blit(water, x, y, 0.0f, 0.0f, tile, tile, water.width(), water.height(), water.width(), water.height(), color);
+            }
+        }
+    }
     drawFireOverlay(g, guiWidth, guiHeight);
     drawPortalOverlay(g, guiWidth, guiHeight);
     drawSpyglassOverlay(g, guiWidth, guiHeight);
+    // Gui.extractCameraOverlays: the frost creeps in from the edges as the cold of powder snow builds (Entity.getPercentFrozen).
+    if (player_.freezeTime > 0 && resources_.readBytes(TextureManager::locationOf("misc/powder_snow_outline.png"))) {
+        const Texture2D& frost = g.textures().get("misc/powder_snow_outline.png");
+        const auto alpha = static_cast<std::uint32_t>(std::min(1.0f, static_cast<float>(player_.freezeTime) / 140.0f) * 255.0f);
+        g.blit(frost, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, frost.width(), frost.height(), frost.width(), frost.height(), (alpha << 24) | 0xFFFFFFu);
+    }
     drawBossBars(g, guiWidth, guiHeight);
 
     // F1 hides the crosshair and the hotbar (the debug screen stays, which is what people take screenshots with).
@@ -698,6 +761,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         if (info_.gameType != 3) drawHotbar(g, guiWidth, guiHeight);  // (a spectator has no hotbar: no inventory)
         drawActionBar(g, guiWidth, guiHeight);  // the server's or a mod's line just over the hotbar
         if (survivalBars()) drawSurvivalBars(g, guiWidth, guiHeight);
+        else if (showsJumpBar()) drawJumpBar(g, guiWidth, guiHeight);
         drawEffectIcons(g, guiWidth);
         drawNameTags(g, guiWidth, guiHeight, camera());
         renderModHud(g, guiWidth, guiHeight);
@@ -816,7 +880,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
     }
     g.blitSprite("hud/hotbar_selection", layout.selectionX(inventory_.selected), layout.selectionY(), 24, 23);
     // Hud.renderSlot: only the picture stretches. The count and durability bar stay in place.
-    const auto drawSlot = [&](const ItemStack& stack, int x, int y) {
+    const auto drawItemAt = [&](const ItemStack& stack, int x, int y) {
         const float pop = static_cast<float>(stack.popTime - partialTick_);
         if (pop <= 0.0f) return drawItemStack(g, itemIcons_, stack, x, y);
         const float squeeze = 1.0f + pop / 5.0f;
@@ -826,6 +890,14 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
         drawItem(g, itemIcons_, stack, x, y);
         g.popPose();
         drawItemDecorations(g, stack, x, y);
+    };
+    // GuiGraphics.renderItemCooldown: a half-white shade over the part of the slot still to wait, from the bottom up.
+    const auto drawSlot = [&](const ItemStack& stack, int x, int y) {
+        drawItemAt(stack, x, y);
+        const float wait = cooldownFraction(stack);
+        if (wait <= 0.0f) return;
+        const int top = y + static_cast<int>(std::floor(16.0f * (1.0f - wait)));
+        g.fill(x, top, x + 16, top + static_cast<int>(std::ceil(16.0f * wait)), 0x7FFFFFFFu);
     };
     const ItemStack& offhand = inventory_.offhand();
     if (!offhand.isEmpty()) {
@@ -890,8 +962,11 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
     const int absorptionHearts = static_cast<int>(std::ceil(absorption / 2.0f));
     // Regeneration makes the heart that is being refilled jump up two pixels (Hud.extractPlayerHealth's `k`).
     const int regenerating = hasEffect("regeneration") ? static_cast<int>(tick % static_cast<long long>(std::ceil(maxHealthF + 5.0f))) : -1;
-    const auto heartSprite = [hardcore](const char* kind, bool blinking) {
-        return std::string("hud/heart/") + (hardcore ? "hardcore_" : "") + kind + (blinking ? "_blinking" : "");
+    // Hud.HeartType.forPlayer: poisoned, else withered, else frozen (Entity.isFullyFrozen), else red; the sprites are "<type>_[hardcore_]<fill>".
+    const char* const heartType = hasEffect("poison") ? "poisoned_" : hasEffect("wither") ? "withered_" : player_.freezeTime >= 140 ? "frozen_" : "";
+    const char* const absorptionType = hasEffect("wither") ? "withered_" : "absorbing_";
+    const auto heartSprite = [hardcore](const char* type, const char* fill, bool blinking) {
+        return std::string("hud/heart/") + type + (hardcore ? "hardcore_" : "") + fill + (blinking ? "_blinking" : "");
     };
     // The armor bar above the hearts: ten icons, each two points, only while something is worn.
     if (const int armor = static_cast<int>(armorPoints()); armor > 0) {
@@ -911,18 +986,20 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         const int points = heart * 2;  // the health this heart starts at, so the last heart of the bar covers points+1
         if (heart >= maxHearts) {
             const int absorbed = points - maxHearts * 2;  // the absorption this heart covers, out of all of it
-            if (absorbed < absorptionPoints) g.blitSprite(heartSprite(absorbed + 1 == absorptionPoints ? "absorbing_half" : "absorbing_full", false), x, y, 9, 9);
+            if (absorbed < absorptionPoints) g.blitSprite(heartSprite(absorptionType, absorbed + 1 == absorptionPoints ? "half" : "full", false), x, y, 9, 9);
         }
-        if (blink && points < displayHealth_) g.blitSprite(heartSprite(points + 1 == displayHealth_ ? "half" : "full", true), x, y, 9, 9);
-        if (points < health) g.blitSprite(heartSprite(points + 1 == health ? "half" : "full", false), x, y, 9, 9);
+        if (blink && points < displayHealth_) g.blitSprite(heartSprite(heartType, points + 1 == displayHealth_ ? "half" : "full", true), x, y, 9, 9);
+        if (points < health) g.blitSprite(heartSprite(heartType, points + 1 == health ? "half" : "full", false), x, y, 9, 9);
     }
     for (int icon = 0; icon < 10; ++icon) {
         int y = l.rowY;
         if (foodShakes(vitals_.saturation, vitals_.food, tick)) y += tickJitter(tick, icon, 3) - 1;
         const int x = l.foodX(icon);
-        g.blitSprite("hud/food_empty", x, y, 9, 9);
+        // Hud.extractFood: the Hunger effect turns the icons green.
+        const std::string rotten = hasEffect("hunger") ? "_hunger" : "";
+        g.blitSprite("hud/food_empty" + rotten, x, y, 9, 9);
         const BarFill fill = foodFill(icon, vitals_.food);
-        if (fill != BarFill::Empty) g.blitSprite(fill == BarFill::Full ? "hud/food_full" : "hud/food_half", x, y, 9, 9);
+        if (fill != BarFill::Empty) g.blitSprite((fill == BarFill::Full ? "hud/food_full" : "hud/food_half") + rotten, x, y, 9, 9);
     }
     // The air bubbles above the food bar: shown under water and while the breath is coming back; a bubble that has just gone pops.
     // (FALCON_TEST_AIR=<0..300> shows that much breath whatever the player is doing: a pinned camera, --cam, has no ticks to use any up.)
@@ -935,11 +1012,15 @@ void GameSession::drawSurvivalBars(GuiGraphics& g, int guiWidth, int guiHeight) 
         for (int i = 0; i < bubbles + popping; ++i) g.blitSprite(i < bubbles ? "hud/air" : "hud/air_bursting", l.foodX(i), l.rowY - 10, 9, 9);
     }
     // The experience strip: the sprite is 182 wide and only the filled part of it is drawn.
-    g.blitSprite("hud/experience_bar_background", l.xpLeft, l.xpTop, 182, 5);
-    if (const int filled = experienceFillWidth(vitals_.progress); filled > 0) {
-        g.pushScissor(l.xpLeft, l.xpTop, l.xpLeft + filled, l.xpTop + 5);
-        g.blitSprite("hud/experience_bar_progress", l.xpLeft, l.xpTop, 182, 5);
-        g.popScissor();
+    if (showsJumpBar()) {  // (on a saddled horse the jump bar stands where the experience does)
+        drawJumpBar(g, guiWidth, guiHeight);
+    } else {
+        g.blitSprite("hud/experience_bar_background", l.xpLeft, l.xpTop, 182, 5);
+        if (const int filled = experienceFillWidth(vitals_.progress); filled > 0) {
+            g.pushScissor(l.xpLeft, l.xpTop, l.xpLeft + filled, l.xpTop + 5);
+            g.blitSprite("hud/experience_bar_progress", l.xpLeft, l.xpTop, 182, 5);
+            g.popScissor();
+        }
     }
     if (vitals_.level > 0) {
         const std::string level = std::to_string(vitals_.level);

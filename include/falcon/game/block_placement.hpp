@@ -4,6 +4,7 @@
 #include "falcon/world/raycast.hpp"
 
 #include <array>
+#include <functional>
 
 namespace falcon {
 
@@ -22,5 +23,9 @@ struct PlacementContext {
 // half, logs along the face that was clicked, slabs top or bottom, doors and trapdoors, levers and buttons on the face they were put on, repeaters,
 // pistons, observers, furnaces and the like facing the way the game turns them.
 [[nodiscard]] Block blockStateForPlacement(const PlacementContext& context);
+
+// DoorBlock.getHinge: what stands beside a door decides its hinge first (another door makes a pair, walls pull the hinge to them);
+// `door` comes back as it was, hinged by the cursor, when nothing beside it says otherwise. (x, y, z) is the lower half.
+[[nodiscard]] Block doorHingedByNeighbours(const BlockRegistry& registry, Block door, int x, int y, int z, const std::function<Block(int, int, int)>& at);
 
 }  // namespace falcon

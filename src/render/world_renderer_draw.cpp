@@ -63,11 +63,19 @@ float WorldRenderer::farPlaneFor(int radiusChunks, double cameraY) {
     return std::max({256.0f, across, diagonal});
 }
 
+float WorldRenderer::sharedFarPlane(int radiusChunks, double cameraY) const {
+    const float chunks = farPlaneFor(radiusChunks, cameraY);
+    return packLodBlocks_ > 0.0f ? std::max(chunks, packLodBlocks_ * 1.5f + 4096.0f) : chunks;
+}
+
 void WorldRenderer::render(const Camera& camera, int framebufferWidth, int framebufferHeight, int renderDistance, const std::function<void()>& afterOpaque) {
     measureGpu(true);
     models_.animate(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() * 20.0);  // water, lava and fire move
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(drawRadius(renderDistance), camera.y);
+    // A shader pack shades the LODs with everything else (IrisPipeline::useLod), from one depth buffer: the projection has to reach them.
+    const bool packLods = lod_ != nullptr && lodSettings_.enabled && iris_ != nullptr && iris_->geometryActive() && iris_->lodActive();
+    packLodBlocks_ = packLods ? std::min(static_cast<float>(lodSettings_.radiusChunks) * 16.0f, 131072.0f) : 0.0f;
+    const float farPlane = sharedFarPlane(drawRadius(renderDistance), camera.y);
     // The near plane follows the far one, but only from high above the world, which is where the far plane grows with the
     // camera's height: the depth buffer's precision at 300 blocks is about (300^2 / (near * 2^24)), so with the 5 cm near
     // plane of the ground it falls to a fifth of a block and two surfaces a snow layer apart (0.125 blocks) fight — the
@@ -307,7 +315,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     }
 
     // The levels of detail beyond the loaded chunks, in a pass of their own; then the depth is cleared, so the chunks are drawn over them whatever the LODs predicted.
-    if (lodsOn) {
+    if (lodsOn && !packLods) {
         const std::array<float, 3> fogColor = underwater_ ? waterFogColor_ : skyState_.horizon;
         const std::array<float, 2> envFog = underwater_ ? std::array<float, 2>{waterFogStart_, waterFogEnd_} : std::array<float, 2>{envFogStart_, envFogEnd_};
         models_.uploadPending();  // the pictures the LODs use may be new
@@ -486,7 +494,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // threshold for its cutout terrain, RenderPipelines ALPHA_CUTOUT_THRESHOLD_CUTOUT_TERRAIN, which the mip levels' alpha is made to agree
     // with) and then water and other see-through blocks, back to front, blended and without writing depth. Their faces are seen from both
     // sides (the underside of the sea surface): the mesher makes that surface a second, reversed quad, so back faces stay culled.
-    // The portal variant of the world shader only for a frame that shows a portal (OpenGL: Vulkan and Direct3D have their own shaders).
+    // The portal variant of the world shader only for a frame that shows a portal (Direct3D's own shaders have no portal in them).
     const bool endPortal = glApi_ && std::any_of(visible_.begin(), visible_.end(), [](const VisibleSection& v) { return v.section->hasEndPortal; });
     if (endPortal != portalBound_) {
         selectWorldPrograms(endPortal);
@@ -559,6 +567,26 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::Enable(gl::CULL_FACE);
         gl::CullFace(gl::BACK);
         for (const VisibleSection& v : visible_) drawSection(v, false);
+        // The far terrain, through the same programs and into the same depth: after the chunks, with their circle cut out of it, so the
+        // pack lights, fogs and reflects it like any ground. It casts no shadows (the shadow map does not reach it).
+        const auto drawPackLods = [&](bool water) {
+            const int holeRadius2 = chunkCircleReady(zoomReach_ > 0 ? renderDistance + 2 : renderDistance);
+            if (!iris_->useLod(water, lod_->floorLayer(), static_cast<float>(playerChunkX_.load() * 16 - camera.x), static_cast<float>(playerChunkZ_.load() * 16 - camera.z),
+                               static_cast<float>(holeRadius2))) {
+                return;
+            }
+            const LodRenderer::PackDraw pack{&viewProj, [this](float x, float y, float z, float cell) { iris_->setLodTile(x, y, z, cell); }};
+            lod_->setPackDraw(&pack);
+            lod_->render(view, camera.fov, aspect, camera.x, camera.y, camera.z, renderDistance, skyState_.horizon, {envFogStart_, envFogEnd_}, lightmapTex_, drawRadius(renderDistance),
+                         playerChunkX_.load(), playerChunkZ_.load(), holeRadius2);
+            lod_->setPackDraw(nullptr);
+        };
+        if (packLods) {
+            models_.uploadPending();
+            drawPackLods(false);
+            gl::BindVertexArray(arenaVao_);
+            gl::Enable(gl::CULL_FACE);
+        }
         // The pack's clouds go over the opaque world (they read its depth and shadows) and before
         // deferred, so the pack's own post chain treats them like the rest of the gbuffers.
         if (!packCloudVertices.empty()) iris_->drawClouds(cloudTexture_.id(), packCloudVertices.data(), packCloudVertices.size());
@@ -566,9 +594,13 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         // deferred: after every opaque gbuffer (entities included) and before the translucent layer,
         // as Iris runs it; depthtex1 is the opaque depth while the water writes its own.
         iris_->runDeferred();
-        gl::BindVertexArray(arenaVao_);
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+        if (packLods) {  // the far sea, over its floor (it writes depth: the floor under it is what the pack sees through the water)
+            drawPackLods(true);
+            gl::Enable(gl::BLEND);
+        }
+        gl::BindVertexArray(arenaVao_);
         if (iris_->useTerrain(true)) {
             gl::Enable(gl::CULL_FACE);  // (the underside of the sea surface is already a reversed quad in the mesh)
             gl::DepthMask(gl::FALSE_);  // (as Iris: what is behind the water stays visible through it)
@@ -1242,7 +1274,7 @@ bool WorldRenderer::lightmapSkyChanged() const {
 
 void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, int framebufferHeight, int x, int y, int z) {
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+    const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
     const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
     // The lines round the block's OUTLINE shape (a torch's small post, a slab's half block, a fence's posts and rails), shifted the
     // way the block is drawn when it is a plant, and a hair bigger so the block's own faces do not hide them.
@@ -1319,7 +1351,7 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
 void WorldRenderer::drawDebugLines(const Camera& camera, int framebufferWidth, int framebufferHeight, const std::vector<DebugLine>& lines) {
     if (lines.empty()) return;
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+    const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
     const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
     // The size of a pixel at one block from the eyes, for the lines that are more than a pixel wide.
     const float pixel = 2.0f * std::tan(camera.fov * 0.5f * 0.017453292f) / static_cast<float>(std::max(1, framebufferHeight));
@@ -1460,7 +1492,7 @@ void WorldRenderer::drawModGeometry(const Camera& camera, int framebufferWidth, 
     }
     if (!triangles[0].empty() || !triangles[1].empty()) {
         const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-        const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+        const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
         const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
@@ -1500,7 +1532,7 @@ void WorldRenderer::drawBreakOverlay(const Camera& camera, int framebufferWidth,
     const OutlineShape& outline = blockOutlines().shape(block);
     if (outline.boxes.empty()) return;
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+    const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
     const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
     double offsetX = 0.0, offsetZ = 0.0;
     if (blockRegistry().state(block).has(kStateHasOffset)) {

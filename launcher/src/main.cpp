@@ -1,5 +1,6 @@
 // Falcon Launcher: sign in with a Microsoft account, check that the account owns Minecraft, install the game's files from Mojang, start
-// the (bundled) Falcon client. The window is a web view showing a React page; everything it can ask for is in app.hpp.
+// the (bundled) Falcon client. The window is drawn natively on Windows (ui/) and is a web view showing the React page on Linux and a Mac; everything
+// it can ask for is in app.hpp.
 //
 // Options (all for development):  --mock [state]         pretend flows with no network or disk; with a state the UI is frozen in it
 //                                  --screenshot <file.png> [--wait <ms>]   draw the UI off-screen, save it, write <file>.txt with the timings, exit
@@ -8,12 +9,11 @@
 //                                  --selftest-install <dir>  download the game's files and Falcon's data tables into <dir>/26.4 like the installation does (real network, a few hundred MB), write <dir>/selftest-install.txt, exit code 0 when it worked
 //                                  --selftest-mods <dir>     search Modrinth for mods of 26.4, fetch their icons and install the first one that has a .jar into <dir>/mods (real network), write <dir>/selftest-mods.txt, exit code 0 when it worked
 //                                  --selftest-update <dir>   ask GitHub for the latest release, download its launcher into <dir> and check its SHA-256: nothing is installed and nothing running is touched (real network), write <dir>/selftest-update.txt, exit code 0 when the download verified
-//                                  --web-ui               (Windows) show the React page instead of the native drawing of it
-//                                  --ui-script <file>     with --screenshot and the native UI: a JSON list of clicks, hovers, scrolls and typing to do first
-//                                  --devtools             F12 and the page's context menu
+//                                  --ui-script <file>     with --screenshot on Windows: a JSON list of clicks, hovers, scrolls and typing to do first
+//                                  --devtools             F12 and the web view's context menu (on Windows: the sign-in page's)
 //                                  --verify-signature <file>  make the check the launch path makes of the client (verifyFileSignature, with the publisher this launcher was built naming): the answer goes to the log, exit 0 signed and accepted, 2 unsigned, 1 refused
 //
-// One program for Windows (WebView2) and Linux (WebKitGTK): the few places where they differ are marked.
+// One program for Windows and Linux (WebKitGTK): the few places where they differ are marked.
 #include "app.hpp"
 #include "http.hpp"
 #include "mods.hpp"
@@ -41,7 +41,9 @@
 #endif
 
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <thread>
 
 // (the publisher a launcher may require of its client: app.cpp reads it the same way, and an empty one accepts any valid signature)
 #ifndef FALCON_LAUNCHER_PUBLISHER
@@ -66,7 +68,6 @@ struct Args {
     std::wstring selfTestMods;     // --selftest-mods <dir>
     std::wstring selfTestUpdate;   // --selftest-update <dir>
     std::string page;  // --page settings|logs: open the page there (for screenshots)
-    bool webUi = false;       // --web-ui
     std::wstring uiScript;    // --ui-script <file>
 };
 
@@ -100,8 +101,6 @@ Args parseArgs(int, char**) {
             args.verifySignature = argv[++i];
         } else if (a == L"--devtools") {
             args.devtools = true;
-        } else if (a == L"--web-ui") {
-            args.webUi = true;
         } else if (a == L"--ui-script" && i + 1 < argc) {
             args.uiScript = argv[++i];
         }
@@ -335,6 +334,15 @@ int launcherMain(Instance instance, const Args& args) {
     }
 #endif
 
+    // What is left of looking after the launcher's own copy, run beside the window once it is up. Declared first so that leaving waits for it.
+    std::function<void()> installOwnCopy;
+    struct Joined {
+        std::thread thread;
+        ~Joined() {
+            if (thread.joinable()) thread.join();
+        }
+    } installer;
+
     std::unique_ptr<HttpClient> http = makeSystemHttpClient(std::string("FalconLauncher/") + FALCON_LAUNCHER_VERSION);
 
 #if defined(_WIN32) || (defined(__linux__) && defined(__x86_64__))
@@ -356,7 +364,7 @@ int launcherMain(Instance instance, const Args& args) {
                 if (single >= 0) ::close(single);
                 single = -1;
 #endif
-            });
+            }, &installOwnCopy);
         } catch (const std::exception& e) {
             logLine(std::string("the launcher's self check failed: ") + e.what() + ": carrying on");
         } catch (...) {
@@ -371,20 +379,15 @@ int launcherMain(Instance instance, const Args& args) {
     }
 #endif
 
-#ifdef _WIN32
-    // The web view needs the WebView2 runtime. Nearly every PC has it; if this one does not, the player is asked and it is installed first.
-    if (!webView2RuntimeInstalled()) {
-        const int answer = MessageBoxW(nullptr,
-                                       L"Falcon Launcher shows its window with the Microsoft Edge WebView2 runtime, which this PC does not have yet.\n\n"
-                                       L"Install it now? (A small download from Microsoft, nothing else is installed.)",
-                                       L"Falcon Launcher", MB_YESNO | MB_ICONQUESTION);
-        if (answer != IDYES) return 1;
-        SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-        const auto installed = installWebView2Runtime(*http);
-        if (!installed) {
-            MessageBoxW(nullptr, widen(installed.error.message).c_str(), L"Falcon Launcher", MB_ICONERROR);
-            return 1;
-        }
+#ifdef _WIN64
+    // Before the drawing library loads: Windows 7 lacks two functions it imports.
+    if (GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "WaitOnAddress") == nullptr) {
+        const Blob shim = embeddedResource(L"FALCON_SYNCH");
+        const fs::path dll = dataRoot() / "bin" / "api-ms-win-core-synch-l1-2-0.dll";
+        std::error_code ec;
+        fs::create_directories(dll.parent_path(), ec);
+        if (!shim.empty()) writeFileAtomic(dll, std::string_view(reinterpret_cast<const char*>(shim.data), shim.size));
+        if (LoadLibraryW(dll.c_str()) == nullptr) logLine("the Windows 7 stand-in library could not be loaded");
     }
 #endif
 
@@ -408,6 +411,11 @@ int launcherMain(Instance instance, const Args& args) {
     hooks.minimize = [&hostPointer] {
         if (hostPointer != nullptr) hostPointer->minimize();
     };
+#ifdef _WIN32
+    hooks.maximize = [&hostPointer] {
+        if (hostPointer != nullptr) hostPointer->toggleMaximize();
+    };
+#endif
     hooks.startDrag = [&hostPointer] {
         if (hostPointer != nullptr) hostPointer->startDrag();
     };
@@ -426,16 +434,14 @@ int launcherMain(Instance instance, const Args& args) {
     hostOptions.startPage = widen(args.page);
     hostOptions.offscreen = !args.screenshot.empty() || args.selfTestSignIn;
 #ifdef _WIN32
-    if (!args.webUi) {
-        hostOptions.skia = embeddedResource(L"FALCON_SKIA");
-        hostOptions.harfbuzz = embeddedResource(L"FALCON_HARFBUZZ");
-        hostOptions.frozen = !args.screenshot.empty();
-    }
+    hostOptions.skia = embeddedResource(L"FALCON_SKIA");
+    hostOptions.harfbuzz = embeddedResource(L"FALCON_HARFBUZZ");
+    hostOptions.frozen = !args.screenshot.empty();
 #endif
     WebHost::Callbacks callbacks;
     callbacks.onMessage = [&appPointer](const std::string& message) { return appPointer != nullptr ? appPointer->handleMessage(message) : std::string(); };
 #ifdef _WIN32
-    WebHost host(instance, hostOptions, callbacks, embeddedResource(L"LAUNCHER_UI"), embeddedResource(L"WEBVIEW2_LOADER"));
+    WebHost host(instance, hostOptions, callbacks, embeddedResource(L"WEBVIEW2_LOADER"));
 #else
     WebHost host(hostOptions, callbacks, embeddedResource(L"LAUNCHER_UI"));
 #endif
@@ -446,6 +452,15 @@ int launcherMain(Instance instance, const Args& args) {
         return 1;
     }
     logLine("window shown after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
+    if (installOwnCopy) {
+        installer.thread = std::thread([install = std::move(installOwnCopy)] {
+            try {
+                install();
+            } catch (...) {
+                logLine("installing the launcher's own copy failed");
+            }
+        });
+    }
 
     if (!args.screenshot.empty()) {
         // For checking the UI without anybody looking: wait for the page and for the state to settle, save a picture, leave.

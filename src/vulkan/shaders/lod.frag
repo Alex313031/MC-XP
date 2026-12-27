@@ -49,7 +49,7 @@ void main() {
         }
     }
     if (underChunks && vFlat < 0.5) discard;
-    vec4 t = texture(uTex, vec3(vUv, vLayer), vFlat > 0.5 ? 0.0 : -1.0);  // (the sea has the chunks' own ripples)
+    vec4 t = texture(uTex, vec3(vUv, vLayer));  // (the mip the chunks would read: a sharper one made the far ground grainier than theirs)
     // A leaf picture's holes show the shade inside the crown: a far crown has no faces in it, so cutting them out showed the sky through forests.
     vec3 rgb = t.a < 0.1 ? textureLod(uTex, vec3(vUv, vLayer), 16.0).rgb * 0.55 : t.rgb;
     {

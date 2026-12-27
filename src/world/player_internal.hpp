@@ -184,7 +184,19 @@ inline bool forEachCollider(const Level& level, const Aabb& box, Fn&& fn, VoxelS
 // boots of #minecraft:freeze_immune_wearables): that one block is a floor, and every other block keeps its own shape. Powder snow's own
 // collision data is empty, which is why anyone else sinks into it.
 inline VoxelShape powderSnowWalkableShape(Block b) {
-    if ((traitsOf(blockRegistry(), b) & kPowderSnow) != 0) return collisionShapes().unitCube();
+    if ((traitsOf(blockRegistry(), b) & (kPowderSnow | kScaffolding)) != 0) return collisionShapes().unitCube();
+    return collisionShapes().shape(b);
+}
+
+// ScaffoldingBlock.getCollisionShape depends on who asks. The walk takes it as a cube and then keeps it only for a body that stands on
+// top of it and is not sneaking (Player::collectColliders); everything else passes through it.
+inline VoxelShape walkShape(Block b) {
+    if ((traitsOf(blockRegistry(), b) & kScaffolding) != 0) return collisionShapes().unitCube();
+    return collisionShapes().shape(b);
+}
+
+inline VoxelShape throughScaffoldingShape(Block b) {
+    if ((traitsOf(blockRegistry(), b) & kScaffolding) != 0) return {};
     return collisionShapes().shape(b);
 }
 

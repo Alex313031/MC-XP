@@ -1,9 +1,9 @@
-# Falcon Launcher: a native app (C++20) whose UI is a React app shown by the system's web view (no browser is bundled): WebView2 on Windows, WebKitGTK on Linux,
-# WKWebView on a Mac.
+# Falcon Launcher: a native app (C++20). On Windows it draws its own interface (src/ui/); on Linux and a Mac the interface is a React app shown by the
+# system's web view (WebKitGTK, WKWebView). Windows uses its WebView2 only for Microsoft's sign-in page.
 #
-#   cmake --build --preset launcher        builds dist-launcher/FalconLauncher(.exe) (and the client and the UI it embeds)
+#   cmake --build --preset launcher        builds dist-launcher/FalconLauncher(.exe) (and the client, and off Windows the UI, it embeds)
 #
-# Not part of the ordinary build: it needs Node (for the React UI) and builds the game first. See launcher/README.md.
+# Not part of the ordinary build: it builds the game first, and off Windows needs Node (for the React UI). See launcher/README.md.
 if(NOT WIN32 AND NOT UNIX)
     return()
 endif()
@@ -30,7 +30,13 @@ if(WIN32)
     )
     FetchContent_MakeAvailable(webview2)
     set(WV2_INCLUDE "${webview2_SOURCE_DIR}/build/native/include")
-    set(WV2_LOADER  "${webview2_SOURCE_DIR}/build/native/x64/WebView2Loader.dll")
+    # The 32-bit launcher is the one for Windows 2000 and 32-bit XP (there is no 64-bit Windows 2000).
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(FALCON_NATIVE_ARCH x86)
+    else()
+        set(FALCON_NATIVE_ARCH x64)
+    endif()
+    set(WV2_LOADER  "${webview2_SOURCE_DIR}/build/native/${FALCON_NATIVE_ARCH}/WebView2Loader.dll")
 
     # The native UI draws with Skia and shapes text with HarfBuzz: SkiaSharp's builds of them (MIT; the libraries themselves BSD and MIT), Skia
     # milestone 159, which is what the Chromium of today's WebView2 draws with. Carried zipped in the exe and unpacked on the player's PC.
@@ -42,11 +48,23 @@ if(WIN32)
         FetchContent_MakeAvailable(${name})
         set(zip "${CMAKE_CURRENT_BINARY_DIR}/${dll}.zip")
         if(NOT EXISTS "${zip}")
-            execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${zip}" --format=zip ${dll} WORKING_DIRECTORY "${${name}_SOURCE_DIR}/runtimes/win-x64/native" COMMAND_ERROR_IS_FATAL ANY)
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${zip}" --format=zip ${dll} WORKING_DIRECTORY "${${name}_SOURCE_DIR}/runtimes/win-${FALCON_NATIVE_ARCH}/native" COMMAND_ERROR_IS_FATAL ANY)
         endif()
     endfunction()
+    if(FALCON_NATIVE_ARCH STREQUAL "x64")  # (32-bit always draws with the 2019 release below)
     falcon_fetch_native(skiasharp skiasharp.nativeassets.win32 4.159.0 a0cdf3230afccac5200eb4a982c9dfb203b599606e07a307f5554f98cc876b74 libSkiaSharp.dll)
+    endif()
     falcon_fetch_native(harfbuzzsharp harfbuzzsharp.nativeassets.win32 15.0.0.100 e50fc6fba69db07dcea3ae33939a03709a0a0c7f4693184c3d4ad9071a6c8027 libHarfBuzzSharp.dll)
+    # Windows XP draws with the 2019 release (src/ui/xp.hpp): the current one needs Vista.
+    FetchContent_Declare(skiasharp_xp
+        URL           https://api.nuget.org/v3-flatcontainer/skiasharp/1.68.0/skiasharp.1.68.0.nupkg
+        URL_HASH      SHA256=a2314b21c582401d637df24c50f5570cfd0a6cf17b0056768745c693b8d3fd6e
+        DOWNLOAD_NAME skiasharp.1.68.0.zip)
+    FetchContent_MakeAvailable(skiasharp_xp)
+    if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip" --format=zip libSkiaSharp.dll
+                        WORKING_DIRECTORY "${skiasharp_xp_SOURCE_DIR}/runtimes/win-${FALCON_NATIVE_ARCH}/native" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -76,7 +94,7 @@ target_compile_definitions(falcon_launcher_core PUBLIC
     FALCON_LAUNCHER_VERSION="${PROJECT_VERSION}")
 target_link_libraries(falcon_launcher_core PUBLIC nlohmann_json::nlohmann_json falcon_stb falcon_warnings falcon_core)
 if(WIN32)
-    target_sources(falcon_launcher_core PRIVATE src/http.cpp)  # WinHTTP
+    target_sources(falcon_launcher_core PRIVATE src/http.cpp src/http_posix.cpp)  # WinHTTP, and HTTP over Falcon's own TLS for XP
     target_compile_definitions(falcon_launcher_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     # (wintrust: the Authenticode check of the extracted client and of the WebView2 installer, src/setup.cpp; version: the version of a
     #  launcher file, src/update.cpp)
@@ -88,12 +106,13 @@ else()
     target_sources(falcon_launcher_core PRIVATE
         src/http_posix.cpp
         "${CMAKE_SOURCE_DIR}/src/platform/tls_http.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/http1.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/dirs.cpp")
     target_link_libraries(falcon_launcher_core PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
 # ---------------------------------------------------------------------------
-# The React UI: built by Vite into ONE html file (script and styles inline), which the program carries and serves from memory.
+# The React UI (Linux and macOS): built by Vite into ONE html file (script and styles inline), which the program carries and serves from memory.
 # ---------------------------------------------------------------------------
 find_program(FALCON_NPM npm)
 set(UI_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/ui")
@@ -126,17 +145,25 @@ set(FALCON_LAUNCHER_DIST "${CMAKE_SOURCE_DIR}/dist-launcher" CACHE PATH "Where t
 
 if(WIN32)
     # -----------------------------------------------------------------------
-    # The executable. Its resources: the UI, the game client (always bundled, extracted by the first-run setup) and the WebView2 loader.
+    # The executable. Its resources: the drawing libraries, the game client (always bundled, extracted by the first-run setup) and the WebView2 loader.
     # -----------------------------------------------------------------------
     set(LAUNCHER_RC "${CMAKE_CURRENT_BINARY_DIR}/falcon_launcher.rc")
+    set(LAUNCHER_X64_RC "")
+    set(LAUNCHER_X64_DEPENDS "")
+    if(FALCON_NATIVE_ARCH STREQUAL "x64")
+        set(LAUNCHER_X64_RC "FALCON_SYNCH RCDATA \"$<TARGET_FILE:falcon_synch_shim>\"
+FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"")
+        set(LAUNCHER_X64_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/api-ms-win-core-synch-l1-2-0.dll")
+    endif()
     file(GENERATE OUTPUT "${LAUNCHER_RC}" CONTENT
 "1 ICON \"${FALCON_ICO}\"
 1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/src/launcher.manifest\"
-LAUNCHER_UI RCDATA \"${UI_DIST}/index.html\"
 FALCON_CLIENT RCDATA \"$<TARGET_FILE:falcon_client_licensed>\"
 WEBVIEW2_LOADER RCDATA \"${WV2_LOADER}\"
-FALCON_SKIA RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip\"
+${LAUNCHER_X64_RC}
 FALCON_HARFBUZZ RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip\"
+FALCON_SKIA_XP RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip\"
+FALCON_XPSHIM RCDATA \"${CMAKE_CURRENT_BINARY_DIR}/fxkrnl32.dll\"
 
 1 VERSIONINFO
 FILEVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0
@@ -164,16 +191,49 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
 }
 ")
     set_source_files_properties("${LAUNCHER_RC}" PROPERTIES GENERATED TRUE
-        OBJECT_DEPENDS "${UI_DIST}/index.html;${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp.dll.zip;${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO}")
+        OBJECT_DEPENDS "${LAUNCHER_X64_DEPENDS};${CMAKE_CURRENT_BINARY_DIR}/libHarfBuzzSharp.dll.zip;${CMAKE_BINARY_DIR}/licensed/Falcon.exe;${WV2_LOADER};${FALCON_ICO};${CMAKE_CURRENT_BINARY_DIR}/fxkrnl32.dll;${CMAKE_CURRENT_BINARY_DIR}/libSkiaSharp-xp.dll.zip")
     # (Its own target so windres gets no -I flags, as with the game's resource file.)
     add_library(falcon_launcher_rc OBJECT EXCLUDE_FROM_ALL "${LAUNCHER_RC}")
-    add_dependencies(falcon_launcher_rc falcon_launcher_ui falcon_client_licensed falcon_icon)
+    add_dependencies(falcon_launcher_rc falcon_client_licensed falcon_icon)
 
-    # The logo of the React UI (a data: address in logo.ts), for the native one: the same picture, so the same pixels.
-    file(READ "${UI_DIR}/src/logo.ts" logo_ts)
-    string(REGEX MATCH "data:image/png;base64,[A-Za-z0-9+/=]+" logo_uri "${logo_ts}")
-    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/logo_data.hpp" CONTENT "#pragma once\ninline constexpr const char* kFalconLogo = \"${logo_uri}\";\n" @ONLY)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${UI_DIR}/src/logo.ts")
+    # Windows 7: the two functions of Windows 8 that the drawing library imports (src/compat/synch_shim.c).
+    add_library(falcon_synch_shim SHARED EXCLUDE_FROM_ALL src/compat/synch_shim.c)
+    set_target_properties(falcon_synch_shim PROPERTIES PREFIX "" OUTPUT_NAME "api-ms-win-core-synch-l1-2-0")
+    if(MINGW)
+        target_link_options(falcon_synch_shim PRIVATE -static)
+    endif()
+    if(FALCON_NATIVE_ARCH STREQUAL "x64")
+        add_dependencies(falcon_launcher_rc falcon_synch_shim)
+    endif()
+
+    # Windows XP and 2000: what the drawing libraries need that those lack (src/compat/xp_shim.c).
+    if(FALCON_NATIVE_ARCH STREQUAL "x86")
+        set(XP_SHIM_DEF src/compat/xp_shim_x86.def)
+    else()
+        set(XP_SHIM_DEF src/compat/xp_shim.def)
+    endif()
+    add_library(falcon_xp_shim SHARED EXCLUDE_FROM_ALL src/compat/xp_shim.c ${XP_SHIM_DEF})
+    set_target_properties(falcon_xp_shim PROPERTIES PREFIX "" OUTPUT_NAME "fxkrnl32")
+    if(MINGW)
+        target_link_options(falcon_xp_shim PRIVATE -static)
+    endif()
+    add_dependencies(falcon_launcher_rc falcon_xp_shim)
+
+    # The design's pictures and fonts (assets/), turned into arrays in the program (src/ui/art.hpp).
+    set(LAUNCHER_ASSET_SOURCES "")
+    foreach(pair "icon.svg;kIconSvg" "wordmark.svg;kWordmarkSvg" "landscape.svg;kLandscapeSvg" "landscape-side.svg;kLandscapeSideSvg" "Inter-Regular.ttf;kInterRegular"
+                 "Inter-SemiBold.ttf;kInterSemiBold" "Inter-Bold.ttf;kInterBold" "Montserrat-ExtraBold.ttf;kMontserratExtraBold")
+        list(GET pair 0 asset)
+        list(GET pair 1 symbol)
+        set(out "${CMAKE_CURRENT_BINARY_DIR}/generated/${symbol}.cpp")
+        add_custom_command(
+            OUTPUT "${out}"
+            COMMAND falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}" "${out}" "art.hpp" "launcher::ui::${symbol}" "launcher::ui::${symbol}Size"
+            DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}"
+            VERBATIM)
+        list(APPEND LAUNCHER_ASSET_SOURCES "${out}")
+    endforeach()
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
     add_executable(falcon_launcher WIN32 EXCLUDE_FROM_ALL
         src/main.cpp
@@ -183,9 +243,12 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
         src/ui/views.cpp
         src/ui/native_ui.cpp
         src/ui/window.cpp
+        src/ui/art.cpp
+        src/ui/xp.cpp
+        ${LAUNCHER_ASSET_SOURCES}
         $<TARGET_OBJECTS:falcon_launcher_rc>)
     target_include_directories(falcon_launcher SYSTEM PRIVATE "${WV2_INCLUDE}")
-    target_include_directories(falcon_launcher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    target_include_directories(falcon_launcher PRIVATE src/ui)
     target_link_libraries(falcon_launcher PRIVATE falcon_launcher_core dwmapi gdi32 user32 comctl32)
     set_target_properties(falcon_launcher PROPERTIES OUTPUT_NAME "FalconLauncher")
     if(MINGW)
@@ -193,6 +256,10 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     endif()
     if(COMMAND falcon_windows_link_options)
         falcon_windows_link_options(falcon_launcher)  # (Windows header versions, fixed timestamp: see the root CMakeLists.txt)
+    endif()
+    if(FALCON_WIN2000 AND MINGW AND TARGET falcon_win2k)
+        target_sources(falcon_launcher PRIVATE $<TARGET_OBJECTS:falcon_win2k>)
+        target_link_libraries(falcon_launcher PRIVATE ws2_32)  # (the replacements for the address lookups)
     endif()
     if(NOT MSVC AND FALCON_STRIP)
         # Same switch as the game's exe: -DFALCON_STRIP=OFF keeps a launcher whose symbols a debugger (and the release process) can read.

@@ -408,6 +408,9 @@ int Client::run() {
     for (unsigned face = 0; face < faceLoad.size(); ++face) {
         faceLoad[face] = loader.submit([&resources, face] { return PanoramaRenderer::decodeFace(resources, face); });
     }
+    // What every world needs, read while the menu is up (joined when the client closes).
+    // (a future from std::async waits when it goes; Apple's C++ library has no std::jthread)
+    const auto worldDataAhead = std::async(std::launch::async, [&resources, gameDir] { preloadWorldData(resources.dataRoot(), gameDir / "falcon_cache"); });
     auto languageLoad = loader.submit([&]() -> LoadedLanguage {
         try {
             return {Language::load(resources, gameOptions.language), gameOptions.language, {}};
@@ -1474,7 +1477,10 @@ int Client::run() {
             // expects a tick). Only singleplayer stops for the screens that do not ask to keep going.
             const bool keepTicking = !activeSteering && (screens.back()->keepsWorldTicking() || session->isRemote());
             session->update(static_cast<double>(deltaTicks) * 0.05, activeSteering, fbW, fbH, keepTicking);
-            if (session->consumeDeathRequest()) navigator.push(std::make_unique<DeathScreen>(navigator, services));  // "You Died!"
+            if (session->consumeDeathRequest()) {
+                if (session->immediateRespawn()) session->respawn();
+                else navigator.push(std::make_unique<DeathScreen>(navigator, services));  // "You Died!"
+            }
             if (session->consumeWinRequest()) navigator.push(std::make_unique<WinScreen>(navigator, services));  // the end credits
             if (session->ready() && !testWinShown && std::getenv("FALCON_TEST_WIN") != nullptr) {  // (a test aid: open the end credits at once)
                 testWinShown = true;
@@ -1486,7 +1492,14 @@ int Client::run() {
                 screens.push_back(std::move(containerScreen));
                 screens.back()->resize(guiWidth, guiHeight);
             }
-            if (session->consumeContainerClose() && dynamic_cast<RemoteContainerScreen*>(screens.back().get()) != nullptr) navigator.pop();  // the server closed it
+            if (session->consumeHorseOpen() && session->horseMenu() != nullptr) {
+                screens.push_back(std::make_unique<HorseScreen>(navigator, services, *session->horseMenu(), session->horseMenuTitle()));
+                screens.back()->resize(guiWidth, guiHeight);
+            }
+            if (session->consumeContainerClose() &&
+                (dynamic_cast<RemoteContainerScreen*>(screens.back().get()) != nullptr || dynamic_cast<HorseScreen*>(screens.back().get()) != nullptr)) {
+                navigator.pop();  // the server closed it, or the animal is gone
+            }
             if (session->isRemote() && !session->remoteLost().empty() && !quitWorldRequested) {  // the server is gone (or never let the player in)
                 disconnected = std::make_pair(std::string(session->ready() ? "disconnect.lost" : "connect.failed"), session->remoteLost());
                 quitWorldRequested = true;

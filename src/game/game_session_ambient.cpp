@@ -19,6 +19,7 @@ enum Ambient : std::uint8_t {
     kUnknown, kNone, kTorch, kSoulTorch, kCopperTorch, kWallTorch, kSoulWallTorch, kCopperWallTorch, kRedstoneTorch, kRedstoneWallTorch, kFurnace, kBlastFurnace, kSmoker,
     kCampfire, kSoulCampfire, kCandle, kCandleCake, kPortal, kFire, kEndRod, kCryingObsidian, kMycelium, kLeaves, kCherryLeaves, kPaleLeaves, kAzaleaLeaves,
     kBrewingStand, kEnchantingTable, kLava, kRedstoneWire, kWater, kSporeBlossom, kFireflyBush, kRedstoneOre, kRepeater, kBeehive, kWetSponge, kEnderChest, kBubbleUp, kRespawnAnchor,
+    kWitherRose, kLever, kSand, kDeadBush, kDryGrass, kCreakingHeart, kEyeblossom, kHangingMoss, kDriedGhast,
 };
 
 Ambient ambientOf(const std::string& n) {
@@ -60,6 +61,15 @@ Ambient ambientOf(const std::string& n) {
     if (n == "bubble_column") return kBubbleUp;
     if (n == "ender_chest") return kEnderChest;
     if (n == "respawn_anchor") return kRespawnAnchor;
+    if (n == "wither_rose") return kWitherRose;
+    if (n == "lever") return kLever;
+    if (n == "sand" || n == "red_sand") return kSand;
+    if (n == "dead_bush") return kDeadBush;
+    if (n == "short_dry_grass" || n == "tall_dry_grass") return kDryGrass;
+    if (n == "creaking_heart") return kCreakingHeart;
+    if (n == "open_eyeblossom") return kEyeblossom;
+    if (n == "pale_hanging_moss") return kHangingMoss;
+    if (n == "dried_ghast") return kDriedGhast;
     return kNone;
 }
 
@@ -81,6 +91,7 @@ void GameSession::tickAmbientParticles() {
             std::uint8_t& kind = ambientKinds_[index];
             if (kind == kUnknown) kind = ambientOf(registry_->type(block).name);
             if (kind != kNone) animateBlock(kind, block, x, y, z);
+            if (randomInt(16) == 0) fallingDust(block, x, y, z);
             dripThrough(block, x, y, z);
             biomeParticle(x, y, z);
         }
@@ -376,8 +387,109 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
             if (randomInt(100) == 0) say("block.respawn_anchor.ambient", 1.0f, 1.0f);
             put("reverse_portal", x + 0.5 + (0.5 - r()) * 0.8, y + 1.0, z + 0.5 + (0.5 - r()) * 0.8, 0.0, r() * 0.04, 0.0);
             break;
+        case kSand: {  // AmbientDesertBlockSoundsPlayer.playAmbientSandSounds: the desert hisses where sand lies all around
+            if (randomInt(2100) != 0 || !registry_->isAir(renderer_.level().block(x, y + 1, z))) break;
+            // shouldPlayAmbientSandSound: three of the four columns eight blocks off have open sand near this height.
+            int sandy = 0;
+            for (const auto& [dx, dz] : {std::pair{8, 0}, std::pair{-8, 0}, std::pair{0, 8}, std::pair{0, -8}}) {
+                for (int dy = 5; dy >= -5; --dy) {
+                    const std::string_view name = registry_->type(renderer_.level().block(x + dx, y + dy, z + dz)).name;
+                    if ((name == "sand" || name == "red_sand") && registry_->isAir(renderer_.level().block(x + dx, y + dy + 1, z + dz))) {
+                        ++sandy;
+                        break;
+                    }
+                }
+            }
+            if (sandy >= 3) playWorldSound("block.sand.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            break;
+        }
+        case kDeadBush:     // playAmbientDeadBushSounds
+        case kDryGrass: {   // playAmbientDryGrassSounds
+            if (randomInt(kind == kDeadBush ? 130 : 200) != 0) break;
+            // #triggers_ambient_desert_dry_vegetation_block_sounds: sand, red sand and terracotta, two deep under the plant.
+            const auto desert = [&](int dy) {
+                const std::string_view name = registry_->type(renderer_.level().block(x, y + dy, z)).name;
+                return name == "sand" || name == "red_sand" || (name.ends_with("terracotta") && !name.ends_with("glazed_terracotta"));
+            };
+            if (!desert(-1) || !desert(-2)) break;
+            if (kind == kDryGrass) {
+                playWorldSound("block.dry_grass.ambient", SoundSource::Ambient, 1.0f, 1.0f);  // (heard at the player, as playPlayerSound does)
+                break;
+            }
+            // In the badlands a bush sounds a third as often.
+            if (registry_->type(renderer_.level().block(x, y - 1, z)).name != "sand" && randomInt(3) != 0) break;
+            playWorldSound("block.deadbush.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            break;
+        }
+        case kCreakingHeart: {  // CreakingHeartBlock.animateTick: at night a heart shut in logs creaks
+            const long long time = dayTime_ % daycycle::kTicksPerDay;
+            if (time < 12600 || time >= 23401 || randomInt(16) != 0 || registry_->get(block, "creaking_heart_state") == "uprooted") break;
+            bool shut = true;
+            for (const auto& [dx, dy, dz] : {std::array{1, 0, 0}, std::array{-1, 0, 0}, std::array{0, 1, 0}, std::array{0, -1, 0}, std::array{0, 0, 1}, std::array{0, 0, -1}}) {
+                const std::string_view name = registry_->type(renderer_.level().block(x + dx, y + dy, z + dz)).name;
+                shut = shut && (name.ends_with("_log") || name.ends_with("_wood"));
+            }
+            if (shut) say("block.creaking_heart.idle", 1.0f, 1.0f);
+            break;
+        }
+        case kEyeblossom:  // EyeblossomBlock.animateTick: an open one on pale moss
+            if (randomInt(700) == 0 && registry_->type(renderer_.level().block(x, y - 1, z)).name == "pale_moss_block") {
+                playWorldSound("block.eyeblossom.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            }
+            break;
+        case kHangingMoss: {  // HangingMossBlock.animateTick: the strand right under a pale oak's wood or leaves
+            if (randomInt(500) != 0) break;
+            const std::string_view above = registry_->type(renderer_.level().block(x, y + 1, z)).name;
+            if (above.ends_with("pale_oak_log") || above.ends_with("pale_oak_wood") || above == "pale_oak_leaves") {
+                playWorldSound("block.pale_hanging_moss.idle", SoundSource::Ambient, 1.0f, 1.0f, &centre);
+            }
+            break;
+        }
+        case kDriedGhast:  // DriedGhastBlock.animateTick: it moans on soul sand, and stirs when it is soaking
+            if (registry_->get(block, "waterlogged") == "true") {
+                if (randomInt(40) == 0) say("block.dried_ghast.ambient_water", 1.0f, 1.0f);
+                if (randomInt(6) == 0) {
+                    put("happy_villager", x + 0.5 + (r() * 2.0 - 1.0) / 3.0, y + 0.9, z + 0.5 + (r() * 2.0 - 1.0) / 3.0, 0.0, r(), 0.0);
+                }
+            } else {
+                const std::string_view below = registry_->type(renderer_.level().block(x, y - 1, z)).name;
+                if (randomInt(40) == 0 && (below == "soul_sand" || below == "soul_soil")) say("block.dried_ghast.ambient", 1.0f, 1.0f);
+                if (randomInt(6) == 0) put("white_smoke", x + 0.5, y + 0.5, z + 0.5, 0.0, 0.02, 0.0);
+            }
+            break;
+        case kWitherRose:  // WitherRoseBlock.animateTick: wisps of smoke about the flower
+            for (int i = 0; i < 3; ++i) {
+                if (randomInt(2) == 0) put("smoke", x + 0.5 + r() / 5.0, y + 0.5 - r(), z + 0.5 + r() / 5.0);
+            }
+            break;
+        case kLever: {  // LeverBlock.animateTick: a pulled lever sheds red dust by its handle
+            if (registry_->get(block, "powered") != "true" || randomFloat() >= 0.25f) break;
+            int sx = 0, sz = 0;
+            facing(sx, sz);
+            const std::string_view face = registry_->get(block, "face");
+            // (makeParticle: a tenth against the facing and two tenths against the way it sticks out of what holds it)
+            const int cx = face == "wall" ? sx : 0, cz = face == "wall" ? sz : 0, cy = face == "floor" ? 1 : face == "ceiling" ? -1 : 0;
+            particles_.spawnTinted("dust", x + 0.5 - 0.1 * sx - 0.2 * cx, y + 0.5 - 0.2 * cy, z + 0.5 - 0.1 * sz - 0.2 * cz, 0.0, 0.0, 0.0, redstoneDust);
+            break;
+        }
         default: break;
     }
+}
+
+// FallingBlock.animateTick: sand and the like with nothing under them shed dust of their own colour (getDustColor).
+void GameSession::fallingDust(Block block, int x, int y, int z) {
+    const Block below = renderer_.level().block(x, y - 1, z);
+    if (!registry_->isAir(below) && !registry_->state(below).has(kStateLiquid)) return;
+    const std::string_view name = registry_->type(block).name;
+    std::uint32_t colour = 0;
+    if (name == "sand" || name == "suspicious_sand") colour = 0xDBD3A0;
+    else if (name == "red_sand") colour = 0xA95821;
+    else if (name == "gravel" || name == "suspicious_gravel") colour = 0x807C7B;
+    else if (name.ends_with("concrete_powder")) colour = 0xB0B0B0;
+    else if (name.ends_with("anvil")) colour = 0x404040;
+    else return;
+    particles_.spawnTinted("falling_dust", x + static_cast<double>(randomFloat()), y - 0.05, z + static_cast<double>(randomFloat()), 0.0, 0.0, 0.0,
+                           {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f, static_cast<float>(colour & 0xFFu) / 255.0f});
 }
 
 // CampfireBlockEntity.particleTick: every lit campfire sends its smoke up each tick it happens to, not only when the random ticks find it.

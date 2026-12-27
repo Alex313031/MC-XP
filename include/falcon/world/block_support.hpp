@@ -61,8 +61,18 @@ public:
     // A bar block (iron and copper bars): `block` with its north/south/east/west sides set to what they meet — another bar or a
     // block with a solid face — so a run of them draws joined and one beside stone reaches it. Any other block comes back as it is.
     [[nodiscard]] Block connectedState(Block block, int x, int y, int z, const Reader& at) const;
+    // StairBlock.getStairsShape: `block` (stairs) turned into the corner its neighbours make of it.
+    [[nodiscard]] Block stairsShaped(Block block, int x, int y, int z, const Reader& at) const;
+    // ScaffoldingBlock.getDistance and isBottom: `block` (scaffolding) with how far it is from a footing, 7 being too far.
+    [[nodiscard]] Block scaffoldingShaped(Block block, int x, int y, int z, const Reader& at) const;
 
 private:
+    // The blocks whose state follows what stands beside them.
+    enum class Join : std::uint8_t { None, Bars, Fence, Stairs, Gate, Wall, Snowy, Bell, Campfire, Scaffolding, Water, Clinging, Growing, Dripstone };
+    // WallBlock.updateShape: each side none, low or tall by what it meets and what covers it, and the post where it is wanted.
+    [[nodiscard]] Block wallShaped(Block block, int x, int y, int z, const Reader& at) const;
+    // Whether the arm of a fence or a pane reaches from a block of kind `self` (block `selfBlock`) toward `other`, one step (dx, dz) away.
+    [[nodiscard]] bool reaches(Join self, Block selfBlock, Block other, int dx, int dz) const;
     enum class Rule : std::uint8_t {
         None,            // not a plant rule (left alone)
         Tag,             // the block below must be in tags_[supportTag_]
@@ -80,6 +90,14 @@ private:
         BigDripleafStem, // below is its stem or tags_[supportTag_] and above is the stem or the big dripleaf
         SmallDripleaf,   // below in tags_[supportTag_], or a water source where it stands on supports_vegetation
         Mangrove,        // hanging: above in supports_hanging_mangrove_propagule; else below in tags_[supportTag_]
+        // Blocks that only need something there (by name: ladders, rails, signs, carpets ...). "Something" is any block that is neither air
+        // nor a liquid: more lenient than the game's sturdy faces, so a slab or a stair never refuses them.
+        Floor,           // below (carpets, rails, plates, diodes, standing signs and banners, doors, twisting vines, kelp)
+        Ceiling,         // above (hanging roots, spore blossoms, weeping and cave vines)
+        Behind,          // opposite to where it faces (ladders, wall signs and banners)
+        Attached,        // buttons and levers: by their `face`, below, above or behind
+        Hanging,         // lanterns: above when hanging, else below
+        Cocoa,           // a jungle log the way it faces
     };
     const BlockRegistry* registry_ = nullptr;
     std::shared_ptr<const BlockBehaviours> behaviours_;  // may be null: only the game's blocks answer
@@ -91,7 +109,7 @@ private:
     std::vector<std::uint8_t> halfProperty_;  // per block index: 1 if it has a half = lower/upper
     std::vector<std::uint8_t> partProperty_;  // per block index: 1 if it has a part = head/foot (a bed, whose two halves stand beside each other)
     std::vector<std::uint8_t> torchKind_;     // per block index: 1 a torch standing on the block below, 2 a wall torch hanging on the block behind it
-    std::vector<std::uint8_t> bars_;          // per block index: 1 if it is a bars block (its four sides follow its neighbours)
+    std::vector<Join> joins_;                 // per block index: how it follows its neighbours
     std::vector<std::uint8_t> snowLayer_;     // per block index: 1 if it is SnowLayerBlock (the snow layer, its layers 1..8)
 };
 

@@ -18,8 +18,8 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 
 - `world/mob.*`, `mob_path.cpp`, `mob_spawn.cpp`: pigs, cows, sheep, chickens; zombies, husks, skeletons, creepers, spiders; endermen; zombified piglins, blazes, ghasts; the Ender Dragon and the
   end crystals. They are drawn from the game's own models by `MobRenderer`.
-- Body: the game's `LivingEntity` physics (gravity 0.08, drag, ground friction, the speed attribute turned into acceleration, step height 0.6, jumping, swimming up, fall damage, lava, drowning
-  not), knockback, hurt flash, the fall on the side when dead, burning in daylight for zombies and skeletons, endermen hurt by water.
+- Body: the game's `LivingEntity` physics (gravity 0.08, drag, ground friction, the speed attribute turned into acceleration, step height 0.6, jumping, swimming up, fall damage, lava, drowning,
+  suffocation and cramming), knockback, hurt flash, the fall on the side when dead, burning in daylight for zombies and skeletons, endermen hurt by water.
 - Brain (not the game's goal selectors): passive mobs stroll (one try in 120 ticks, ten blocks), look at the player, and run when hit; hostile ones notice the player within their follow range,
   walk a path found with A* over the blocks (`findMobPath`: steps up one block, drops three, avoids lava, fire and deep water, goes round walls), strike when close (damage scaled by the
   difficulty as the game does), a creeper swells for 30 ticks within three blocks and blows up (power 3), skeletons keep their distance and shoot arrows (speed 1.6, spread by difficulty), spiders
@@ -41,16 +41,21 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 - **Evoker fangs** (`kMobFangs`, `Projectile::Kind::Fangs`): an evoker with its target between three and sixteen blocks in sight raises sixteen fangs out of the ground in a line towards
   them, 1.25 blocks apart and a tick later each; each one bites for six damage eight ticks after it comes up, and the evoker casts again three seconds later. It still swings at anything that
   comes close.
-- What is **not** done: a mob's weapon is not drawn (the armour is: the model's own `#helmet`/`#chestplate`/`#leggings`/`#boots` layers in the body's pose with the game's armour
-  pictures, but `MobRenderer` has no item-model path for the sword); a server's mobs wear nothing (their equipment is not read from its packets yet).
+- A mob's weapon is drawn in its hand and its armour as the model's own `#helmet`/`#chestplate`/`#leggings`/`#boots` layers in the body's pose with the game's armour
+  pictures; what they spawn with is rolled as `populateDefaultEquipmentSlots` does it (without enchantments). A server's mobs wear nothing.
 - Coming and going: animals appear with a chunk (one in ten chunks has a herd of four on its grass, once, remembered in the save), monsters appear in the dark (24 to 100 blocks from the player,
   light by the game's rule, the sky light less what the night takes away, a cap of 70, packs of the game's size), and fade away beyond 128 blocks or, slowly, beyond 32. `/summon` makes any of them;
   `/kill` removes them. They are saved with the world.
-- Not done: the game's real spawn tables by biome and the caves' special cases, most other mobs (the wither, the shulker, the ravager, the vex, the elder guardian, the sniffer ...),
-  mobs picking up blocks, doors, boats and minecarts for mobs, pathfinding to open doors or swim, fire on a burning mob, the real dragon phases (landing, perching,
-  breath clouds). A shulker's bullets, a ravager's bite and the wither's skulls are not here either: Falcon has none of those three mobs, and the evoker is the only spell caster it does have
-  (see its fangs above). Raids and patrols are not started: they hang on a bad omen effect, a village's bed and bell memory and pillager waves, and `world/trading.cpp` has none of that.
+- **What spawns where** is read from each biome's `natural_mob_spawns` attribute (`world/spawn_tables.cpp`), with the game's category caps; a nether fortress and an ocean monument are
+  told by their blocks. The other species (`world/mob_special.cpp`): magma cubes and slimes by size, glow squid, dolphins, axolotls, frogs and tadpoles, guardians, shulkers, vexes, the wither,
+  ravagers, zoglins, camels, armadillos, sniffers, allays, breezes, the creaking, and skeleton and zombie horses, each with a short form of its own goals.
+- Not done: spawn costs and the structures' other spawn lists, the creaking heart, doors, boats and minecarts for mobs, pathfinding to open doors,
+  fire on a burning mob. Raids and patrols are not started: they hang on a bad omen effect, a village's bed and bell memory and pillager waves, and `world/trading.cpp` has none of that.
   Villagers and their trades are in the section below.
+- **Between creatures** (`world/mob_goals.cpp`): creepers flee cats, skeletons wolves, villagers the undead and raiders (and go to bed at night); zombies hunt and infect villagers; iron and snow
+  golems fight monsters; wild animals hunt and flee one another and tamed wolves fight what their owner hits; endermen carry blocks; zombie villagers can be cured, piglins bartered with and
+  put off with gold; drowning, powder snow and leaving the Nether convert creatures; charged creepers leave heads. **Not done**: leads, mobs riding mobs (jockeys), llama spit, drowned throwing
+  tridents.
 
 ## Animals: breeding, taming, wool
 
@@ -69,12 +74,18 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   the time it has left off (a tenth of 20 minutes is 2 minutes a feeding; the last ten seconds are the age counting down a tick at a time).
 - **Taming** (TamableAnimal.tame): a wolf with a bone (one in three), a cat or an ocelot with cod or salmon (one in three), a parrot with seeds (one in ten); the item is used up whether or not
   the animal gives in. A tamed one keeps near the player (comes past ten blocks, is put beside them past twelve), sits down where it is when right-clicked with an empty hand, and a wolf wears the
-  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by an empty hand, one attempt in three: the game's bucking ride is **not** modelled, since the
-  player cannot sit on an animal here, so the hand is the whole attempt. **Not done**: riding a tamed horse or llama, a llama's chest and its caravan, the wolf attacking what its owner hits,
-  and the collar: a cat's or a wolf's collar is dyed and saved but **not drawn** (its layer needs a cutout the mob shader does not have).
+  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by riding it (see below). **Not done**: a llama's caravan and its spit. A tamed cat's or
+  wolf's collar is drawn in its dye. Animals walk after the food held out to them (TemptGoal).
+- **Riding** (`world/mount.*`, `game/game_session_riding.cpp`): an empty hand gets on a horse, a donkey, a mule or a llama; an untamed one runs about and throws its rider until its temper (raised by
+  each attempt and by food) wins. Horses roll their own health, speed and jump strength, a colour and markings, and foals take after their parents; a horse and a donkey make a mule; only tamed, unhurt
+  ones breed, on golden carrots or apples (hay bales for a llama). A saddle gives the rider the reins (not on a llama): WASD under the look, a block's step, and the jump bar. Pigs and striders are
+  ridden with a saddle and steered with a carrot or warped fungus on a stick, which starts a burst of speed; a strider walks on lava and shivers out of it. Horse armour, donkey, mule and llama chests
+  and the horse's window (sneak and right-click a tamed one, or the inventory key from its back) work; shears take armour and saddle off. **Not done**: a llama's carpet, dispensers putting equipment
+  on, mounts in water throwing their riders, skeleton and zombie horses, camels.
 - **Wool**: shears on a sheep give one to three wool of its colour and leave it shorn (a lamb has none); a dye colours it (`Color`), or the collar of a tamed wolf or cat. A shorn sheep grows its
   wool back after a while (Falcon's own 10 to 30 second timer) if it stands on grass, which it eats and turns to dirt (EatBlockGoal). The fleece is drawn with the dye's own colour.
-- An empty bucket still milks a cow (and a mooshroom) through the bucket's own code. Villagers breed by their beds in the game, which is not done here: only the food-based animals above.
+- An empty bucket still milks a cow (and a mooshroom) through the bucket's own code. Villagers with twelve points of food picked off the ground (bread, carrots, potatoes,
+  beetroot) and a bed to spare within sixteen blocks have a child. **Not done**: farmers harvesting and sharing food, villagers claiming and sleeping in particular beds.
 - Saved with the mobs (`Age`, `InLove`, `Tame`, `Sitting`, `CollarColor`, `Color`, `Sheared`, and the inherited speed and health).
 - Test aids: `FALCON_MOB_LOG=1` prints every mob once a second, with what it holds and wears; `FALCON_TEST_MOBS=ender_dragon,ghast` draws a row of models in front of the player;
   `FALCON_TEST_MOB_PACK=zombie,husk,evoker` puts real mobs there instead (their kits are rolled, so a capture shows them), with `FALCON_TEST_MOB_KIT=hard` fixing the roll's difficulty;
@@ -179,7 +190,11 @@ random per chunk and per feature, the game's `FeatureSorter` order, and the plac
 ## Particles and small interactions
 
 * Effect swirls on the player, creatures and other players; biome spores and ash in the Nether; explosions; the sweep arc, damage hearts and critical arrow trails; bits while digging and when a tool breaks; spawner flames; rain splashes; the server's numbered level events.
-* By hand or tool: shovel paths and putting out campfires, hoe tilling, waxing and scraping copper, cake, flower pots, berries, carving pumpkins, snuffing candles, bone meal and the composter (a full one is ready at once, not a second later).
+* By hand or tool: shovel paths and putting out campfires, hoe tilling, waxing and scraping copper, cake, flower pots, berries, carving pumpkins, snuffing candles, bone meal and the composter.
+* Blocks with rules of their own (`game_session_blockuse.cpp`, `world/block_stacking.cpp`, `world/block_support.cpp`): candles, pickles, eggs, petals and snow stack; stairs, fences, panes,
+  walls and gates connect; scaffolding; chiseled bookshelves, decorated pots, jukeboxes and campfire cooking; bells, respawn anchors, beds exploding outside the Overworld; bubble columns;
+  cactus, magma, campfire and berry damage; ore experience. **Not done**: climbing inside scaffolding was not touched here, pot sherds are not kept, food on a campfire is not drawn, a
+  respawn anchor keeps its charge when it is respawned at, and signs cannot be written on.
 * Not checked by eye: most of the above. The counts and colours are from the classes or close to them.
 
 ## Buckets, lava and /tp
@@ -189,8 +204,8 @@ random per chunk and per feature, the game's `FeatureSorter` order, and the plac
   and only the empty bucket is left; an empty bucket on a cow gives milk. In creative nothing is used up.
 - Lava now flows (the same `FluidSimulator` as water, with lava's numbers: every 30 ticks, two blocks of spread, two levels lost a block; in the Nether every 10, four blocks and one level),
   makes no sources of its own, and meets water as the game has it: lava beside or under water becomes obsidian if it is a source and cobblestone if it flows, lava running down onto water makes
-  stone, with the fizz. Water in the Nether turns to steam. Cauldrons, powder snow and fish buckets are in their own section below; still not done: lava burning mobs that fall in (a dropped item
-  burns, see below), and the four-points-a-tick lava damage on a mob. (Dispensers and droppers that go off on redstone are below.)
+  stone, with the fizz. Water in the Nether turns to steam. Cauldrons, powder snow and fish buckets are in their own section below. Lava hurts and lights a mob that falls in, and fire, magma, lit campfires
+  and cactus hurt mobs too; rain does not put a burning mob out. (Dispensers and droppers that go off on redstone are below.)
 - `/tp` to coordinates puts the loading screen up when the destination's chunks are not made yet (it used to let the player fall through the unloaded air while they came); near by it is
   instant as before. `tp <location>` has no rotation, as in the game: `tp @s x y z yaw pitch`.
 - The Nether's fog follows the biome with a delay: the colour is the average of the biomes within 16 blocks of the camera and moves towards it over a couple of seconds, so crossing from one
@@ -219,16 +234,15 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
   water into a bottle of water. The rain fills a water cauldron a level at a time and a snowfall fills a powder snow one (and turns an empty cauldron
   the snow lands on into a powder snow cauldron), through the same precipitation pass, which is what the data's own `precipitationType` says (`RAIN` for
   the water cauldron, `SNOW` for the powder one). A **lava cauldron sets whatever stands in it alight** for fifteen seconds (`LavaCauldronBlock
-  .entityInside` calls `Entity.lavaHurt`), without the four points a tick of actual lava. In creative nothing is used up. **Not done**: a potion or a
-  water bottle poured into a cauldron (they were taken out of the game's cauldrons long ago and are not in the interaction table here either), dyeing
-  water, washing the dye off a leather tunic, a cauldron being emptied by a dispenser, and a mob being hurt by a lava cauldron.
+  .entityInside` calls `Entity.lavaHurt`), without the four points a tick of actual lava. In creative nothing is used up. A water bottle fills a level,
+  the water washes banners and shulker boxes, and puts a burning player out. **Not done**: washing the dye off leather armour, and a mob being hurt by a
+  lava cauldron.
 * **Powder snow** (`powder_snow`, `world/powder_snow.hpp`) is not a solid cube — its collision shape is the game's own empty one, so a body that walks
   into it **sinks** — and inside it a player **freezes**: `Entity.freezeTime` climbs a tick at a time, and at **140 ticks (seven seconds)** the body is
   frozen and takes **1 point of damage every 40 ticks (two seconds)** from then on, while the game rule **`freeze_damage`** is on (a hit's armor
-  counts). Out of the snow the cold runs off two a tick. The **leather boots** of `#minecraft:freeze_immune_wearables` keep the cold off *and* hold the
+  counts). Out of the snow the cold runs off two a tick. Any leather armour (`#minecraft:freeze_immune_wearables`) keeps the cold off, and the **leather boots** hold the
   player **on top of** the block instead of letting them sink (`PowderSnowBlock.getCollisionShape` for an entity that can walk on it). Powder snow also
-  **puts a burning player out**. An empty bucket **picks the block up** into a `powder_snow_bucket`. **Not done**: the frosty screen overlay the game
-  draws over a freezing player, powder snow melting near a light or leaving a bucket of it behind as a block of the same, mobs freezing (Falcon's mobs
+  **puts a burning player out**. An empty bucket **picks the block up** into a `powder_snow_bucket`. The frost creeps over the screen as the cold builds, and a frozen player's hearts turn to ice. **Not done**: powder snow melting near a light or leaving a bucket of it behind as a block of the same, mobs freezing (Falcon's mobs
   have no `freezeTime`), and a mob in the freeze-immune boots walking on top.
 * **Fish buckets** (`cod_bucket`, `salmon_bucket`, `pufferfish_bucket`, `tropical_fish_bucket`; `MobBucketItem` and `Bucketable`). Using one puts the
   fish back in the **water it is aimed at** (a source of water, within five blocks), at the middle of that block, facing the player, and leaves the empty
@@ -258,7 +272,14 @@ buckets that carry a fish, the experience a death drops, and a dropped item that
 
 ## Growth and rot (random ticks)
 `world/random_ticks.cpp`: grass spreads to dirt and dies under a roof, leaves rot away when no log is within six blocks, wheat, carrots, potatoes, beetroots and nether wart ripen (the game's
-speed rule for farmland and neighbours), sugar cane and cactus grow, farmland drinks and dries, saplings become a plain tree. Not done: stems and fruit, vines, bamboo, kelp, mushrooms, moss.
+speed rule for farmland and neighbours), sugar cane and cactus grow, farmland drinks and dries, saplings become a plain tree.
+`world/plant_ticks.cpp`: pumpkin and melon stems ripen and bear (and are free again when the fruit goes), vines creep over walls and hang down (`spread_vines`), bamboo and its shoot grow,
+kelp and the twisting, weeping and cave vines lengthen, mushrooms spread. Bone meal works on stems, bamboo, kelp and the Nether's vines.
+`world/block_growth.cpp`: bone meal on grass, moss, mushrooms (the huge ones), azaleas, mangrove propagules and leaves, dripleaf, cocoa, sweet berries, cave vines, the torchflower and pitcher
+crops, tufts, ferns, tall flowers, petals, bushes, rooted dirt, netherrack and nylium; cocoa, berries, propagules and those two crops also grow by themselves.
+`world/block_ageing.cpp`: copper weathers, ice melts and freezes (frosted ice too), coral dies out of water, sponges soak, budding amethyst and pointed dripstone grow (the dripstone fills
+cauldrons), chorus grows, turtle eggs hatch, farmland is trampled. What loses its support falls and drops (plants, torches, ladders, signs, rails, carpets and the rest).
+Not done: frogspawn (there is no tadpole), the large shapes are approximations (azalea and mangrove trees, the moss patch) and mobs do not trample.
 
 ## Paintings and item frames
 
@@ -348,6 +369,14 @@ speed rule for farmland and neighbours), sugar cane and cactus grow, farmland dr
   eight ticks drawn, lightning rods, the humidity (`downfall`) of a biome shortening a fire's life, and the charged creeper a bolt leaves behind. The snowline is the base
   temperature: the `frozen` temperature modifier of a few biomes is not applied (it only lowers it further, so it never changes rain into snow).
 
+## Commands
+
+* The text is parsed with the game's own command tree; `game/game_commands*.cpp` runs it. Target selectors, `~` and `^` coordinates, `/execute` (including `store`, `if` and `on`),
+  scoreboards, teams, `/data`, functions and function tags from data packs, `/schedule`, `/worldborder` and clickable `tellraw` text work in singleplayer.
+  Tags, objectives, teams, boss bars, command storage, schedules, the border and a chosen spawn point are kept in the world's `falcon_commands.json`.
+* Not done: `/compute`, `/dialog`, `/fillbiome`, `/forceload`, `/place`, `/waypoint`, the server's own administration commands, the drawn wall of the world border,
+  and the `predicate=` selector option.
+
 ## Advancements, Statistics and World Options (the Game Menu)
 
 All three are in the Game Menu (Escape) and work.
@@ -409,7 +438,7 @@ game's data), and `game/game_session_potions.cpp` (`BrewingStandBlockEntity`'s w
   * Water is not what it breaks on (it falls through and breaks on the floor).
   * A splash potion thrown in creative is not used up (the game takes it); a glass bottle in creative is kept and the bottle of water is added, as the game does.
   * Brewing recipes that name a potion *tag* or a list of potions (a data pack's) are read as the first name only. The game's own 279 files each name one potion.
-  * Tipped arrows (a potion and eight arrows) are not made: the crafting recipe exists in the data, but an arrow's potion has no effect here.
+  * Tipped arrows are made from eight arrows round a lingering potion (`crafting_imbue`), and their effect (an eighth of the potion's length) applies on a hit.
   * Potion effects that Falcon keeps but does not act on (weakness, nausea, glowing ...) still do nothing, as the section above says.
 * Checked: the potion table, the colours, the recipe matching, the stand's arithmetic (400 ticks, 20 brews a powder, three bottles at once, a brew that loses its bottles), the splash's falloff, and the stand's save
   round trip in `falcon_logic_tests`; the 279 real brewing recipes read from the game's files in `falcon_item_tests`. Hidden captures: a stand placed in a world and opened with a right click (the window and its
@@ -722,8 +751,8 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
   block up before normalising, with up to six degrees of scatter (`AbstractProjectileDispenseBehavior`: `Projectile.shoot` with power 1.1 and inaccuracy 6). A dropped item gets the small toss an
   `ItemEntity`'s constructor gives it, not a throw along the facing -- that is the game's `DefaultDispenseItemBehavior` too.
 * **What fires** (`DispenserBlock.registerBehavior`, the table in `dispenseKindOf`):
-  * `arrow`, `spectral_arrow`, `tipped_arrow`: a real arrow (`Mobs::shoot`), which lands, sticks, and (unlike a thrown item) can hit the player. A tipped arrow's effect is not carried into the
-    shot: the projectile has no potion of its own here. `block.dispenser.launch`.
+  * `arrow`, `spectral_arrow`, `tipped_arrow`: a real arrow (`Mobs::shoot`), which lands, sticks, and (unlike a thrown item) can hit the player. A tipped or spectral arrow keeps its
+    effect (the glowing outline itself is not drawn). `block.dispenser.launch`.
   * `splash_potion`, `lingering_potion`: a thrown bottle (the same `LocalPotion` a player's throw makes), which breaks where it lands and gives its effects within four blocks. A lingering potion
     leaves no cloud of its own. `block.dispenser.launch`.
   * `water_bucket`, `lava_bucket`: a source of that fluid in the cell in front, the empty bucket left in the slot, with `item.bucket.empty` (water in the Nether boils away, as a bucket emptied
@@ -735,10 +764,12 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
   * `tnt`: a primed TNT with its 80-tick fuse in the middle of the cell in front (`BlockPhysics::primeTnt`, `entity.tnt.primed`), whatever block is there -- unlike the
     shulker box, the game's TNT behaviour tests no replaceability and leaves the block in front alone (the TNT is an entity).
   * a shulker box: put down in the cell in front (its default facing, as `ShulkerBoxDispenseBehavior` uses `Blocks.SHULKER_BOX.defaultBlockState()`); against a solid block, thrown out.
-  * **everything else** -- and every item in a **dropper**, which has only this one behaviour (`DropperBlock.getDispenseBehavior`) -- is thrown out as an item entity. That includes what the game
-    shoots or launches and this client cannot yet: snowballs, eggs, ender pearls (which would need a throwable projectile with its own effects), fire charges, firework rockets, experience bottles,
-    boats and minecarts, and the saddle/armour-onto-a-horse and cauldron behaviours. It is an honest drop, not a pretend shot. Adding one later is one line in `dispenseKindOf`, a `DispenseKind`
-    and a case in `GameSession::dispenseFrom`.
+  * boats and rafts on water, minecarts on a rail; armour onto the player or a mob that takes things; shears on a sheep or a full beehive; a glass bottle from water or a full
+    beehive; a water bottle onto dirt (mud); honeycomb on copper; glowstone into a respawn anchor; spawn eggs and armour stands; powder snow and fish buckets; snowballs, eggs,
+    experience bottles, wind charges, fire charges and firework rockets.
+  * **everything else** -- and every item in a **dropper**, which has only this one behaviour (`DropperBlock.getDispenseBehavior`) -- is thrown out as an item entity, except that a dropper facing a container puts it in there. Not done:
+    a saddle or armour onto a horse, a chest onto a donkey, a brush on an armadillo, a pumpkin or wither skull that would build a golem or wither. (The game's dispenser does not
+    fill or empty a cauldron.)
 * **Sounds**: `block.dispenser.dispense` (level event 1000), `block.dispenser.fail` (1001) and `block.dispenser.launch` (1002, for a shot), at the block.
 * **A log line a firing**: `<dispenser|dropper> at X Y Z: <what it did> from slot N`, and `<...> at X Y Z: no item to dispense` for a fail.
 * Test aid: `FALCON_TEST_DISPENSER=dispenser:arrow[:<count>]` puts that block three blocks in front of the player, at head height, facing away, with the item in slot 4 and a stone
@@ -748,8 +779,8 @@ item entity, the arrow, the bottle, the block, the bucket, the bone meal, the fi
 * Checked: the new tests are written (`falcon_logic_tests` for the edge rule, the random slot with the game's pass, the behaviour table, the six faces and the cell and place an item
   leaves from, and the plans for an arrow, a potion, a dropper, a bucket against air and against stone, bone meal, flint and steel and TNT; `falcon_world_tests` for the edge through the real
   `Redstone`: one firing four ticks after a signal arrives, not again while it is held, and again on the next rising edge, for a dispenser and a dropper). **Not checked**: nothing has been built or
-  run yet -- other changes were being made in the tree while this was written -- so no capture, no suite run, and the sounds are wired but not heard (tests are muted). Also not ported: the
-  `snowball`/`egg`/`ender_pearl` shots, the experience bottle, the cauldron, boats and minecarts, equipment onto mobs, and a dispenser's animation (the game's `triggered` state is kept, so the
+  run yet -- other changes were being made in the tree while this was written -- so no capture, no suite run, and the sounds are wired but not heard (tests are muted). Also not ported:
+  a dispenser's animation (the game's `triggered` state is kept, so the
   model could use it, but the dispenser model does not change). A dispenser that was never opened has no storage of its own yet, so it has nothing to fire and says so.
 
 ## Titles, subtitles, the action bar and boss bars

@@ -373,7 +373,7 @@ void GameSession::placeEndPlatform() {
 // and the client opens the end credits over it.
 void GameSession::returnFromEnd() {
     if (winRequested_) return;
-    travelTo(0, spawn_[0], spawn_[1], spawn_[2], false);
+    travelTo(spawnDimension_, spawn_[0], spawn_[1], spawn_[2], false);
     winRequested_ = true;
 }
 

@@ -430,10 +430,11 @@ Image rasterize(const BlockModels& models, const std::vector<ModelQuad>& quads, 
         const bool front = nz > 0;
         const bool twoSided = quad.type != RenderType::Opaque;
         if (!front && !twoSided) continue;
-        // The game's own GUI lighting for block models (Lighting.ITEMS_3D with light.glsl): two lamps,
-        // normalize(0.2, 1, -0.7) and normalize(-0.2, 1, 0.7), placed in the model's own space, and
+        // The game's own GUI lighting for block models (Lighting's ITEMS_3D with light.glsl): two lamps fixed to the screen, not to the
+        // block. They are normalize(0.2, 1, -0.7) and normalize(-0.2, 1, 0.7) turned by rotationYXZ(1.082104, 3.237586, 0) after
+        // rotationYXZ(-pi/8, 3pi/4, 0), and the face's normal is turned as the display turns the block:
         //   shade = min(1, (max(0, dot(L0, n)) + max(0, dot(L1, n))) * 0.6 + 0.4).
-        // A cube comes out at 1.0 on top, 0.74 on north and south, 0.50 on east and west and 0.4 underneath.
+        // A cube comes out at 1.0 on top, 0.65 on the left face and 0.4 on the right one.
         double shade = 1.0;
         if (litLikeBlock && quad.shade) {
             const auto& q0 = quad.pos[0];
@@ -441,14 +442,15 @@ Image rasterize(const BlockModels& models, const std::vector<ModelQuad>& quads, 
             const auto& q2 = quad.pos[2];
             const double a[3] = {q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]};
             const double b[3] = {q2[0] - q0[0], q2[1] - q0[1], q2[2] - q0[2]};
-            double m[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+            Vec3 m{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
             const double mlen = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
             if (mlen > 1e-9) {
                 for (double& c : m) c /= mlen;
-                constexpr double kL0[3] = {0.161696, 0.808479, -0.565936};
-                constexpr double kL1[3] = {-0.161696, 0.808479, 0.565936};
-                const double d0 = std::max(0.0, kL0[0] * m[0] + kL0[1] * m[1] + kL0[2] * m[2]);
-                const double d1 = std::max(0.0, kL1[0] * m[0] + kL1[1] * m[1] + kL1[2] * m[2]);
+                const Vec3 n = rotateXYZ(m, display.rotation);
+                constexpr double kL0[3] = {-0.933436, 0.262691, -0.244299};
+                constexpr double kL1[3] = {-0.103571, 0.976612, 0.188394};
+                const double d0 = std::max(0.0, kL0[0] * n[0] + kL0[1] * n[1] + kL0[2] * n[2]);
+                const double d1 = std::max(0.0, kL1[0] * n[0] + kL1[1] * n[1] + kL1[2] * n[2]);
                 shade = std::min(1.0, (d0 + d1) * 0.6 + 0.4);
             }
         }

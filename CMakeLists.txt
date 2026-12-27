@@ -132,13 +132,13 @@ endif()
 
 # The Vulkan renderer (src/vulkan/): only the headers are needed to build it. The loader is looked for when the game starts, so a PC without Vulkan still runs the game on OpenGL.
 # (macOS has no Vulkan driver: Metal is the only one, and going through MoltenVK is not something this build does.)
-if(APPLE)
+if(APPLE OR CMAKE_SIZEOF_VOID_P EQUAL 4)  # (32-bit is for Windows 2000 and XP, which have no Vulkan, and vk_core.cpp is written for 64-bit handles)
     set(_falcon_vulkan_default OFF)
 else()
     set(_falcon_vulkan_default ON)
 endif()
 option(FALCON_VULKAN "Build the Vulkan renderer (the Graphics API setting's second choice)" ${_falcon_vulkan_default})
-if(WIN32)
+if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(_falcon_d3d11_default ON)
 else()
     set(_falcon_d3d11_default OFF)
@@ -325,6 +325,7 @@ add_library(falcon_base
     src/gfx/shader_pipeline.cpp
     src/gfx/glsl_preprocessor.cpp
     src/gfx/iris_pipeline.cpp
+    src/shaderpacks/shader_options.cpp
     src/shaderpacks/shader_packs.cpp
     src/shaderpacks/iris_programs.cpp
     src/shaderpacks/iris_blocks.cpp
@@ -412,12 +413,13 @@ target_link_libraries(falcon_base
 )
 if(WIN32)
     target_link_libraries(falcon_base PRIVATE user32 psapi dwmapi winmm winhttp)  # message boxes, console attach; memory use; dark title bar; the ownership check
+    include(cmake/legacy_tls.cmake)  # TLS 1.2 where WinHTTP has none (XP)
 elseif(APPLE)
     # A Mac: HTTPS (the ownership check, the session server, skins) and the cryptography of a server in online mode are OpenSSL's (Homebrew's); GLFW brings in the
     # Cocoa, IOKit and CoreVideo frameworks its window needs.
     find_package(Threads REQUIRED)
     find_package(OpenSSL 1.1.1 REQUIRED)
-    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp)  # HTTPS: the part the game and the launcher share
+    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp src/platform/http1.cpp)  # HTTPS: the part the game and the launcher share
     target_link_libraries(falcon_base PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
     target_link_libraries(falcon_base PRIVATE "-framework CoreFoundation" "-framework Security")
 else()
@@ -429,7 +431,7 @@ else()
         set(OPENSSL_USE_STATIC_LIBS TRUE)
     endif()
     find_package(OpenSSL 1.1.1 REQUIRED)
-    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp)  # HTTPS: the part the game and the launcher share
+    target_sources(falcon_base PRIVATE src/platform/tls_http.cpp src/platform/http1.cpp)  # HTTPS: the part the game and the launcher share
     target_link_libraries(falcon_base PUBLIC OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
 endif()
 
@@ -472,6 +474,9 @@ add_library(falcon_core
     src/world/item_stack.cpp
     src/world/inventory.cpp
     src/world/recipes.cpp
+    src/world/components.cpp
+    src/world/bundle.cpp
+    src/world/recipes_special.cpp
     src/world/menu.cpp
     src/world/chunk.cpp
     src/world/light.cpp
@@ -520,8 +525,17 @@ add_library(falcon_core
     src/world/mob.cpp
     src/world/breeding.cpp
     src/world/mob_path.cpp
+    src/world/mount.cpp
+    src/world/villager_breeding.cpp
     src/world/mob_spawn.cpp
+    src/world/mob_special.cpp
+    src/world/mob_goals.cpp
+    src/world/spawn_tables.cpp
+    src/world/wither_summon.cpp
     src/world/random_ticks.cpp
+    src/world/plant_ticks.cpp
+    src/world/block_growth.cpp
+    src/world/block_ageing.cpp
     src/world/nether_decoration.cpp
     src/world/world_save.cpp
     src/world/maps.cpp
@@ -530,12 +544,17 @@ add_library(falcon_core
     src/world/container_access.cpp
     src/world/collision_shapes.cpp
     src/world/block_outlines.cpp
+    src/world/block_stacking.cpp
     src/world/block_support.cpp
     src/world/block_tags.cpp
     src/world/tag_index.cpp
     src/world/block_behaviours.cpp
     src/world/block_physics.cpp
+    src/world/projectile_hits.cpp
+    src/world/bubble_column.cpp
+    src/world/scaffolding.cpp
     src/world/redstone.cpp
+    src/world/analog_output.cpp
     src/world/dispenser.cpp
     src/world/loot.cpp
     src/world/trading.cpp
@@ -557,6 +576,7 @@ add_library(falcon_core
     src/render/player_preview.cpp
     src/render/player_body.cpp
     src/render/mob_renderer.cpp
+    src/render/mob_anim.cpp
     src/render/world_renderer.cpp
     src/render/lod_renderer.cpp
     src/render/sprite_renderer.cpp
@@ -647,24 +667,39 @@ add_library(falcon_core
     src/game/block_placement.cpp
     src/game/mining.cpp
     src/game/command_tree.cpp
+    src/game/selector.cpp
+    src/game/snbt.cpp
+    src/game/text_component.cpp
     src/game/game_commands.cpp
+    src/game/game_commands_team.cpp
+    src/game/game_commands_save.cpp
+    src/game/game_commands_data.cpp
+    src/game/game_commands_function.cpp
+    src/game/game_commands_item.cpp
+    src/game/game_commands_border.cpp
     src/game/game_rules.cpp
     src/game/overlays.cpp
     src/game/creative_tabs.cpp
     src/game/creative_inventory.cpp
     src/game/item_names.cpp
+    src/game/item_tooltip.cpp
     src/game/game_session_player.cpp
+    src/game/game_session_hoppers.cpp
+    src/game/game_session_contact.cpp
+    src/game/game_session_conduits.cpp
     src/game/game_session_boats.cpp
     src/game/game_session_minecarts.cpp
     src/game/game_session_fishing.cpp
     src/game/game_session_potions.cpp
     src/game/game_session_ambient.cpp
     src/game/game_session_thrown.cpp
+    src/game/game_session_blockuse.cpp
     src/game/game_session_interact.cpp
     src/game/game_session_hanging.cpp
     src/game/game_session_dimensions.cpp
     src/game/game_session_portals.cpp
     src/game/game_session_dragon.cpp
+    src/game/game_session_brush.cpp
     src/game/game_session_buckets.cpp
     src/game/game_session_dispensers.cpp
     src/game/game_session_remote.cpp
@@ -673,6 +708,7 @@ add_library(falcon_core
     src/game/game_session_spawners.cpp
     src/game/game_session_trading.cpp
     src/game/game_session_animals.cpp
+    src/game/game_session_riding.cpp
     src/game/game_session_enchanting.cpp
     src/game/game_session_anvil.cpp
     src/game/game_session_stations.cpp
@@ -694,6 +730,7 @@ add_library(falcon_core
     src/game/item_render.cpp
     src/game/container_screen.cpp
     src/game/inventory_screen.cpp
+    src/game/horse_screen.cpp
     src/game/recipe_book.cpp
     src/game/recipe_book_panel.cpp
     src/game/create_world_screen.cpp

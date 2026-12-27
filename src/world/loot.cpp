@@ -1,8 +1,10 @@
 #include "falcon/world/loot.hpp"
 
 #include "falcon/game/effect_rules.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -246,6 +248,32 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                                                  : static_cast<float>(number("value", 0.0));
             }
             stack.damage = static_cast<int>(std::lround(static_cast<double>(fraction) * static_cast<double>(stack.maxDamage())));
+        } else if ((type == "enchant_with_levels" || type == "enchant_randomly") && enchantments_ != nullptr) {
+            const json options = m.contains("options") ? m["options"] : json();
+            std::vector<AppliedEnchantment> picked;
+            if (type == "enchant_with_levels") {
+                const auto levels = m.find("levels");
+                picked = rollEnchantments(levels != m.end() ? sampleCount(*levels, c) : 30, stack.item, *enchantments_, c.random, true);
+            } else {
+                // EnchantRandomlyFunction: one enchantment of the options that goes on the item, at any of its levels.
+                std::vector<const EnchantmentDef*> fit;
+                const bool book = stack.type().name == "book";
+                for (const EnchantmentDef& def : enchantments_->all()) {
+                    bool wanted = !options.is_string() || options.get<std::string>().starts_with("#") || options.get<std::string>() == def.id;
+                    if (options.is_array()) wanted = std::find(options.begin(), options.end(), def.id) != options.end();
+                    if (wanted && (book || def.supports(stack.item))) fit.push_back(&def);
+                }
+                if (!fit.empty()) {
+                    const EnchantmentDef& def = *fit[static_cast<std::size_t>(c.between(0, static_cast<int>(fit.size()) - 1))];
+                    picked.push_back({def.id, c.between(1, def.maxLevel)});
+                }
+            }
+            if (!picked.empty()) {
+                if (stack.type().name == "book") {  // (an enchanted book is its own item)
+                    if (const auto enchanted = itemRegistry().find("enchanted_book")) stack = ItemStack(*enchanted, stack.count);
+                }
+                stack.enchantments = std::move(picked);
+            }
         } else if (type == "apply_bonus") {  // the fortune and looting formulas of the tables
             const std::string formula = withoutNamespace(m.value("formula", std::string()));
             const int level = c.enchantedLevel(m.value("enchantment", std::string()));
@@ -266,7 +294,32 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 if (level > 0) stack.count *= 1 + std::max(0, c.between(0, level + 1) - 1);
             }
         }
-        // explosion_decay, copy_state, copy_components, set_components ...: nothing to do here
+        else if (type == "set_potion") {  // the brewed bottles of a chest, a fishing catch's water bottle
+            if (const std::string potion = withoutNamespace(m.value("id", std::string())); !potion.empty()) {
+                stack.potion = makePotionContents(potion);
+                if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+            }
+        } else if (type == "set_stew_effect") {  // one of the listed effects, for a number of seconds
+            const auto effects = m.find("effects");
+            if (effects == m.end() || !effects->is_array() || effects->empty()) continue;
+            const json& picked = (*effects)[static_cast<std::size_t>(c.between(0, static_cast<int>(effects->size()) - 1))];
+            const std::string id = picked.value("type", std::string());
+            const auto length = picked.find("duration");
+            const int seconds = length != picked.end() ? sampleCount(*length, c) : 8;
+            stack.components = withComponent(stack.components, "suspicious_stew_effects", "[{duration:" + std::to_string(seconds * 20) + ",id:\"" + id + "\"}]");
+        } else if (type == "set_ominous_bottle_amplifier") {
+            if (const auto amplifier = m.find("amplifier"); amplifier != m.end()) {
+                stack.components = withComponent(stack.components, "ominous_bottle_amplifier", std::to_string(std::clamp(sampleCount(*amplifier, c), 0, 4)));
+            }
+        } else if (type == "set_instrument") {  // one of the four calls a horn found in the world may blow
+            static constexpr const char* kCalls[4] = {"ponder", "sing", "seek", "feel"};
+            stack.components = withComponent(stack.components, "instrument", std::string("\"minecraft:") + kCalls[c.between(0, 3)] + "_goat_horn\"");
+        } else if (type == "set_components") {
+            if (const auto components = m.find("components"); components != m.end() && components->is_object()) {
+                for (const auto& [key, value] : components->items()) stack.components = withComponent(stack.components, withoutNamespace(key), value.dump());
+            }
+        }
+        // explosion_decay, copy_state, copy_components ...: nothing to do here
     }
 }
 

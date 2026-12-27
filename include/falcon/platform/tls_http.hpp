@@ -1,7 +1,7 @@
 #pragma once
 
-// HTTP/1.1 over TLS for the systems that have no HTTPS stack of their own to call (Linux): OpenSSL for the TLS, plain sockets, nothing else. Windows uses WinHTTP instead and does not
-// compile this. It is the small part that both the game (one request at a time: platform/http.cpp) and the launcher (many requests, kept connections, downloads) are built on.
+// HTTP/1.1 over TLS for the systems that have no HTTPS stack of their own to call: OpenSSL on Linux and macOS, Mbed TLS on Windows XP, whose WinHTTP stops at TLS 1.0 (later
+// Windows uses WinHTTP). It is the small part that both the game (one request at a time: platform/http.cpp) and the launcher (many requests, kept connections, downloads) are built on.
 //
 // The server's certificate is checked against the system's bundle and its name against the host asked for.
 
@@ -13,6 +13,11 @@
 #include <vector>
 
 namespace falcon {
+
+#ifdef _WIN32
+// True where Windows' own HTTPS cannot be used (before Vista), or when FALCON_TLS=mbed asks for Falcon's own to be tried.
+[[nodiscard]] bool needsOwnTls();
+#endif
 
 class TlsStream {
 public:
@@ -33,6 +38,8 @@ public:
     bool readLine(std::string& line);
 
 private:
+    // What the TLS has, past anything already buffered: as read(). The one part each TLS library writes for itself.
+    int receive(char* buffer, std::size_t size);
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::string buffered_;  // bytes read from the network but not handed out yet

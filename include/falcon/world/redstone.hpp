@@ -11,6 +11,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -89,7 +90,7 @@ public:
         std::function<int(const Aabb&)> entityCount;
         std::function<void(int, int, int)> dispense;                                          // a dispenser or dropper whose four-tick tick has come: fire it
         std::function<void(int, int, int)> craft;                                             // a crafter whose four-tick tick has come: craft from its grid (CrafterBlock.tick)
-        std::function<int(int, int, int)> analogSignal;                                       // a block entity's own analog output (a container's fullness, a lectern's page), which only a comparator reads
+        std::function<int(int, int, int)> analogSignal;                                       // a block's own analog output (a container's fullness, a lectern's page), which only a comparator reads; -1: it has none
         std::function<SkyState(int, int, int)> sky;                                           // the sky over a block, which a daylight detector reads (may be null: no detector ever changes)
         // How many things hold the block's inventory open (ChestBlockEntity.getOpenCount): TrappedChestBlock.ownSignal is that count, capped at
         // fifteen, so a trapped chest gives a signal while its window is open -- and a strong one to the block under it. Null: nothing is open.
@@ -121,12 +122,14 @@ public:
     void playerWillDestroy(int x, int y, int z, bool shears);
     // LightningRodBlock.onLightningStrike: a bolt struck the rod, which gives fifteen for the next eight ticks.
     void lightningStrike(int x, int y, int z);
+    // ServerLevel.findLightningRod: the rod nearest (x, z) within 128 blocks that `open` says stands under the sky, so that a bolt goes to it.
+    [[nodiscard]] std::optional<std::array<int, 3>> lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const;
     // The strength of the signal a block gives a neighbour (for the debug screen and the tests): the best of its six neighbours.
     [[nodiscard]] int bestNeighborSignal(int x, int y, int z) const;
     [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
 
 private:
-    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest };
+    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest, kHopper, kBell, kDripleaf };
 
     // The blocks a piston moves, in the order they are written (PistonStructureResolver): `move` is the structure in the order it is
     // written, `destroy` the blocks the move breaks on its way (a torch, a rail, water in front of the head).
@@ -169,6 +172,7 @@ private:
     [[nodiscard]] std::string noteInstrument(int x, int y, int z) const;
     // ComparatorBlock: the rear input (a block's signal, or a block entity's own analog value) and the strongest side input.
     [[nodiscard]] int comparatorRear(int x, int y, int z, Block b) const;
+    [[nodiscard]] int analogAt(int x, int y, int z) const;  // the analog output of the block there, or -1 when it has none
     [[nodiscard]] int comparatorSides(int x, int y, int z, Block b) const;
     [[nodiscard]] int comparatorOutput(int x, int y, int z, Block b) const;  // what the comparator would hold as its output now
     [[nodiscard]] int storedComparator(int x, int y, int z) const;           // what it is holding now (ComparatorBlockEntity)
@@ -189,6 +193,7 @@ private:
     // removal notification here), the second because a vibration looks for a sensor near the event that raised it.
     std::set<std::array<int, 3>> hooks_;
     std::set<std::array<int, 3>> sensors_;
+    std::set<std::array<int, 3>> rods_;  // the lightning rods seen
     // SculkSensorBlock.activate and its own tick: what a sensor has in flight (when the vibration lands, how strong it is, of what frequency),
     // and the frequency of the last one that reached it -- SculkSensorBlockEntity's lastVibrationFrequency, which its comparator reads.
     struct Vibration {

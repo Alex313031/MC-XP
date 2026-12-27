@@ -222,7 +222,6 @@ struct LegacyRandom {
 // different ids (leaves and a plain block of the same picture) must not merge into one quad.
 struct MaskValue {
     std::uint64_t look = 0;
-    std::uint64_t overlay = 0;  // 0: none; else the layer, colour and way of drawing of a second picture on the same face, laid out as in `look`
     std::uint16_t entityId = 0;
     // For a face whose light changes across one of its two directions only: `look` holds the light of the corners on the low side of that direction, `high`
     // the light of the other side. Such faces merge along the other direction, where nothing changes, so the merged quad is shaded exactly as they were.
@@ -261,7 +260,6 @@ struct Mesher {
     bool tintsReady = false;
     bool smooth = true;  // the Smooth Lighting option: per-corner light and ambient occlusion, or flat per-face light
     bool cutoutLeaves = true;  // the Leaves option: see-through (Cutout) leaves, or solid (Opaque) ones
-    bool mergeVariants = false;  // the Merge Block Variants option (StateRender::mergeFaces)
     // Off under a shader pack: its programs read the block pictures out of an atlas, where a quad over several blocks has no tiling and stretches one picture.
     bool mergeFaces = true;
 
@@ -401,8 +399,6 @@ struct Mesher {
                     for (; visible; visible &= visible - 1) {
                         const int a = std::countr_zero(visible);
                         const StateRender* s = state[static_cast<std::size_t>(rowStart + a * ownA)];
-                        const bool variant = mergeVariants && (s->mergeFaces >> face & 1) != 0;
-                        if (!variant && s->kind != RenderKind::Cube) continue;
                         const auto fi = static_cast<std::size_t>(face);
                         int p[3] = {0, 0, 0};
                         p[f.n] = slice;
@@ -419,7 +415,7 @@ struct Mesher {
                             if (sameBlock(here, there) || (s->leaves && leavesAt(nx, ny, nz))) continue;
                         }
                         std::uint32_t rgb = 0xFFFFFF;
-                        if ((variant ? s->mergeTint[fi] : s->faceTint[fi]) >= 0) rgb = tint(*s, p[0], p[2]);
+                        if (s->faceTint[fi] >= 0) rgb = tint(*s, p[0], p[2]);
                         // The light at the four corners of the face. Flat ones (all four alike) may merge with their
                         // neighbours; the rest are drawn alone, with their own corners.
                         Corner c[4];
@@ -433,8 +429,8 @@ struct Mesher {
                             flat = flat && c[i] == c[0];
                         }
                         // Fast leaves: draw the same leaf texture solid (Opaque) instead of see-through (Cutout).
-                        const RenderType rt = (!cutoutLeaves && s->leaves) ? RenderType::Opaque : variant ? s->mergeType[fi] : s->type;
-                        const std::uint64_t look = (static_cast<std::uint64_t>(variant ? s->mergeLayer[fi] : s->faceLayer[fi]) << 16) |
+                        const RenderType rt = (!cutoutLeaves && s->leaves) ? RenderType::Opaque : s->type;
+                        const std::uint64_t look = (static_cast<std::uint64_t>(s->faceLayer[fi]) << 16) |
                                                    (static_cast<std::uint64_t>(rgb) << 32) | (static_cast<std::uint64_t>(rt) << 56) |
                                                    (static_cast<std::uint64_t>(s->leaves ? 1 : 0) << 58);
                         // The id the pack gives this block (block.properties): blocks that look
@@ -443,11 +439,6 @@ struct Mesher {
                         MaskValue value;
                         value.look = 1ULL | look;
                         value.entityId = id;
-                        if (variant && (s->overlayFaces >> face & 1) != 0) {
-                            const std::uint32_t over = s->overlayTint[fi] >= 0 ? tint(*s, p[0], p[2]) : 0xFFFFFF;
-                            value.overlay = 1ULL | (static_cast<std::uint64_t>(s->overlayLayer[fi]) << 16) | (static_cast<std::uint64_t>(over) << 32) |
-                                            (static_cast<std::uint64_t>(RenderType::Cutout) << 56);
-                        }
                         if (!flat) {
                             // Which side of a and of b each corner is on; then: do the two corners that differ in a alone agree (and in b alone)?
                             const Corner* at[2][2] = {};
@@ -462,7 +453,7 @@ struct Mesher {
                                 value.varies = 2;
                                 value.high = packLight(*at[1][0]);
                             } else {  // the light changes both ways: the face is drawn alone, with its own corners
-                                emitFace(face, f, slice, a, b, 1, 1, value, c);
+                                emitCube(face, f, slice, a, b, 1, 1, value, c);
                                 continue;
                             }
                             value.look |= packLight(*at[0][0]);
@@ -507,17 +498,8 @@ struct Mesher {
                     const int* sel = kFaceCorners[face][i];
                     corners[i] = (value.varies == 1 && sel[f.b]) || (value.varies == 2 && sel[f.a]) ? high : low;
                 }
-                emitFace(face, f, slice, a, b, w, h, value, corners);
+                emitCube(face, f, slice, a, b, w, h, value, corners);
             }
-        }
-    }
-
-    // One merged face, and the picture lying on it if it has one: the same corners, so the two are in exactly the same plane.
-    void emitFace(int face, const FaceSetup& f, int slice, int a, int b, int w, int h, MaskValue value, const Corner (&corners)[4]) {
-        emitCube(face, f, slice, a, b, w, h, value, corners);
-        if (value.overlay != 0) {
-            value.look = value.overlay;
-            emitCube(face, f, slice, a, b, w, h, value, corners);
         }
     }
 
@@ -600,7 +582,6 @@ struct Mesher {
                 }
             }
             for (const ModelQuad& quad : *chosen->quads) {
-                if (mergeVariants && (s.mergeFaces >> quad.face & 1) != 0) continue;  // (the cube pass draws this side)
                 if (quad.cullFace >= 0) {
                     const int* step = kStep[quad.cullFace];
                     if (padded.opaque(x + step[0], y + step[1], z + step[2])) continue;
@@ -949,81 +930,9 @@ bool isGroundPlant(std::string_view name) {
     return std::find(std::begin(kPlants), std::end(kPlants), name) != std::end(kPlants);
 }
 
-void findMergeableFaces(StateRender& state) {
-    state.mergeFaces = 0;
-    state.overlayFaces = 0;
-    if (state.kind != RenderKind::Model || state.parts.size() != 1 || state.parts[0].variants.size() < 2) return;
-    // A quad that covers its whole side of the block with the whole picture, lit as a cube's face is.
-    const auto plain = [](const ModelQuad& q) {
-        if (!q.shade || q.shadeFace >= 0 || !q.ao || q.cullFace != q.face) return false;
-        const int axis = kFaces[q.face].n;
-        const float plane = kFaces[q.face].normal > 0 ? 1.0f : 0.0f;
-        const auto near = [](float a, float b) { return std::abs(a - b) < 1.0e-4f; };
-        for (std::size_t i = 0; i < 4; ++i) {
-            for (int a = 0; a < 3; ++a) {
-                const float c = q.pos[i][static_cast<std::size_t>(a)];
-                if (a == axis ? !near(c, plane) : !(near(c, 0) || near(c, 1))) return false;
-            }
-            for (const float t : q.uv[i]) {
-                if (!near(t, 0) && !near(t, 1)) return false;
-            }
-        }
-        return true;
-    };
-    // The picture of a quad that lies as a cube face's does: neither turned nor mirrored. Required under an overlay, whose picture has an up side.
-    const auto upright = [](const ModelQuad& q) {
-        double shiftU = 0, shiftV = 0;
-        for (std::size_t i = 0; i < 4; ++i) {
-            double u = 0, v = 0;
-            naturalUv(q.face, q.pos[i][0], q.pos[i][1], q.pos[i][2], u, v);
-            const double du = q.uv[i][0] - u, dv = q.uv[i][1] - v;
-            if (i == 0) {
-                shiftU = std::round(du);
-                shiftV = std::round(dv);
-            }
-            if (std::abs(du - shiftU) > 1.0e-3 || std::abs(dv - shiftV) > 1.0e-3) return false;
-        }
-        return true;
-    };
-    const auto alike = [](const ModelQuad& a, const ModelQuad& b) { return a.layer == b.layer && a.tint == b.tint && a.type == b.type; };
-    for (int face = 0; face < kFaceCount; ++face) {
-        const ModelQuad* first[2] = {};
-        int sides = 0;  // how many quads the first variant has on this face: 1, or 2 for a picture with an overlay
-        bool same = true;
-        for (const ModelVariant& variant : state.parts[0].variants) {
-            const ModelQuad* here[2] = {};
-            int count = 0;
-            for (const ModelQuad& q : *variant.quads) {
-                if (q.face != face) continue;
-                if (count < 2) here[count] = &q;
-                ++count;
-            }
-            if (sides == 0) sides = count;
-            same = count == sides && (count == 1 || count == 2);
-            for (int i = 0; same && i < count; ++i) {
-                same = plain(*here[i]) && (first[i] == nullptr || alike(*here[i], *first[i]));
-                if (first[i] == nullptr) first[i] = here[i];
-            }
-            // An overlay is a see-through picture over a solid one, drawn in that order; anything else keeps the side as it is.
-            if (same && count == 2) same = here[0]->type == RenderType::Opaque && here[1]->type == RenderType::Cutout && upright(*here[0]) && upright(*here[1]);
-            if (!same) break;
-        }
-        if (!same) continue;
-        const auto f = static_cast<std::size_t>(face);
-        state.mergeFaces = static_cast<std::uint8_t>(state.mergeFaces | (1u << face));
-        state.mergeLayer[f] = first[0]->layer;
-        state.mergeTint[f] = first[0]->tint;
-        state.mergeType[f] = first[0]->type;
-        if (sides == 2) {
-            state.overlayFaces = static_cast<std::uint8_t>(state.overlayFaces | (1u << face));
-            state.overlayLayer[f] = first[1]->layer;
-            state.overlayTint[f] = first[1]->tint;
-        }
-    }
-}
 
 SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProvider& models, int originX, int originY, int originZ,
-                        bool smoothLighting, bool cutoutLeaves, bool mergeVariants, bool mergeFaces) {
+                        bool smoothLighting, bool cutoutLeaves, bool mergeFaces) {
     SectionMesh mesh;
     const BlockRegistry& registry = blockRegistry();
     const SectionPtr& middle = around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(0, 0, 0))];
@@ -1049,7 +958,6 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
     m.biomes = around.biomes.data();
     m.smooth = smoothLighting;
     m.cutoutLeaves = cutoutLeaves;
-    m.mergeVariants = mergeVariants;
     m.mergeFaces = mergeFaces;
     m.leavesCache_.fill(-1);
     FaceRows cubes;
@@ -1065,8 +973,8 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
         const StateRender* s = &models.render(b);
         if (s->kind == RenderKind::Nothing && (flags & kStateWater) == 0) s = nullptr;
         m.state[static_cast<std::size_t>(i)] = s;
-        if (s && (s->kind == RenderKind::Cube || (mergeVariants && s->mergeFaces))) cubes.set(x, y, z);
-        if (s != nullptr && s->kind != RenderKind::Cube) anyShape = true;
+        if (s != nullptr && s->kind == RenderKind::Cube) cubes.set(x, y, z);
+        else if (s != nullptr) anyShape = true;
         if (s == nullptr && (flags & kStateWater) != 0) anyShape = true;
     }
     // Fluids first: the translucent list is drawn in this order, so ice and glass over water must come after the water. The

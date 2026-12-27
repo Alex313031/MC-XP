@@ -2,11 +2,14 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/util/log.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/fluids.hpp"
+#include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 // GameSession: the player's own ranged weapons and the shield. A drawn bow shoots an arrow (BowItem.releaseUsing), a crossbow fires
 // what it was wound up with (CrossbowItem.performShooting), a trident is thrown or launches its thrower (TridentItem.releaseUsing), and
@@ -57,25 +60,31 @@ GameSession::ArrowHooks GameSession::arrowHooks(const ItemStack& weapon) {
 
 // Player.getProjectile (through Inventory): one arrow out of the first slot of the 36 that holds any, used up unless the shot is free —
 // creative mode hands one out without taking it, and so does an infinity bow (EnchantmentHelper's INFINITY check).
-bool GameSession::takeArrow(bool freeShot) {
-    if (freeShot || creative()) return true;
-    for (int slot = 0; slot < Inventory::kMainSize; ++slot) {
-        ItemStack& stack = inventory_.item(slot);
+// `taken` is left the arrow that was found (empty when the free shot needed none). Infinity spares only the plain arrow
+// (EnchantmentHelper.processAmmoUse): a tipped or spectral one is used up.
+bool GameSession::takeArrow(bool freeShot, ItemStack& taken) {
+    taken = ItemStack();
+    for (int i = -1; i < Inventory::kMainSize; ++i) {
+        ItemStack& stack = i < 0 ? inventory_.offhand() : inventory_.item(i);  // (ProjectileWeaponItem.getHeldProjectile: the off hand first)
         if (stack.isEmpty()) continue;
         const std::string& name = stack.type().name;
         if (name != "arrow" && name != "spectral_arrow" && name != "tipped_arrow") continue;
-        stack.shrink(1);
-        if (stack.isEmpty()) stack = ItemStack();
+        taken = stack.copyWithCount(1);
+        if (!creative() && !(freeShot && name == "arrow")) {
+            stack.shrink(1);
+            if (stack.isEmpty()) stack = ItemStack();
+        }
         return true;
     }
-    return false;
+    return freeShot || creative();
 }
 
 // Projectile.shootFromRotation, for an arrow of the player's: from the eye, along the look (`yawOffsetDegrees` aside for a multishot),
 // scattered a triangle of the inaccuracy on each axis, then brought to `speed` blocks a tick. The shot goes into the world's own list as
 // the player's (a negative owner id), which is what makes it hit mobs, and the enchantments it carries beyond its damage (punch,
 // piercing, flame, a critical full draw) are filled into the shot itself.
-void GameSession::shootArrowFromPlayer(double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit, float yawOffsetDegrees) {
+void GameSession::shootArrowFromPlayer(const ItemStack& arrow, double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit,
+                                       float yawOffsetDegrees) {
     if (mobSim_ == nullptr) return;
     const std::array<double, 3> look = Look{player_.yaw + yawOffsetDegrees, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
@@ -94,6 +103,8 @@ void GameSession::shootArrowFromPlayer(double speed, float baseDamage, float ina
     shot.pierce = hooks.pierce;
     shot.flame = hooks.flame;
     shot.crit = crit;
+    shot.spectral = !arrow.isEmpty() && arrow.type().name == "spectral_arrow";
+    shot.effects = arrowHitEffects(arrow);
 }
 
 // BowItem.releaseUsing: the arrow leaves at the power the draw reached (3 blocks a tick for a full draw, and nothing under a tenth of
@@ -105,10 +116,15 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
     const ArrowHooks hooks = arrowHooks(bow);
     const float power = projectiles::bowPower(useDuration_ - useTicksLeft_);
     if (power < projectiles::kBowMinPower) return false;
-    if (!takeArrow(hooks.infinity)) return false;
+    ItemStack arrow;
+    if (!takeArrow(hooks.infinity, arrow)) return false;
     const bool crit = power >= 1.0f;  // (BowItem.releaseUsing: `if (f == 1.0F) arrow.setCritArrow(true)`)
-    shootArrowFromPlayer(projectiles::bowArrowSpeed(power), projectiles::kArrowBaseDamage + hooks.damageBonus,
+    shootArrowFromPlayer(arrow, projectiles::bowArrowSpeed(power), projectiles::kArrowBaseDamage + hooks.damageBonus,
                          static_cast<float>(projectiles::kArrowInaccuracy), hooks, crit);
+    // AbstractArrow.Pickup: only an arrow that was really used up can be had back.
+    if (!creative() && !(hooks.infinity && !arrow.isEmpty() && arrow.type().name == "arrow") && !mobSim_->projectiles().empty()) {
+        mobSim_->projectiles().back().pickup = arrow;
+    }
     playWorldSound("item.bow.shoot", SoundSource::Players, 1.0f, 1.0f / (power * 0.4f + 1.2f) + power * 0.5f);  // (the game's own pitch)
     if (!creative()) {  // (not in creative, which uses nothing up)
         const int wear = wearSkipped(bow) ? 0 : 1;
@@ -127,8 +143,21 @@ bool GameSession::fireBow(ItemStack& bow, bool offhand) {
 // loaded_projectiles component). It is used up like an arrow nocked by hand, and the crossbow is ready to fire.
 bool GameSession::loadCrossbow(ItemStack& crossbow) {
     if (remote_ || crossbow.isEmpty() || crossbow.type().name != "crossbow" || crossbow.charged) return false;
-    if (!takeArrow(false)) return false;
+    ItemStack arrow;
+    // CrossbowItem.getSupportedHeldProjectiles: a rocket in the off hand is loaded instead of an arrow.
+    if (ItemStack& off = inventory_.offhand(); !off.isEmpty() && off.type().name == "firework_rocket") {
+        arrow = off.copyWithCount(1);
+        crossbow.contents = {arrow};  // (the rocket itself: what it bursts into)
+        if (!creative()) {
+            off.shrink(1);
+            if (off.isEmpty()) off = ItemStack();
+        }
+    } else if (!takeArrow(false, arrow)) {
+        return false;
+    }
     crossbow.charged = true;
+    crossbow.loadedItem = arrow.item;
+    crossbow.loadedPotion = arrow.potion.isEmpty() ? potionFromComponents(arrow.components) : arrow.potion.type;
     playWorldSound("item.crossbow.loading_end", SoundSource::Players, 1.0f, 1.0f);
     return true;
 }
@@ -141,16 +170,30 @@ bool GameSession::fireCrossbow(ItemStack& crossbow, bool offhand) {
     if (remote_ || mobSim_ == nullptr || crossbow.isEmpty() || !crossbow.charged) return false;
     const ArrowHooks hooks = arrowHooks(crossbow);
     const int arrows = hooks.multishot > 0 ? 3 : 1;
+    ItemStack arrow(crossbow.loadedItem, crossbow.loadedItem == Item::Air ? 0 : 1);
+    arrow.potion = makePotionContents(crossbow.loadedPotion);
+    const bool rocket = !arrow.isEmpty() && arrow.type().name == "firework_rocket";
+    if (rocket && !crossbow.contents.empty()) arrow = crossbow.contents.front();
     for (int i = 0; i < arrows; ++i) {
         const float aside = i == 0 ? 0.0f : (i == 1 ? projectiles::kMultishotAngle : -projectiles::kMultishotAngle);
-        shootArrowFromPlayer(projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
+        if (rocket) {  // (a rocket leaves at 1.6 blocks a tick and flies straight)
+            const std::array<double, 3> look = Look{player_.yaw + aside, player_.pitch}.forward();
+            const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+            launchRocket(arrow, {eye[0], eye[1] - 0.15, eye[2]}, {look[0] * 1.6, look[1] * 1.6, look[2] * 1.6}, true);
+            continue;
+        }
+        shootArrowFromPlayer(arrow, projectiles::kCrossbowArrowSpeed, projectiles::kArrowBaseDamage + hooks.damageBonus,
                              static_cast<float>(projectiles::kArrowInaccuracy), hooks, /*crit=*/false, aside);
+        if (i == 0 && !creative() && !mobSim_->projectiles().empty()) mobSim_->projectiles().back().pickup = arrow;  // (multishot's extras are not real)
     }
     crossbow.charged = false;
+    crossbow.loadedItem = Item::Air;
+    crossbow.loadedPotion.clear();
+    crossbow.contents.clear();
     playWorldSound("item.crossbow.shoot", SoundSource::Players, 1.0f, 1.0f);
     if (!creative()) {
         if (!wearSkipped(crossbow) && crossbow.isDamageable()) {
-            ++crossbow.damage;
+            crossbow.damage += rocket ? 3 : 1;  // (CrossbowItem.getDurabilityUse)
             if (crossbow.damage >= crossbow.maxDamage()) {
                 breakItem(crossbow.type());  // worn out
                 crossbow = ItemStack();
@@ -186,6 +229,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         LocalTrident shot;
         shot.stack = trident.copyWithCount(1);  // (the trident itself: its wear and its enchantments come back with it)
         shot.dimension = dimension_;
+        shot.free = creative();
         shot.x = eye[0];
         shot.y = eye[1] - 0.1;
         shot.z = eye[2];
@@ -219,7 +263,14 @@ bool GameSession::throwThrowable(ItemStack& stack, bool offhand) {
     (void)offhand;
     if (remote_ || stack.isEmpty()) return false;
     const std::string& name = stack.type().name;
-    if (name != "snowball" && name != "egg" && name != "ender_pearl" && name != "wind_charge" && name != "ender_eye") return false;
+    if (name != "snowball" && name != "egg" && name != "ender_pearl" && name != "wind_charge" && name != "ender_eye" &&
+        name != "experience_bottle" && name != "brown_egg" && name != "blue_egg") {
+        return false;
+    }
+    if (coolingDown(name)) return false;
+    // (the use_cooldown components of the pearl, a second, and the wind charge, half of one)
+    if (name == "ender_pearl") startCooldown(name, 20);
+    if (name == "wind_charge") startCooldown(name, 10);
     const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
     LocalPotion shot;
@@ -234,16 +285,18 @@ bool GameSession::throwThrowable(ItemStack& stack, bool offhand) {
     shot.zo = shot.z;
     if (name != "ender_eye") {
         double dir[3] = {look[0], look[1], look[2]};
+        const bool bottle = name == "experience_bottle";  // (ExperienceBottleItem: twenty degrees above the look, and slower)
+        if (bottle) dir[1] = -std::sin((static_cast<double>(player_.pitch) - 20.0) * 0.017453292519943295);
         for (double& d : dir) d += static_cast<double>(randomFloat() - randomFloat()) * 0.0172275;  // (Projectile.shoot's triangle)
         const double length = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         if (length > 1.0e-6) {
-            for (double& d : dir) d *= 1.5 / length;
+            for (double& d : dir) d *= (bottle ? 0.7 : 1.5) / length;
         }
         shot.vx = dir[0];
         shot.vy = dir[1];
         shot.vz = dir[2];
     }
-    playWorldSound(name == "ender_eye" ? "entity.ender_eye.launch" : name == "ender_pearl" ? "entity.ender_pearl.throw" : name == "egg" ? "entity.egg.throw" :
+    playWorldSound(name == "ender_eye" ? "entity.ender_eye.launch" : name == "ender_pearl" ? "entity.ender_pearl.throw" : name.ends_with("egg") ? "entity.egg.throw" : name == "experience_bottle" ? "entity.experience_bottle.throw" :
                    name == "wind_charge" ? "item.wind_charge.throw" : "entity.snowball.throw",
                    name == "ender_eye" ? SoundSource::Neutral : SoundSource::Players, 0.5f, 0.4f / (randomFloat() * 0.4f + 0.8f) + 0.1f);
     if (name == "ender_eye") {
@@ -289,7 +342,7 @@ void GameSession::teleportToPearl(const LocalPotion& pearl) {
     if (physics_) physics_->reset();
     liftOutOfBlocks();  // (a pearl that broke in a wall: the body is put outside it, as Entity.teleportTo's own search does)
     playWorldSound("entity.player.teleport", SoundSource::Players, 1.0f, 1.0f);
-    hurt(projectiles::kPearlDamage, false, false, DamageKind::Generic);
+    hurt(projectiles::kPearlDamage, false, false, DamageKind::Generic, "fall");  // (DamageTypes.ENDER_PEARL's message id)
     log::line("ender pearl: the player is at %.2f %.2f %.2f\n", player_.x, player_.y, player_.z);  // (a test aid)
 }
 
@@ -305,9 +358,141 @@ bool GameSession::blockingWithShield() const {
 // and the sound is the one of a shield breaking.
 void GameSession::disableShield() {
     shieldDisabled_ = projectiles::kShieldDisableTicks;
+    startCooldown("shield", projectiles::kShieldDisableTicks);
     if (usingItem_ && !inventory_.item(usedSlot_).isEmpty() && inventory_.item(usedSlot_).type().name == "shield") stopUsingItem();
     playWorldSound("item.shield.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
     log::line("shield: an axe took it out for %d ticks\n", projectiles::kShieldDisableTicks);  // (a test aid)
+}
+
+// AbstractArrow.playerTouch: an arrow lying in a block (its seven ticks of shaking over) goes back into the inventory of the player
+// whose box, a block wider and half a block taller, meets it.
+void GameSession::pickUpArrows() {
+    if (mobSim_ == nullptr || dead_ || info_.gameType == 3) return;
+    const Aabb body = player_.boundingBox();
+    for (Projectile& shot : mobSim_->projectiles()) {
+        if (shot.kind != Projectile::Kind::Arrow || shot.stuck <= 7 || shot.pickup.isEmpty()) continue;
+        if (shot.x < body.minX - 1.0 || shot.x > body.maxX + 1.0 || shot.y < body.minY - 0.5 || shot.y > body.maxY + 0.5 || shot.z < body.minZ - 1.0 ||
+            shot.z > body.maxZ + 1.0) {
+            continue;
+        }
+        ItemStack got = shot.pickup;
+        if (!inventory_.add(got)) continue;  // (no room: it stays where it is)
+        shot.pickup = ItemStack();
+        shot.age = 100000;  // (gone at the mobs' next tick)
+        playWorldSound("entity.item.pickup", SoundSource::Players, 0.2f, (randomFloat() - randomFloat()) * 1.4f + 2.0f);
+    }
+}
+
+int GameSession::rocketLifeTicks(const ItemStack& stack) {
+    return 10 * (1 + projectiles::rocketFlightDuration(stack.components)) + static_cast<int>(randomFloat() * 6.0f) + static_cast<int>(randomFloat() * 7.0f);
+}
+
+void GameSession::launchRocket(const ItemStack& stack, const std::array<double, 3>& at, const std::array<double, 3>& velocity, bool shot) {
+    LocalRocket rocket;
+    rocket.stack = stack.copyWithCount(1);
+    rocket.x = rocket.xo = at[0];
+    rocket.y = rocket.yo = at[1];
+    rocket.z = rocket.zo = at[2];
+    rocket.vx = velocity[0];
+    rocket.vy = velocity[1];
+    rocket.vz = velocity[2];
+    rocket.life = rocketLifeTicks(stack);
+    rocket.shot = shot;
+    rocket.dimension = dimension_;
+    rockets_.push_back(std::move(rocket));
+    playWorldSound("entity.firework_rocket.launch", SoundSource::Ambient, 3.0f, 1.0f, &at);
+}
+
+// FireworkRocketEntity.tick: a rocket set off from a block speeds up sideways by a sixteenth or so and climbs 0.04 a tick faster; it
+// leaves sparks behind and goes when its life is over, or in the block it flies into. (With no stars there is no burst.)
+// (the burst is explodeRocket)
+void GameSession::tickRockets() {
+    for (LocalRocket& r : rockets_) {
+        if (r.dimension != dimension_) {
+            r.age = r.life + 1;
+            continue;
+        }
+        if (!r.shot) {
+            r.vx *= 1.15;
+            r.vz *= 1.15;
+            r.vy += 0.04;
+        }
+        r.xo = r.x;
+        r.yo = r.y;
+        r.zo = r.z;
+        r.x += r.vx;
+        r.y += r.vy;
+        r.z += r.vz;
+        ++r.age;
+        const int bx = static_cast<int>(std::floor(r.x)), by = static_cast<int>(std::floor(r.y)), bz = static_cast<int>(std::floor(r.z));
+        if (by >= kMinY && by < kMaxY && registry_->state(renderer_.level().block(bx, by, bz)).has(kStateFullCollision)) r.age = r.life + 1;
+        if (r.shot && mobSim_) {  // FireworkRocketEntity.onHitEntity: a shot rocket goes off on the body it meets
+            for (const Mob& m : mobSim_->mobs()) {
+                if (!m.dead() && m.box().intersects(Aabb{r.x - 0.125, r.y - 0.125, r.z - 0.125, r.x + 0.125, r.y + 0.125, r.z + 0.125})) r.age = r.life + 1;
+            }
+        }
+        if (r.age % 2 == 0) {
+            particles_.spawnNamed("end_rod", r.x, r.y, r.z, (static_cast<double>(randomFloat()) - 0.5) * 0.05, -r.vy * 0.5, (static_cast<double>(randomFloat()) - 0.5) * 0.05);
+        }
+    }
+    for (const LocalRocket& r : rockets_) {
+        if (r.age > r.life && r.dimension == dimension_) explodeRocket(r.stack, r.x, r.y, r.z);
+    }
+    std::erase_if(rockets_, [](const LocalRocket& r) { return r.age > r.life; });
+}
+
+// FireworkRocketEntity.explode and FireworkParticles.Starter: each star throws a shell of sparks in its colours with the sound of its
+// size, and what is within five blocks is hurt, five points and two more a star, less with distance.
+void GameSession::explodeRocket(const ItemStack& stack, double x, double y, double z) {
+    const std::vector<std::string_view> stars = compoundsOf(compoundField(componentValue(stack.components, "fireworks"), "explosions"));
+    if (stars.empty()) return;
+    const std::array<double, 3> at = {x, y, z};
+    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    const bool far = std::hypot(eye[0] - x, eye[1] - y, eye[2] - z) >= 16.0;
+    for (const std::string_view star : stars) {
+        const bool large = compoundField(star, "shape").find("large_ball") != std::string_view::npos;
+        std::vector<std::array<float, 3>> colours;
+        std::string_view list = compoundField(star, "colors");
+        if (const std::size_t semicolon = list.find(';'); semicolon != std::string_view::npos) list.remove_prefix(semicolon);
+        for (std::size_t i = 1; i < list.size(); ++i) {
+            const long value = std::strtol(std::string(list.substr(i)).c_str(), nullptr, 10);
+            colours.push_back({static_cast<float>((value >> 16) & 255) / 255.0f, static_cast<float>((value >> 8) & 255) / 255.0f, static_cast<float>(value & 255) / 255.0f});
+            const std::size_t comma = list.find(',', i);
+            if (comma == std::string_view::npos) break;
+            i = comma;
+        }
+        if (colours.empty()) colours.push_back({1.0f, 1.0f, 1.0f});
+        const int radius = large ? 4 : 2;
+        const double speed = large ? 0.5 : 0.25;
+        for (int i = -radius; i <= radius; ++i) {
+            for (int j = -radius; j <= radius; ++j) {
+                for (int k = -radius; k <= radius; ++k) {
+                    if (std::abs(i) != radius && std::abs(j) != radius && std::abs(k) != radius) continue;  // (the shell only)
+                    const double dx = j + (randomFloat() - randomFloat()) * 0.5, dy = i + (randomFloat() - randomFloat()) * 0.5, dz = k + (randomFloat() - randomFloat()) * 0.5;
+                    const double length = std::max(1.0e-6, std::sqrt(dx * dx + dy * dy + dz * dz) / speed + gaussian() * 0.05);
+                    const auto& colour = colours[static_cast<std::size_t>(randomFloat() * static_cast<float>(colours.size())) % colours.size()];
+                    particles_.spawn("firework", x, y, z, dx / length, dy / length, dz / length, 1, 0.0f, 0.0f, 2.4f + randomFloat() * 0.6f, 0.15f, colour, true);
+                }
+            }
+        }
+        std::string sound = large ? "entity.firework_rocket.large_blast" : "entity.firework_rocket.blast";
+        if (far) sound += "_far";
+        playWorldSound(sound, SoundSource::Ambient, 20.0f, 0.95f + randomFloat() * 0.1f, &at);
+        if (compoundField(star, "has_twinkle").starts_with("1") || compoundField(star, "has_twinkle") == "true") {
+            playWorldSound(far ? "entity.firework_rocket.twinkle_far" : "entity.firework_rocket.twinkle", SoundSource::Ambient, 20.0f, 0.9f + randomFloat() * 0.15f, &at);
+        }
+    }
+    const float damage = 5.0f + 2.0f * static_cast<float>(stars.size());
+    const auto scaled = [&](double distance) { return damage * static_cast<float>(std::sqrt((5.0 - distance) / 5.0)); };
+    if (const double d = std::hypot(player_.x - x, player_.y + 0.9 - y, player_.z - z); d < 5.0) hurt(scaled(d), false, false, DamageKind::Explosion, "fireworks");
+    if (mobSim_) {
+        for (Mob& m : mobSim_->mobs()) {
+            if (m.dead()) continue;
+            const Aabb box = m.box();
+            const double d = std::hypot((box.minX + box.maxX) * 0.5 - x, (box.minY + box.maxY) * 0.5 - y, (box.minZ + box.maxZ) * 0.5 - z);
+            if (d < 5.0) mobSim_->hurt(m.id, scaled(d), x, z, 0.4f, true);
+        }
+    }
 }
 
 // The thrown tridents of this computer (ThrownTrident): the flight, what they meet, and then either loyalty's return or the trident left
@@ -327,6 +512,36 @@ void GameSession::tickPlayerTridents() {
         t.yo = t.y;
         t.zo = t.z;
         ++t.age;
+        if (t.returning) {
+            // ThrownTrident.tick: through everything, towards the eye of the one who threw it, pulled harder the more loyalty it has.
+            const int loyalty = enchantmentLevel(t.stack, "minecraft:loyalty");
+            const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+            const double dx = eye[0] - t.x, dy = eye[1] - t.y, dz = eye[2] - t.z;
+            const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (length < 1.5 && !dead_) {
+                if (!t.free) {
+                    playWorldSound("entity.item.pickup", SoundSource::Players, 0.2f, (randomFloat() - randomFloat()) * 1.4f + 2.0f);
+                    inventory_.placeItemBack(std::move(t.stack), [this](const ItemStack& s) { dropFromPlayer(s); });
+                }
+                it = tridents_.erase(it);
+                continue;
+            }
+            if (dead_) {  // (nobody to come back to: it drops as the item it is)
+                if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
+                it = tridents_.erase(it);
+                continue;
+            }
+            const double pull = 0.05 * loyalty / std::max(length, 1.0e-6);
+            t.y += dy * 0.015 * loyalty;
+            t.vx = t.vx * 0.95 + dx * pull;
+            t.vy = t.vy * 0.95 + dy * pull;
+            t.vz = t.vz * 0.95 + dz * pull;
+            t.x += t.vx;
+            t.y += t.vy;
+            t.z += t.vz;
+            ++it;
+            continue;
+        }
         const int blockX = static_cast<int>(std::floor(t.x)), blockZ = static_cast<int>(std::floor(t.z));
         if (!world.isLoaded(blockX, blockZ)) {  // (a trident that flew into a chunk that is not there waits where it is)
             ++it;
@@ -390,14 +605,15 @@ void GameSession::tickPlayerTridents() {
             }
             const int loyalty = t.stack.enchantments.empty() ? 0 : enchantmentLevel(t.stack, "minecraft:loyalty");
             t.vx = t.vy = t.vz = 0.0;
-            if (loyalty > 0) {  // ThrownTrident's loyalty: the trident comes back to the hand it left (or to the inventory, if that is full)
+            if (loyalty > 0) {  // ThrownTrident's loyalty: it turns round and flies back
                 playWorldSound("item.trident.return", SoundSource::Players, 1.0f, 1.0f);
-                inventory_.placeItemBack(std::move(t.stack), [this](const ItemStack& s) { dropFromPlayer(s); });
-            } else {
-                // Without loyalty the trident lies where it stopped: it becomes the item it is (its wear and enchantments go with it),
-                // which is what the game's ThrownTrident is once it is picked up.
-                itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f);
+                t.returning = true;
+                ++it;
+                continue;
             }
+            // Without loyalty the trident lies where it stopped until it is picked up: as the item it is (its wear and enchantments go
+            // with it), which does not despawn.
+            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
             it = tridents_.erase(it);
             continue;
         }
@@ -409,7 +625,7 @@ void GameSession::tickPlayerTridents() {
         t.vz *= drag;
         t.vy = t.vy * drag - 0.05;
         if (t.age > 600) {  // (a throw that met nothing for half a minute: it lies where it is)
-            itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f);
+            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
             it = tridents_.erase(it);
             continue;
         }
@@ -420,8 +636,22 @@ void GameSession::tickPlayerTridents() {
 // The tridents in the air, drawn as the item they are (a ThrownTrident is the trident's own model turning as it flies; here it is the
 // item's plate, which is what the hand draws too).
 void GameSession::renderPlayerTridents(const std::array<double, 3>& camPos) {
-    if (remote_ || tridents_.empty()) return;
+    if (remote_ || (tridents_.empty() && rockets_.empty())) return;
     std::vector<ItemEntity> shown;
+    for (const LocalRocket& r : rockets_) {
+        if (r.dimension != dimension_) continue;
+        ItemEntity e;
+        e.stack = r.stack;
+        e.x = r.x;
+        e.y = r.y;
+        e.z = r.z;
+        e.xo = r.xo;
+        e.yo = r.yo;
+        e.zo = r.zo;
+        e.age = r.age;
+        e.pickupDelay = ItemEntity::kNeverPickUp;
+        shown.push_back(std::move(e));
+    }
     for (const LocalTrident& t : tridents_) {
         if (t.dimension != dimension_) continue;
         if (!renderer_.isChunkVisible(chunkOf(static_cast<int>(std::floor(t.x))), chunkOf(static_cast<int>(std::floor(t.z))))) continue;

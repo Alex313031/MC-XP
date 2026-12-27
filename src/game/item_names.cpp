@@ -1,5 +1,6 @@
 #include "falcon/game/item_names.hpp"
 
+#include "falcon/game/item_tooltip.hpp"
 #include "falcon/world/potions.hpp"
 
 #include <algorithm>
@@ -49,9 +50,16 @@ std::string itemDisplayName(const ItemStack& stack, const Language& language) {
         const PotionContents potion = potionOfStack(stack);
         if (!potion.isEmpty()) return language.get(potionNameKey(stack.type().name, potion.type));
     }
+    // TippedArrowItem.getName: "Arrow of Slowness", from the potion on the arrow.
+    if (stack.type().name == "tipped_arrow") {
+        const std::string potion = stack.potion.isEmpty() ? potionFromComponents(stack.components) : stack.potion.type;
+        if (!potion.empty()) return language.get(potionNameKey(stack.type().name, potion));
+    }
     if (!stack.variantName.empty()) return stack.variantName;
     // CompassItem.getName: a compass bound to a lodestone is named for the lodestone, not the compass.
     if (stack.lodestone.present) return language.get("item.minecraft.lodestone_compass");
+    // ItemStack.getHoverName: a written book is called by its title.
+    if (stack.book.written() && stack.type().name == "written_book") return stack.book.title;
     const ItemType& type = stack.type();
     return language.get(type.translationKey.empty() ? "item.minecraft." + type.name : type.translationKey);
 }
@@ -70,6 +78,7 @@ std::vector<TooltipLine> itemTooltipLines(const ItemStack& stack, const Language
     if (!stack.customName.empty()) name.styled = stack.customName;  // a custom name keeps the colour it was sent with
     lines.push_back(std::move(name));
     for (const TooltipLine& e : extra) lines.push_back(e);
+    appendComponentTooltip(lines, stack, language);
     if (!stack.enchantments.empty()) {  // ItemEnchantments.addToTooltip: in the game's own order, the curses in red
         std::vector<AppliedEnchantment> sorted = stack.enchantments;
         const auto orderOf = [enchantments](const AppliedEnchantment& e) { return enchantments != nullptr ? enchantments->find(e.id) : nullptr; };

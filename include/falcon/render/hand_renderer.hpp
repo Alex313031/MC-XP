@@ -58,6 +58,7 @@ struct HandFrame {
     std::array<double, 3> player{0.0, 0.0, 0.0};
     std::array<double, 3> spawn{0.0, 0.0, 0.0};
     int dimension = 0;
+    LodestoneTracker lastDeath;  // what a recovery compass points at
     // The picture of a filled map in the main and in the off hand (GameSession::mapTexture, the pixels the world has filled in):
     // a map is drawn as itself in the hand rather than as the flat parchment its item model is (ItemInHandRenderer.renderMap).
     // Null for a stack that is not a map, or a map nothing has been drawn on yet.

@@ -16,7 +16,8 @@
 namespace falcon {
 namespace features {
 
-// SimpleBlockFeature: one block where the provider says, if it may stand there (and on air or a replaceable block).
+// SimpleBlockFeature: one block where the provider says, if it may stand there. What is in the cell already does not matter (the data's own
+// placement filters see to that; a data pack turns stone into grass this way).
 bool placeSimpleBlock(Context& context, const nlohmann::json& config, int x, int y, int z) {
     const auto toPlace = config.find("to_place");
     if (toPlace == config.end()) return false;
@@ -30,7 +31,7 @@ bool placeSimpleBlock(Context& context, const nlohmann::json& config, int x, int
         std::fprintf(stderr, "[simple] %s at %d,%d,%d: here %s replaceable %d survives %d\n", context.registry.describe(state).c_str(), x, y, z,
                      context.registry.describe(context.world.get(x, y, z)).c_str(), replace ? 1 : 0, survives ? 1 : 0);
     }
-    if (!replace || !survives) return false;
+    if (!survives) return false;
     if (context.support.isDoublePlant(state)) {
         // SimpleBlockFeature + DoublePlantBlock.placeAt: the cell above must be air, or replaceable with the same fluid (tall
         // seagrass in water); then both halves go down together.

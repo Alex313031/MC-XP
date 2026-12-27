@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/structure_placement.hpp"
 
 #include <nlohmann/json.hpp>
@@ -60,7 +61,7 @@ bool structureRolls(const SpreadPlacement& placement, std::int64_t seed, int chu
 bool readSpreadPlacement(const std::string& dataRoot, const std::string& setName, SpreadPlacement& out) {
     std::string name = setName;
     if (name.rfind("minecraft:", 0) == 0) name = name.substr(10);
-    std::ifstream in(fs::path(dataRoot) / "data" / "minecraft" / "worldgen" / "structure_set" / (name + ".json"), std::ios::binary);
+    std::ifstream in(dataFile(fs::path(dataRoot) / "data", "worldgen/structure_set", name), std::ios::binary);
     if (!in) return false;
     json doc = json::parse(in, nullptr, false, true);
     if (doc.is_discarded() || !doc.is_object()) return false;

@@ -1484,7 +1484,6 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
 // EntityRenderer.renderNameTag: the name hangs half a block over the head, always the same size in the world (a quarter of a pixel... 0.025 of a block for every pixel of
 // the font), on a box of the background colour. It is not shown beyond 64 blocks or when the team hides it.
 void GameSession::drawNameTags(GuiGraphics& g, int guiWidth, int guiHeight, const Camera& cam) {
-    if (!remote_) return;
     const Matrix4f& m = renderer_.viewProjection();
     const auto project = [&](double wx, double wy, double wz, float& sx, float& sy, float& w) {
         const float x = static_cast<float>(wx - cam.x), y = static_cast<float>(wy - cam.y), z = static_cast<float>(wz - cam.z);
@@ -1495,31 +1494,42 @@ void GameSession::drawNameTags(GuiGraphics& g, int guiWidth, int guiHeight, cons
         sy = (1.0f - (cy / w * 0.5f + 0.5f)) * static_cast<float>(guiHeight);
         return true;
     };
-    const float t = static_cast<float>(partialTick_);
-    for (const auto& [id, p] : remote_->players()) {
-        if (!remote_->isPlayerEntity(p) || !remote_->nameTagVisible(p.id)) continue;
-        const double px = p.xo + (p.x - p.xo) * partialTick_, py = p.yo + (p.y - p.yo) * partialTick_, pz = p.zo + (p.z - p.zo) * partialTick_;
-        const double dx = px - cam.x, dy = py - cam.y, dz = pz - cam.z;
-        if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;
-        const StyledText name = remote_->decoratedName(p.id);
-        if (name.empty()) continue;
+    // A name, its feet's height above the ground at `top`, in the game's size: 0.025 of a block to a pixel of the font.
+    const auto draw = [&](double px, double top, double pz, const StyledText& name) {
         float sx, sy, w;
-        const double top = py + (p.sneaking ? 1.5 : 1.8) + 0.5;
-        if (!project(px, top, pz, sx, sy, w)) continue;
-        // How many GUI pixels one pixel of the font is: 0.025 of a block at this distance.
+        if (!project(px, top, pz, sx, sy, w)) return;
         const double yawRad = static_cast<double>(cam.look.yaw) * 0.017453292519943295;
         float rx, ry, rw;
-        if (!project(px - std::cos(yawRad) * 0.025, top, pz - std::sin(yawRad) * 0.025, rx, ry, rw)) continue;
+        if (!project(px - std::cos(yawRad) * 0.025, top, pz - std::sin(yawRad) * 0.025, rx, ry, rw)) return;
         const float scale = std::abs(rx - sx);
-        (void)t;
-        if (scale < 0.05f) continue;
+        if (scale < 0.05f) return;
         const int width = styledWidth(g, name);
         g.pushPose();
         g.pose().translate(sx, sy).scale(scale);
         g.fill(-width / 2 - 1, -1, width / 2 + 1, 9, 0x40000000u);
         drawStyled(g, name, static_cast<float>(-width / 2), 0.0f, 0xFFFFFF, false);
         g.popPose();
+    };
+    if (remote_) {
+        for (const auto& [id, p] : remote_->players()) {
+            if (!remote_->isPlayerEntity(p) || !remote_->nameTagVisible(p.id)) continue;
+            const double px = p.xo + (p.x - p.xo) * partialTick_, py = p.yo + (p.y - p.yo) * partialTick_, pz = p.zo + (p.z - p.zo) * partialTick_;
+            const double dx = px - cam.x, dy = py - cam.y, dz = pz - cam.z;
+            if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;
+            const StyledText name = remote_->decoratedName(p.id);
+            if (!name.empty()) draw(px, py + (p.sneaking ? 1.5 : 1.8) + 0.5, pz, name);
+        }
+        return;
     }
+    // A named mob of this world: its name shows while it is looked at (LivingEntityRenderer.shouldShowName).
+    if (!mobSim_) return;
+    const Matrix4f view = cameraView(cam);
+    const float* v = view.m.data();  // (the view matrix's third row is the way back from the eye)
+    const std::array<double, 3> look = {-v[2], -v[6], -v[10]};
+    const std::array<double, 3> eye = {cam.x, cam.y, cam.z};
+    const int id = mobSim_->pick(eye, look, 64.0);
+    const Mob* mob = id >= 0 ? mobSim_->find(id) : nullptr;
+    if (mob != nullptr && !mob->customName.empty()) draw(mob->x, mob->y + static_cast<double>(mob->height) + 0.5, mob->z, parseLegacyFormatting(mob->customName));
 }
 
 // PlayerTabOverlay.extractRenderState, shown while the player list key is held: the header, then the players (the first 80, in the order of the game's comparator) in columns of
@@ -1631,12 +1641,33 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     static const bool testScoreboard = std::getenv("FALCON_TEST_SCOREBOARD") != nullptr;  // (made-up lines, no server needed: a test aid, as FALCON_TEST_TAB)
     StyledText title;
     std::vector<std::pair<StyledText, long>> lines;
+    std::vector<std::optional<std::string>> written;  // what stands for a line's number, where /scoreboard says something else
     if (testScoreboard) {
         title.push_back(TextSpan{"Balance", 0xFFFFFF, true});
         static const char* const kOwners[] = {"Steve_the_Builder", "Alex", "xX_Miner_Xx", "Notch", "jeb_"};
         for (int i = 0; i < 5; ++i) lines.push_back({StyledText{TextSpan{kOwners[i]}}, 1200 - i * 173});
+    } else if (remote_ == nullptr) {  // this world's own /scoreboard
+        // Gui.renderScoreboardSidebar: the slot of the player's team colour, when something is shown there, else the plain sidebar.
+        std::string shown = sidebarObjective_;
+        if (const auto team = teams_.find(teamOf(services_.playerName)); team != teams_.end()) {
+            const auto slot = teamSidebars_.find(team->second.color);
+            if (slot != teamSidebars_.end() && !slot->second.empty()) shown = slot->second;
+        }
+        const auto found = objectives_.find(shown);
+        if (shown.empty() || found == objectives_.end()) return;
+        title.push_back(TextSpan{found->second.display});
+        std::vector<std::pair<std::string, int>> scores(found->second.scores.begin(), found->second.scores.end());
+        std::stable_sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        if (scores.size() > 15) scores.resize(15);
+        const Objective& objective = found->second;
+        for (const auto& [owner, value] : scores) {
+            const auto named = objective.names.find(owner);
+            lines.push_back({parseLegacyFormatting(named != objective.names.end() ? named->second : teamedName(owner)), value});
+            const auto own = objective.formats.find(owner);
+            written.push_back(own != objective.formats.end() ? std::optional<std::string>(own->second) : objective.format);
+        }
     } else {
-        if (remote_ == nullptr || remote_->sidebarObjective().empty()) return;
+        if (remote_->sidebarObjective().empty()) return;
         const auto found = remote_->objectives().find(remote_->sidebarObjective());
         if (found == remote_->objectives().end() || found->second.display.empty()) return;
         title = found->second.display;
@@ -1658,7 +1689,8 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     std::vector<int> numberWidth;
     int width = styledWidth(g, title);
     for (const auto& [name, value] : lines) {
-        numbers.push_back(std::to_string(value));
+        const std::size_t line = numbers.size();
+        numbers.push_back(line < written.size() && written[line] ? *written[line] : std::to_string(value));
         numberWidth.push_back(g.textWidth(numbers.back()));
         width = std::max(width, styledWidth(g, name) + 4 + numberWidth.back());
     }

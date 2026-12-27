@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/audio/sound_system.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/world/block_render.hpp"
@@ -123,8 +124,22 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
         }
     }
     const auto storage = storages_.take({x, y, z});
+    // JukeboxBlockEntity.preRemoveSideEffects: the song stops with the box.
+    if (storage && kind == StorageKind::Jukebox && !storage->items.item(0).isEmpty()) services_.sounds.stopWhere("music_disc." + storage->items.item(0).type().name.substr(11), "");
     if (openStoragePos_ && *openStoragePos_ == std::array<int, 3>{x, y, z}) containerCloseRequested_ = true;
     if (!storage) return;
+    // A shulker box does not spill: what it holds goes with the box (packBrokenShulkers, once the box's own drop is in the world).
+    if (kind == StorageKind::Shulker) {
+        std::vector<ItemStack> held;
+        bool any = false;
+        for (int i = 0; i < storage->items.size(); ++i) {
+            held.push_back(storage->items.item(i));
+            any = any || !held.back().isEmpty();
+        }
+        const Item box = itemRegistry().itemOfBlock(registry_->state(old).block);
+        if (any && box != Item::Air) brokenShulkers_.push_back({{x, y, z}, box, std::move(held)});
+        return;
+    }
     for (int i = 0; i < storage->items.size(); ++i) {
         ItemStack stack = storage->items.item(i);
         while (!stack.isEmpty()) {  // Containers.dropItemStack: in pieces of 10 to 30, spread over the cell
@@ -134,6 +149,25 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
                                 randomFloat() * 6.2831855f);
         }
     }
+}
+
+// ShulkerBoxBlock.playerWillDestroy and its loot table's copy_components: the box that dropped takes the contents with it. Where nothing
+// dropped one (a creative player breaking it), one is dropped here, as the game does for a box that is not empty.
+void GameSession::packBrokenShulkers() {
+    for (BrokenShulker& broken : brokenShulkers_) {
+        const auto [x, y, z] = broken.at;
+        ItemEntity* dropped = nullptr;
+        for (ItemEntity& e : itemEntities_.items()) {
+            if (e.stack.item == broken.box && e.stack.contents.empty() && e.age <= 1 && std::abs(e.x - (x + 0.5)) < 1.0 && std::abs(e.y - (y + 0.5)) < 1.0 &&
+                std::abs(e.z - (z + 0.5)) < 1.0) {
+                dropped = &e;
+                break;
+            }
+        }
+        if (dropped == nullptr) dropped = &itemEntities_.spawn(ItemStack(broken.box, 1), x + 0.5, y + 0.5, z + 0.5, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        dropped->stack.contents = std::move(broken.contents);
+    }
+    brokenShulkers_.clear();
 }
 
 // Player.giveExperiencePoints: the bar fills and the level rises, and the orb that was picked up is heard. This is the one place experience
@@ -332,6 +366,10 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Lectern:  // (a lectern's window is opened above too: its slot is the book and its page is the block's)
         case StorageKind::Crafter:  // (and the crafter's: its grid is the block's and its switches are the window's)
         case StorageKind::Spawner:  // (a spawner opens no window)
+        case StorageKind::ChiseledBookshelf:  // (books go in and out by hand: GameSession::useShelf)
+        case StorageKind::DecoratedPot:       // (and a pot's one stack: GameSession::usePot)
+        case StorageKind::Jukebox:            // (and a jukebox's disc: GameSession::useJukebox)
+        case StorageKind::Campfire:           // (and a campfire's food: GameSession::useCampfire)
             break;
         case StorageKind::None: break;
     }
@@ -341,6 +379,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
 // One game tick of every furnace whose chunk is loaded: fuel burns, food and ore cook, the block's flame follows; and the numbers a furnace window shows are brought up to date.
 void GameSession::tickContainers() {
     if (remote_) return;
+    packBrokenShulkers();
     // A villager's window follows the villager: a restock (twice a day) puts an offer that was used up back in stock, and the result slot has to
     // be there again for the next click, as the game's menu re-reads its offers every slot change.
     if (remoteMenuOpen_ && remoteMenu_ != nullptr && remoteMenu_->localMerchant()) refreshTradeSlots();
@@ -348,6 +387,10 @@ void GameSession::tickContainers() {
     const auto recipes = currentRecipeManager();
     std::vector<std::pair<std::array<int, 3>, bool>> flips;
     for (auto& [pos, storage] : storages_.all()) {
+        if (storage->kind == StorageKind::Campfire) {
+            if (renderer_.level().isLoaded(pos[0], pos[2])) tickCampfire(*storage, pos);
+            continue;
+        }
         if (!isFurnaceKind(storage->kind) && storage->kind != StorageKind::BrewingStand) continue;
         if (!renderer_.level().isLoaded(pos[0], pos[2])) continue;
         const std::string& type = registry_->type(renderer_.level().block(pos[0], pos[1], pos[2])).name;

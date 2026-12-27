@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace falcon {
 namespace projectiles {
@@ -110,6 +111,15 @@ inline constexpr float kThrowableHurt = 3.0f;
 // in water) — the numbers game_session_potions.cpp flies a bottle with.
 inline constexpr double kThrowableHalf = 0.125;
 inline constexpr double kThrowableGravity = 0.03;
+
+// FireworkRocketEntity's lifetime: ten ticks a unit of flight (one more than the fireworks component's flight_duration, which is 1
+// where the stack's components say nothing), and up to eleven more by chance.
+[[nodiscard]] inline int rocketFlightDuration(std::string_view components) {
+    const std::size_t at = components.find("flight_duration:");
+    if (at == std::string_view::npos || at + 16 >= components.size()) return 1;
+    const char digit = components[at + 16];
+    return digit >= '0' && digit <= '9' ? digit - '0' : 1;
+}
 
 }  // namespace projectiles
 }  // namespace falcon

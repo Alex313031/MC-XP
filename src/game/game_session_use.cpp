@@ -1,11 +1,14 @@
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
 
+#include "falcon/world/bundle.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/potions.hpp"
 #include "falcon/world/projectile_rules.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 // GameSession: using an item that takes time: the use starts with the click and ends when the key is let go, the hotbar slot is
 // changed or the time runs out (starting, updating and finishing the use of an item, with what each item can be used for). A meal is
@@ -22,12 +25,14 @@ namespace {
 // Item.getUseDuration and Item.getUseAnimation, for the items whose use is not a meal. A bow, a crossbow, a trident and a shield are
 // held for as long as the key is (projectiles::kLongUseTicks): what matters is the charge the use has gathered, which the hand pose and
 // the shot read from useTicksLeft_. Everything else that can be used takes its consumable's time (a meal, a potion, milk).
-enum class UseKind : std::uint8_t { None, Consume, Draw };
+enum class UseKind : std::uint8_t { None, Consume, Draw, Dump, Brush };
 
 UseKind useKindOf(const ItemType& type) {
     if (type.consumable) return UseKind::Consume;
     const std::string& name = type.name;
     if (name == "bow" || name == "crossbow" || name == "trident" || name == "shield") return UseKind::Draw;
+    if (name == "bundle" || name.ends_with("_bundle")) return UseKind::Dump;
+    if (name == "brush") return UseKind::Brush;
     return UseKind::None;
 }
 
@@ -51,7 +56,10 @@ void GameSession::startUsingItem(bool offhand) {
     if (kind == UseKind::None) return;
     // Player.disableShield: an axe has taken the shield out for five seconds, and it cannot be raised until they are over.
     if (type.name == "shield" && shieldDisabled_ > 0) return;
-    const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1) : projectiles::kLongUseTicks;
+    if (coolingDown(type.name)) return;  // (MultiPlayerGameMode.useItem answers PASS for an item that is cooling down)
+    const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1)
+                      : kind == UseKind::Dump || kind == UseKind::Brush ? 200  // (BundleItem and BrushItem.getUseDuration)
+                                               : projectiles::kLongUseTicks;
     usedSlot_ = offhand ? Inventory::kOffhand : inventory_.selected;
     usedOffhand_ = offhand;
     useTicksLeft_ = useDuration_ = ticks;
@@ -154,6 +162,22 @@ void GameSession::tickUsingItem() {
         stopUsingItem();
         return;
     }
+    if (useKindOf(type) == UseKind::Brush) {
+        tickBrush(held);
+        return;
+    }
+    // BundleItem.onUseTick: a stack at once, then after half a second one every other tick.
+    if (useKindOf(type) == UseKind::Dump) {
+        const int used = useDuration_ - useTicksLeft_;
+        if (!remote_ && (used == 0 || (used >= 10 && used % 2 == 0))) {
+            if (const ItemStack out = bundle::takeOne(held); !out.isEmpty()) {
+                dropFromPlayer(out);
+                playWorldSound("item.bundle.drop_contents", SoundSource::Players, 0.8f, 0.8f + randomFloat() * 0.4f);
+            }
+        }
+        if (--useTicksLeft_ <= 0 || held.contents.empty()) stopUsingItem();
+        return;
+    }
     if (type.consumable) {
         const int consumeTicks = static_cast<int>(type.consumeSeconds * 20.0f);
         const int elapsed = consumeTicks - useTicksLeft_;
@@ -192,6 +216,27 @@ void GameSession::completeUsingItem() {
         playWorldSound("entity.player.burp", SoundSource::Players, 0.5f, 0.9f + randomFloat() * 0.1f);
     }
     consumeEffectsOf(type);
+    // OminousBottleAmplifier.onConsume: Bad Omen for an hour and forty minutes, as strong as the bottle says.
+    if (type.name == "ominous_bottle") {
+        const std::string amplifier(componentValue(before.components, "ominous_bottle_amplifier"));
+        addEffect("bad_omen", 120000, static_cast<int>(std::clamp(std::strtol(amplifier.c_str(), nullptr, 10), 0L, 4L)), true);
+    }
+    // SuspiciousStewEffects.onConsume: what the flower in the pot put in it.
+    for (const std::string_view effect : compoundsOf(componentValue(before.components, "suspicious_stew_effects"))) {
+        std::string_view id = compoundField(effect, "id");
+        if (id.size() >= 2 && id.front() == '"') id = id.substr(1, id.size() - 2);
+        if (id.starts_with("minecraft:")) id.remove_prefix(10);
+        const std::string_view length = compoundField(effect, "duration");
+        const int ticks = length.empty() ? 160 : static_cast<int>(std::strtol(std::string(length).c_str(), nullptr, 10));
+        if (!id.empty() && ticks > 0) addEffect(std::string(id), ticks, 0, true);
+    }
+    // The other two on_consume_effects a drink has: milk is clear_all_effects, honey is remove_effects of poison.
+    if (type.name == "milk_bucket") {
+        while (!effects_.empty()) removeEffect(std::string(effects_.front().id));  // (a copy: the entry goes away)
+    } else if (type.name == "honey_bottle") {
+        removeEffect("poison");
+    }
+    if (type.name == "chorus_fruit") startCooldown(type.name, 20);  // (its use_cooldown component: one second)
     // A potion carries its effects in the bottle rather than in the item's data (the potion_contents component): PotionContents.forEachEffect,
     // which is what a sip of a brewed potion applies — whatever its kind (a mundane one does nothing, it has no effects).
     const PotionContents potion = potionOfStack(before);
@@ -232,6 +277,17 @@ void GameSession::useCompassOnLodestone(ItemStack& stack, int x, int y, int z) {
     bound.lodestone = tracker;
     stack.shrink(1);
     inventory_.placeItemBack(std::move(bound), [this](const ItemStack& s) { dropFromPlayer(s); });
+}
+
+void GameSession::startCooldown(const std::string& item, int ticks) {
+    if (ticks > 0) cooldowns_[item] = {ticks, ticks};
+}
+
+float GameSession::cooldownFraction(const ItemStack& stack) const {
+    if (stack.isEmpty() || cooldowns_.empty()) return 0.0f;
+    const auto it = cooldowns_.find(stack.type().name);
+    if (it == cooldowns_.end()) return 0.0f;
+    return std::clamp((static_cast<float>(it->second.left) - static_cast<float>(partialTick_)) / static_cast<float>(it->second.total), 0.0f, 1.0f);
 }
 
 bool GameSession::teleportLikeChorusFruit() {

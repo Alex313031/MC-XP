@@ -40,14 +40,15 @@ void Player::collectColliders(const Aabb& box, std::vector<Collider>& out) const
     forEachCollider<Collider>(
         *level_, box,
         [&](const Collider& c) {
-            out.push_back(c);
+            const bool scaffold = (traitsOf(blockRegistry(), blockAt(c.x, c.y, c.z)) & kScaffolding) != 0;
+            if (!scaffold || (!keys_.shift && y >= c.y + 1.0 - 1.0E-5)) out.push_back(c);
             return false;
         },
-        powderSnowBoots ? &powderSnowWalkableShape : nullptr);
+        powderSnowBoots ? &powderSnowWalkableShape : &walkShape);
 }
 
 bool Player::noCollision(const Aabb& box) const {
-    return !forEachCollider<Collider>(*level_, box, [](const Collider&) { return true; });
+    return !forEachCollider<Collider>(*level_, box, [](const Collider&) { return true; }, &throughScaffoldingShape);
 }
 
 bool Player::collides(const Level& level, double px, double py, double pz) {
@@ -326,7 +327,13 @@ void Player::checkFallDamage(double movedY, Block landedOn) {
         double distance = fallDistance;
         float multiplier = 1.0f;
         bool hurts = true;
-        if ((t & kPowderSnow) != 0) {
+        // PointedDripstoneBlock.fallOn: a tip that points up counts two and a half blocks more, and twice over.
+        lastFallStalagmite = registry.type(landedOn).name == "pointed_dripstone" && registry.get(landedOn, "tip_direction") == "up" &&
+                             registry.get(landedOn, "thickness") == "tip";
+        if (lastFallStalagmite) {
+            distance = fallDistance + 2.5;
+            multiplier = 2.0f;
+        } else if ((t & kPowderSnow) != 0) {
             hurts = false;
         } else if ((t & (kHay | kHoney)) != 0) {
             multiplier = 0.2f;
@@ -397,6 +404,31 @@ void Player::applyEffectsFromBlocks() {
                 } else if ((t & kPowderSnow) != 0 && (traitsOf(registry, here) & kPowderSnow) != 0) {
                     resetFallDistance();
                     stuck_ = {0.8999999761581421, 1.5, 0.8999999761581421};
+                }
+                if ((t & kBubbleColumn) != 0) {
+                    // Entity.onInsideBubbleColumn / onAboveBubbleColumn: soul sand pushes up, magma (drag) pulls down, harder at the surface.
+                    const bool drag = registry.get(blockAt(bx, by, bz), "drag") == "true";
+                    if (registry.isAir(blockAt(bx, by + 1, bz))) {
+                        vy = drag ? std::max(-0.9, vy - 0.03) : std::min(1.8, vy + 0.1);
+                    } else {
+                        vy = drag ? std::max(-0.3, vy - 0.03) : std::min(0.7, vy + 0.06);
+                        resetFallDistance();
+                    }
+                }
+                if ((t & kHoney) != 0 && !onGround && y <= static_cast<double>(by) + 0.9375 - 1.0E-7) {
+                    // HoneyBlock.isSlidingDown / doSlideMovement: against the side of honey, a fall is slowed to a crawl and forgotten.
+                    const double fell = vy / 0.9800000190734863 + 0.08;
+                    const double edge = 0.4375 + kWidth / 2.0;
+                    if (fell < -0.08 && (std::abs(bx + 0.5 - x) + 1.0E-7 > edge || std::abs(bz + 0.5 - z) + 1.0E-7 > edge)) {
+                        const double slid = (-0.05 - 0.08) * 0.9800000190734863;
+                        if (fell < -0.13) {
+                            const double kept = -0.05 / fell;
+                            vx *= kept;
+                            vz *= kept;
+                        }
+                        vy = slid;
+                        resetFallDistance();
+                    }
                 }
             }
         }

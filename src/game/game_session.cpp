@@ -14,6 +14,7 @@
 #include "falcon/world/light.hpp"
 #include "falcon/world/collision_shapes.hpp"
 #include "falcon/world/recipes.hpp"
+#include "falcon/world/analog_output.hpp"
 #include "falcon/world/water_fog.hpp"
 #include "falcon/worldgen/underground.hpp"
 
@@ -73,7 +74,10 @@ struct HeldSends {
 
 
 // The block registry, read from the game's data on first use and then shared by every world this run opens.
+std::mutex gDataCacheMutex;  // (the cache files of the game's tables are written by one thread at a time)
+
 std::shared_ptr<const BlockRegistry> loadRegistry(const ScreenServices& services, const ResourceManager& resources) {
+    const std::lock_guard<std::mutex> lock(gDataCacheMutex);
     std::shared_ptr<const BlockRegistry> registry = currentBlockRegistry();
     const bool firstLoad = !registry || !registry->isFromGameData();  // (the mods' blocks are added to the game's once)
     if (firstLoad) {
@@ -202,6 +206,7 @@ std::shared_ptr<const worldgen::OverworldGenerator> makeOverworld(const std::fil
         falcon::log::line("world preset %s unreadable (%s): using the simple terrain\n", preset, error.c_str());
         return nullptr;
     }
+    options.dataPacks = dataDir.parent_path().filename() == "datapacks";  // (the merged tree of worldDataRoot)
     std::unique_ptr<worldgen::OverworldGenerator> generator = worldgen::OverworldGenerator::create(dataDir, registry, info.seed, error, options);
     if (!generator) {
         falcon::log::line("the world generator could not start (%s): using the simple terrain\n", error.c_str());
@@ -223,7 +228,29 @@ std::filesystem::path worldDataRoot(const ScreenServices& services, const Resour
     if (info.remote) return resources.dataRoot();
     const std::filesystem::path worldDir = services.gameDir / "saves" / pathFromUtf8(info.folder);
     const std::vector<DataPack> available = findDataPacks(services.gameDir, worldDir);
-    return dataRootWithPacks(resources.dataRoot(), enabledDataPacks(available, info.dataPacks), services.gameDir / "falcon_cache");
+    // As the game does when it opens a world: a pack that has turned up in the world's own folder, and was not turned off, is on.
+    std::vector<std::string> enabled = info.dataPacks;
+    for (const DataPack& pack : available) {
+        const auto listed = [&pack](const std::vector<std::string>& ids) { return std::find(ids.begin(), ids.end(), pack.id) != ids.end(); };
+        if (!pack.builtin && pack.path.parent_path() == worldDir / "datapacks" && !listed(enabled) && !listed(info.disabledDataPacks)) enabled.push_back(pack.id);
+    }
+    return dataRootWithPacks(resources.dataRoot(), enabledDataPacks(available, enabled), services.gameDir / "falcon_cache");
+}
+
+void preloadWorldData(const std::filesystem::path& dataRoot, const std::filesystem::path& cacheDir) {
+    try {
+        {   // the first time on a PC (or after new game data) these are built from the game's JSON, which takes seconds
+            const std::lock_guard<std::mutex> lock(gDataCacheMutex);
+            std::string error;
+            if (const auto registry = BlockRegistry::loadFromGameData(dataRoot, cacheDir, error)) {
+                static_cast<void>(CollisionShapes::loadFromGameData(dataRoot, cacheDir, *registry, error));
+                static_cast<void>(BlockOutlines::loadFromGameData(dataRoot, cacheDir, *registry, error));
+            }
+        }
+        worldgen::preloadGeneratorData(dataRoot);
+    } catch (const std::exception& e) {  // (nothing is lost: opening a world reads the same files and says what is wrong)
+        falcon::log::line("reading ahead: %s\n", e.what());
+    }
 }
 
 GameSession::GameSession(ScreenServices& services, const ResourceManager& resources, Window& window, const LevelInfo& info)
@@ -239,7 +266,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       overworld_(makeOverworld(dataRoot_, *registry_, info)),
       // The pool holds every core the Highest FPS Test may activate; setActiveWorkers() decides how many
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
-      renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_) {
+      renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_, dataRoot_) {
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
     // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
     // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.
@@ -331,6 +358,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const std::array<double, 3> at = {x, y, z};
                     playWorldSound(event, SoundSource::Blocks, volume, pitch, &at);
                 };
+                // (a bang that is not primed TNT follows the mobs' rule: creepers and fireballs are what they are here)
+                host.explosionDecay = [this](bool tnt) { return gameRuleOn(tnt ? "tnt_explosion_drop_decay" : "mob_explosion_drop_decay"); };
                 host.drops = [this](Block b) {
                     if (!gameRuleOn("block_drops")) return std::vector<ItemStack>{};
                     std::mt19937 random(rng_());
@@ -349,6 +378,19 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 // What falls on a cell: the rain or the snow, or nothing (where the sky over it is closed, or the biome has no precipitation).
                 host.precipitation = [this](int x, int y, int z) {
                     return rainsAt(x, y, z) ? precipitationAt(x, y, z) : weather::Precipitation::None;
+                };
+                host.coldAt = [this](int x, int y, int z) { return precipitationAt(x, y, z) == weather::Precipitation::Snow; };
+                host.beforeDawn = [this] {
+                    const long long hour = dayTime_ % 24000;
+                    return hour >= 21600 && hour < 22550;
+                };
+                host.nightTime = [this] {
+                    const long long hour = dayTime_ % 24000;
+                    return dimension_ == 0 && hour >= 12600 && hour < 23401;
+                };
+                host.hatchBaby = [this](const char* species, double x, double y, double z) {
+                    if (!mobSim_) return;
+                    if (const Mob* mob = mobSim_->spawn(species, x, y, z, true)) mobSim_->setAge(mob->id, -24000);
                 };
                 host.pushPlayer = [this](double dx, double dy, double dz) {
                     player_.vx += dx;
@@ -416,9 +458,26 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 redstone.analogSignal = [this](int x, int y, int z) {
                     const Block block = renderer_.level().block(x, y, z);
                     const BlockStorage* storage = storages_.find({x, y, z});
+                    if (const int own = stateAnalogSignal(*registry_, block); own >= 0) return own;
                     // CopperBulbBlock.getAnalogOutputSignal: fifteen while the bulb is lit, and it has no block entity of its own.
                     if (registry_->type(block).name.find("copper_bulb") != std::string::npos) return registry_->get(block, "lit") == "true" ? 15 : 0;
-                    if (storage == nullptr) return 0;
+                    if (storage == nullptr || storage->kind == StorageKind::EnderChest || storage->kind == StorageKind::Beacon || storage->kind == StorageKind::Spawner) return -1;
+                    // JukeboxSong's comparator_output: each disc has a number of its own.
+                    if (storage->kind == StorageKind::Jukebox) {
+                        const ItemStack& disc = const_cast<SimpleContainer&>(storage->items).item(0);
+                        if (disc.isEmpty()) return 0;
+                        static constexpr std::pair<const char*, int> kDiscs[] = {{"13", 1},       {"cat", 2},        {"blocks", 3}, {"chirp", 4},      {"far", 5},      {"mall", 6},
+                                                                                 {"mellohi", 7},  {"stal", 8},       {"strad", 9},  {"ward", 10},      {"11", 11},      {"creator_music_box", 11},
+                                                                                 {"wait", 12},    {"creator", 12},   {"pigstep", 13}, {"precipice", 13}, {"otherside", 14}, {"relic", 14},
+                                                                                 {"5", 15}};
+                        const std::string song = disc.type().name.substr(11);
+                        for (const auto& [name, signal] : kDiscs) {
+                            if (song == name) return signal;
+                        }
+                        return 15;
+                    }
+                    // ChiseledBookShelfBlock.getAnalogOutputSignal: the place last touched, counted from one.
+                    if (storage->kind == StorageKind::ChiseledBookshelf) return std::clamp(storage->lastShelfSlot + 1, 0, 15);
                     // (the items of a storage are only reachable through SimpleContainer's non-const item(): nothing is written here)
                     SimpleContainer& items = const_cast<SimpleContainer&>(storage->items);
                     if (registry_->type(block).name == "lectern" || storage->kind == StorageKind::Lectern) {
@@ -431,6 +490,14 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     if (slots <= 0) return 0;
                     float fill = 0.0f;
                     int holding = 0;
+                    // CrafterBlockEntity.getRedstoneSignal: not a fill, but one for every slot that holds something or is switched off.
+                    if (storage->kind == StorageKind::Crafter) {
+                        int taken = 0;
+                        for (int i = 0; i < slots; ++i) {
+                            if (!items.item(i).isEmpty() || !crafterSlotEnabled(storage->crafter, i)) ++taken;
+                        }
+                        return taken;
+                    }
                     for (int i = 0; i < slots; ++i) {
                         const ItemStack& stack = items.item(i);
                         if (stack.isEmpty()) continue;
@@ -528,12 +595,22 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.explode = [this](double x, double y, double z, float power) {
                 if (physics_) physics_->explode(x, y, z, power);
             };
+            mobHost.arrowEffects = [this](const std::vector<MobEffectSpec>& effects) {
+                if (blockingWithShield()) return;  // (an arrow the shield turned gives nothing)
+                for (const MobEffectSpec& spec : effects) addEffect(spec.id, spec.duration, spec.amplifier, spec.showIcon);
+            };
             // TargetBlock.onProjectileHit: an arrow (or a fireball) of the world's own came to a block, and a target block among them answers
             // it with the signal its twenty (an arrow) or eight ticks hold.
-            mobHost.projectileHitBlock = [this](int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow) {
+            mobHost.projectileHitBlock = [this](int x, int y, int z, int face, double hitX, double hitY, double hitZ, bool arrow, bool burning) {
+                if (physics_) physics_->projectileHit(x, y, z, face, hitY, burning);
                 if (redstone_ && registry_ && registry_->type(renderer_.level().block(x, y, z)).name == "target") {
                     redstone_->projectileHit(x, y, z, hitX, hitY, hitZ, face, arrow);
                 }
+            };
+            mobHost.lightFire = [this](int x, int y, int z) {
+                if (physics_ == nullptr || !registry_) return;
+                const Block fire = physics_->fireStateAt(x, y, z);
+                if (!registry_->isAir(fire)) setBlock(x, y, z, fire);
             };
             mobHost.dropItem = [this](ItemStack stack, double x, double y, double z) {
                 if (!gameRuleOn("mob_drops")) return;
@@ -564,6 +641,11 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
             mobHost.addExperience = [this](int points, double x, double y, double z) { awardExperienceOrbs(points, x, y, z); };
             mobHost.particle = [this](const char* name, double x, double y, double z, double vx, double vy, double vz) { particles_.spawnNamed(name, x, y, z, vx, vy, vz); };
             mobHost.burnPlayer = [this](int ticks) { burnTicks_ = std::max(burnTicks_, ticks); };
+            mobHost.barter = [this](double x, double y, double z) {  // (data/minecraft/loot_table/gameplay/piglin_bartering)
+                if (!loot_) return;
+                for (ItemStack& stack : loot_->roll("gameplay/piglin_bartering", rng_)) itemEntities_.spawn(std::move(stack), x, y, z, static_cast<double>(randomFloat()) * 0.2 - 0.1, 0.2, static_cast<double>(randomFloat()) * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
+            };
+            mobHost.effectPlayer = [this](const char* effect, int ticks, int amplifier) { addEffect(effect, ticks, amplifier); };
             mobHost.surfaceY = [this](int x, int z) { return renderer_.surfaceHeight(x, z); };
             mobHost.light = [this](int x, int y, int z, int& sky, int& block) { renderer_.lightAt(x, y, z, sky, block); };
             mobHost.setBlock = [this](int x, int y, int z, Block b) { return setBlock(x, y, z, b); };  // (a shorn sheep eats the grass under it)
@@ -606,6 +688,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
     player_.flying = player_.spectator;
     // The world's own save: what the player changed comes back as the chunks are made, and the player stands where they left off.
     savePath_ = services.gameDir / "saves" / info.folder / "falcon_save.dat";
+    chat_.useHistoryFile(services.gameDir / "command_history.txt");
     // The LOD columns made for this world (the "Real Terrain Distance" fill) are kept beside the save, so a place is
     // generated once: `<world>/lod`. Reading is always allowed; writing follows the save switch (see setSavingEnabled).
     renderer_.setLodStore(savePath_.parent_path());
@@ -650,6 +733,7 @@ void GameSession::loadSave() {
         gameRules_[rule] = value;
         applyGameRule(rule, value);
     }
+    loadCommandData();
     WorldSave saved;
     std::string error;
     finishSaving();
@@ -678,6 +762,7 @@ void GameSession::loadSave() {
         }
         inventory_.setSelected(p.selectedSlot);
         for (const SavedEffect& e : p.effects) addEffect(e.id, e.duration, e.amplifier, e.showIcon, e.ambient);  // (the effects that were running come back)
+        lastDeath_ = p.lastDeath;
         if (p.hasEnchantmentSeed) enchantmentSeed_ = p.enchantmentSeed;  // (the table's offers carry on from where they were)
     }
     for (const ItemEntity& e : saved.items) itemEntities_.items().push_back(e);
@@ -745,6 +830,7 @@ void GameSession::save(bool inBackground) {
     p.level = vitals_.level;
     p.progress = vitals_.progress;
     p.selectedSlot = inventory_.selected;
+    p.lastDeath = lastDeath_;
     p.gameType = info_.gameType;
     p.enchantmentSeed = enchantmentSeed_;
     p.hasEnchantmentSeed = true;
@@ -765,6 +851,7 @@ void GameSession::save(bool inBackground) {
         if (!enderChest_.item(slot).isEmpty()) out.enderChest.emplace_back(slot, enderChest_.item(slot));
     }
     out.gameRules = gameRules_;
+    saveCommandData();
     out.difficulty = difficulty_;
     out.stats = stats_;
     out.advancements.assign(advancements_.begin(), advancements_.end());
@@ -853,7 +940,8 @@ IrisFrame GameSession::irisFrame(int framebufferWidth, int framebufferHeight, fl
     frame.projection = falcon::perspective(cam.fov, static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight)), 0.05f, renderer_.farPlane());
     frame.camera = {static_cast<float>(cam.x), static_cast<float>(cam.y), static_cast<float>(cam.z)};
     frame.nearPlane = 0.05f;
-    frame.farPlane = static_cast<float>(renderDistance() * 16);  // (Iris's `far` is the render distance in blocks: packs put their fog by it)
+    // (Iris's `far` is the render distance in blocks: packs put their fog by it. With the LODs in the pack's picture it is theirs, or the fog would hide them.)
+    frame.farPlane = std::max(static_cast<float>(renderDistance() * 16), renderer_.packLodBlocks());
     frame.time = seconds;
     frame.frameTime = 1.0f / 60.0f;
     frame.frameCounter = frameCounter;
@@ -999,6 +1087,16 @@ PlayerInput GameSession::sampleInput() const {
     return input;
 }
 
+// The drops of a block that fell off what held it (a torch, a flower, the other half of a door). No tool did it, and in creative the other half of something
+// two blocks big gives nothing (DoublePlantBlock / BedBlock.playerWillDestroy). Snow's loot wants an entity to have dug it, so it gives nothing either.
+void GameSession::dropUnsupported(Block gone, int x, int y, int z) {
+    if (!loot_ || !gameRuleOn("block_drops") || registry_->type(gone).name == "snow") return;
+    if (creative() && (!registry_->get(gone, "half").empty() || !registry_->get(gone, "part").empty())) return;
+    for (const ItemStack& stack : loot_->drops(gone, ItemStack(), rng_, 0.0f)) {
+        itemEntities_.spawn(stack, x + 0.5, y + 0.25, z + 0.5, randomFloat() * 0.2 - 0.1, 0.2, randomFloat() * 0.2 - 0.1, 10, randomFloat() * 6.2831855f);
+    }
+}
+
 bool GameSession::setBlock(int x, int y, int z, Block block) {
     const Block old = renderer_.level().block(x, y, z);
     if (!renderer_.setBlock(x, y, z, block)) return false;
@@ -1013,9 +1111,18 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
     // physics and redstone cascades for each of its nine blocks, which made the first End portal fill stall the game.
     if (portalEdit_) return true;
     storageBlockReplaced(old, block, x, y, z);  // (a chest that goes spills what it held)  // on a server what happens to the neighbours is the server's to say (it sends the changes)
+    if (isBlockNamed(block, "hopper") && !isBlockNamed(old, "hopper")) storages_.ensure({x, y, z}, StorageKind::Hopper);  // (it works from the moment it is down)
     if (isBlockNamed(block, "spawner") && !isBlockNamed(old, "spawner")) {
         BlockStorage& storage = storages_.ensure({x, y, z}, StorageKind::Spawner);
         if (storage.spawner.mob.empty()) storage.spawner.mob = defaultSpawnerMob(x, y, z);
+    }
+    // WetSpongeBlock.onPlace: in the Nether it dries at once.
+    if (dimension_ == 1 && isBlockNamed(block, "wet_sponge")) {
+        if (const auto dry = registry_->find("sponge")) {
+            const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
+            playWorldSound("block.fire.extinguish", SoundSource::Blocks, 1.0f, (1.0f + randomFloat() * 0.2f) * 0.7f, &at);
+            return setBlock(x, y, z, *dry);
+        }
     }
     fluids_.blockChanged(renderer_.level(), x, y, z);  // water next to it looks round again (flows into a hole, or loses its source)
     lavaFluids_.blockChanged(renderer_.level(), x, y, z);
@@ -1033,7 +1140,8 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
         const BlockSupport::LightReader light = [this](int lx, int ly, int lz) { return rawBrightnessAt(lx, ly, lz); };
         // The block that was just put down follows its neighbours as well: a bar placed against stone meets it, and one placed in a run
         // joins the bars beside it. The loop below only looks at the blocks AROUND a change.
-        if (support_ && !registry_->isAir(block)) {
+        // (Not a half of something two high: a door takes after its other half, which has yet to hear of this one.)
+        if (support_ && !registry_->isAir(block) && !support_->isDoubleHalf(block)) {
             const Block placed = support_->afterNeighborChange(block, x, y, z, at, &light);
             if (placed != block) renderer_.setBlock(x, y, z, placed);
         }
@@ -1048,7 +1156,13 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
                 const Block neighbour = at(nx, ny, nz);
                 Block now = support_ ? support_->afterNeighborChange(neighbour, nx, ny, nz, at, &light) : neighbour;
                 if (physics_ && now == neighbour) now = physics_->afterNeighborChange(neighbour, nx, ny, nz, at);  // (a block over a hole falls, fire follows what burns)
+                // Level.destroyBlock: a waterlogged plant that cannot stay leaves its water, and what it was drops.
+                const bool destroyed = now != neighbour && registry_->isAir(now);
+                if (destroyed && registry_->state(neighbour).has(kStateWater)) {
+                    if (const auto water = registry_->find("water")) now = *water;
+                }
                 if (now != neighbour && renderer_.setBlock(nx, ny, nz, now)) {
+                    if (destroyed) dropUnsupported(neighbour, nx, ny, nz);
                     fluids_.blockChanged(renderer_.level(), nx, ny, nz);
                     lavaFluids_.blockChanged(renderer_.level(), nx, ny, nz);
                     pending.push_back({nx, ny, nz});
@@ -1208,7 +1322,6 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     renderer_.setGpuTiming(showDebug_ || benchmark_.running || gpuLog);
     renderer_.setSmoothLighting(services_.options.ambientOcclusion);
     renderer_.setCutoutLeaves(services_.options.cutoutLeaves);
-    renderer_.setMergeVariants(services_.options.mergeVariants);
     // (at the render distance there is nothing to limit: the chunks just past it, the corners of the view, keep their plants)
     renderer_.setPlantDistance(services_.options.limitPlantDistance && services_.options.plantDistance < renderDistance() ? services_.options.plantDistance : 0);
     renderer_.setGraphicsApi(services_.graphicsApi);  // (which shader variants exist: the Vulkan twins are precompiled)
@@ -1412,7 +1525,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     tickOverlays(frameSeconds);  // the big text and the action bar go on while a menu is open (Gui.tick), so they are not stopped with the world
     if (playerAgeTicks_ - lastSaveTicks_ >= 6000.0) {  // every five minutes of play, as the game does
         lastSaveTicks_ = playerAgeTicks_;
-        save(true);
+        if (!autosaveOff_) save(true);
     }
 }
 
@@ -1692,7 +1805,7 @@ void GameSession::chatInput(const std::string& text) {
     if (text[0] == '/') {
         runCommand(text.substr(1));
     } else {
-        addChatMessage("<" + services_.playerName + "> " + text);
+        addChatMessage("<" + teamedName(services_.playerName) + "> " + text);
     }
 }
 

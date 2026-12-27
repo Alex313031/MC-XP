@@ -1,4 +1,6 @@
 #include "window.hpp"
+#include "../dpi.hpp"
+#include "xp.hpp"
 
 #include "../util.hpp"
 #include "native_ui.hpp"
@@ -31,6 +33,14 @@ std::filesystem::path unpack(Blob zip, const std::filesystem::path& bin, const s
     std::filesystem::create_directories(bin, ec);
     if (!writeFileAtomic(file, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()))) return {};
     return file;
+}
+
+// A file carried in the exe.
+Blob carried(const wchar_t* name) {
+    const HRSRC found = FindResourceW(nullptr, name, MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    const HGLOBAL loaded = found != nullptr ? LoadResource(nullptr, found) : nullptr;
+    if (loaded == nullptr) return {};
+    return Blob{static_cast<const unsigned char*>(LockResource(loaded)), SizeofResource(nullptr, found)};
 }
 
 double seconds() {
@@ -85,7 +95,7 @@ struct Window::Impl {
         SendMessageW(tip, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&info));
     }
 
-    float scale() const { return static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f; }
+    float scale() const { return static_cast<float>(dpiOfWindow(hwnd)) / 96.0f; }
 
     bool surface() {
         RECT rc{};
@@ -118,8 +128,18 @@ Window::~Window() {
 
 std::unique_ptr<Window> Window::create(HWND hwnd, Blob skia, Blob harfbuzz, const std::filesystem::path& bin, const std::string& startPage,
                                        std::function<std::string(const std::string&)> send, bool frozen) {
-    const std::filesystem::path skiaDll = unpack(skia, bin, "libSkiaSharp"), harfbuzzDll = unpack(harfbuzz, bin, "libHarfBuzzSharp");
-    if (skiaDll.empty() || harfbuzzDll.empty() || !sk::load(skiaDll, harfbuzzDll)) return nullptr;
+    sk::legacy = sizeof(void*) == 4 || xp::wanted();  // (32-bit carries only the old library)
+    std::filesystem::path skiaDll = unpack(sk::legacy ? carried(L"FALCON_SKIA_XP") : skia, bin, sk::legacy ? "libSkiaSharp-old" : "libSkiaSharp");
+    std::filesystem::path harfbuzzDll = unpack(harfbuzz, bin, "libHarfBuzzSharp");
+    if (skiaDll.empty() || harfbuzzDll.empty()) return nullptr;
+    if (sk::legacy) {
+        const Blob standIn = carried(L"FALCON_XPSHIM");
+        if (standIn.empty() || !xp::loadStandIn(standIn.data, standIn.size, bin)) return nullptr;
+        skiaDll = xp::redirected(skiaDll);
+        harfbuzzDll = xp::redirected(harfbuzzDll);
+        if (skiaDll.empty() || harfbuzzDll.empty()) return nullptr;
+    }
+    if (!sk::load(skiaDll, harfbuzzDll)) return nullptr;
     auto impl = std::make_unique<Impl>();
     impl->hwnd = hwnd;
     impl->frozen = frozen;
@@ -298,9 +318,6 @@ bool Window::capture(const std::filesystem::path& file) {
     std::string png;
     const auto append = [](void* out, void* data, int size) { static_cast<std::string*>(out)->append(static_cast<const char*>(data), static_cast<std::size_t>(size)); };
     if (stbi_write_png_to_func(append, &png, w.width, w.height, 3, rgb.data(), w.width * 3) == 0) return false;
-    std::filesystem::path layout = file;
-    layout.replace_extension(".json");
-    writeFileAtomic(layout, w.ui->dump());
     return writeFileAtomic(file, png);
 }
 

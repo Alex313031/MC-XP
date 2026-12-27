@@ -119,7 +119,8 @@ class IrisPipeline;
 class WorldRenderer {
 public:
     // `overworld`: the game-exact generator (null: the simple built-in terrain, which Superflat always uses).
-    WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr);
+    WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr,
+                  const std::filesystem::path& dataRoot = {});  // the world's data (with its data packs); empty: the game's own
     ~WorldRenderer();
     WorldRenderer(const WorldRenderer&) = delete;
     WorldRenderer& operator=(const WorldRenderer&) = delete;
@@ -256,15 +257,14 @@ public:
     void reloadChunks() { remeshAll(); }  // F3 + A: every section is built again
     // The Leaves video option: true draws leaves see-through (Cutout), false solid (Opaque). Re-meshes the world on a change.
     void setCutoutLeaves(bool on);
-    void setMergeVariants(bool on);
     // Ground plants are drawn out to this many chunks only; 0: as far as everything else.
     void setPlantDistance(int chunks) { plantDistance_ = chunks; }
-    // Which graphics API this renderer draws with: the discard-free variants of the world shader (the opaque pass's early-Z work)
-    // are built on the APIs whose shader translators know the NO_ALPHA_TEST variant (OpenGL, Direct3D 11/12), not on Vulkan
-    // (whose twins are precompiled without it) or Direct3D 9 (its separate variants do not pick up the right uniforms). Direct3D 9
-    // also has no multi-draw: one section is drawn at a time, with opaque and cutout combined (see the one-section path).
+    // Which graphics API this renderer draws with: the variants of the world shader (the opaque pass without a discard, for early-Z; the
+    // End portal's) are built on the APIs that know them, which is all but Direct3D 9 (its separate variants do not pick up the right
+    // uniforms). Direct3D 9 also has no multi-draw: one section is drawn at a time, with opaque and cutout combined (see the one-section path).
     void setGraphicsApi(GraphicsApi api) {
-        glApi_ = api == GraphicsApi::OpenGL || api == GraphicsApi::OpenGL31 || api == GraphicsApi::Direct3D11 || api == GraphicsApi::Direct3D12 || api == GraphicsApi::Software;
+        glApi_ = api == GraphicsApi::OpenGL || api == GraphicsApi::OpenGL31 || api == GraphicsApi::Direct3D11 || api == GraphicsApi::Direct3D12 || api == GraphicsApi::Vulkan ||
+                 api == GraphicsApi::Software;
         combineOpaqueCutout_ = api == GraphicsApi::Direct3D9;
     }
     // The world's edits: every block changed through setBlock() is recorded in them, and every chunk made (again) has its edits put back before it is
@@ -288,6 +288,8 @@ public:
     [[nodiscard]] const Matrix4f& viewProjection() const { return lastViewProj_; }
     // The far plane the last frame was drawn with (a shader pack's depth reconstruction needs it).
     [[nodiscard]] float farPlane() const { return lastFarPlane_; }
+    // How far the LODs reach (blocks) while a shader pack draws them, else 0: the pack's `far` and every projection reach out to it.
+    [[nodiscard]] float packLodBlocks() const { return packLodBlocks_; }
     // A shader pack whose gbuffers and shadow programs draw the chunks instead of the game's own
     // world shader (nullptr: the game's).
     void setIris(IrisPipeline* pipeline);
@@ -320,6 +322,8 @@ public:
     // The far plane of the chunks' pictures: across, the render distance (and a bit more); up and down, the farthest the world goes from the eyes. A camera at y 430 looks at chunks
     // 360 blocks below it, which a far plane of the render distance alone cut off (with LODs on, a hole in the ground under the player).
     [[nodiscard]] static float farPlaneFor(int radiusChunks, double cameraY);
+    // The same, out to the LODs when a shader pack draws them: they share the chunks' depth then, so everything must be projected alike.
+    [[nodiscard]] float sharedFarPlane(int radiusChunks, double cameraY) const;
     // 0..1: how much of the area within `radius` chunks is generated and meshed. 1 means everything is on screen.
     [[nodiscard]] float loadProgress(int radius) const;
     // How far one chunk is, for the loading screen's chunk map (main thread).
@@ -493,7 +497,7 @@ private:
     // alpha-tested program as it always did.
     ShaderProgram worldSolid_;
     bool solidReady_ = false;
-    bool glApi_ = true;  // the graphics API this renderer draws with (setGraphicsApi): the variants above need OpenGL
+    bool glApi_ = true;  // whether the API this renderer draws with has the world shader's variants (setGraphicsApi)
     int plantDistance_ = 0;
     bool combineOpaqueCutout_ = false;  // (Direct3D 9: one alpha-tested draw per section for the solid and cutout blocks together)
     ShaderProgram sky_;
@@ -671,7 +675,6 @@ private:
     float brightness_ = 0.5f;
     bool smoothLighting_ = true;
     bool cutoutLeaves_ = true;
-    bool mergeVariants_ = false;
     gl::GLuint heldVao_ = 0, heldVbo_ = 0;
     int lastChunkX_ = 1 << 30;
     int lastChunkZ_ = 1 << 30;
@@ -782,6 +785,7 @@ private:
     }
     Matrix4f lastViewProj_ = Matrix4f::identity();
     float lastFarPlane_ = 512.0f;
+    float packLodBlocks_ = 0.0f;
     IrisPipeline* iris_ = nullptr;
     // The game's own pictures of the sun and of the moon's phase, for a pack's gbuffers_skytextured
     // (its `texture`): cut from the atlas the sky draws from, made only when a pack asks for them.

@@ -315,6 +315,41 @@ std::vector<std::string> argumentCandidates(const CommandNode& node, const Comma
         if (!ctx.playerName.empty()) out.push_back(ctx.playerName);
         return out;
     }
+    // The fixed sets their argument types suggest (DimensionArgument, TeamColorArgument, ScoreboardSlotArgument, SlotsArgument ...).
+    static const char* const kColours[] = {"black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
+                                           "dark_gray", "blue", "green", "aqua", "red", "light_purple", "yellow", "white"};
+    if (p == "minecraft:dimension") return {"minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"};
+    if (p == "minecraft:entity_anchor") return {"eyes", "feet"};
+    if (p == "minecraft:heightmap") return {"motion_blocking", "motion_blocking_no_leaves", "ocean_floor", "world_surface"};
+    if (p == "minecraft:team_color") {
+        std::vector<std::string> out(std::begin(kColours), std::end(kColours));
+        out.push_back("reset");
+        return out;
+    }
+    if (p == "minecraft:scoreboard_slot") {
+        std::vector<std::string> out = {"below_name", "list", "sidebar"};
+        for (const char* colour : kColours) out.push_back(std::string("sidebar.team.") + colour);
+        return out;
+    }
+    if (p == "minecraft:objective_criteria") return {"air", "armor", "deathCount", "dummy", "food", "health", "level", "totalKillCount", "trigger", "xp"};
+    if (p == "minecraft:item_slot" || p == "minecraft:slot_source") {
+        std::vector<std::string> out = {"armor.chest", "armor.feet", "armor.head", "armor.legs", "weapon", "weapon.mainhand", "weapon.offhand"};
+        const std::pair<const char*, int> groups[] = {{"container.", 54}, {"enderchest.", 27}, {"hotbar.", 9}, {"inventory.", 27}};
+        for (const auto& [prefix, count] : groups) {
+            for (int i = 0; i < count; ++i) out.push_back(prefix + std::to_string(i));
+            if (p == "minecraft:slot_source") out.push_back(prefix + std::string("*"));
+        }
+        return out;
+    }
+    // What the world itself has: the session lists these fresh each time (ObjectiveArgument, TeamArgument, FunctionArgument ...).
+    if (ctx.names) {
+        if (p == "minecraft:objective") return ctx.names("falcon:objective");
+        if (p == "minecraft:team") return ctx.names("falcon:team");
+        if (p == "minecraft:score_holder") return ctx.names("falcon:score_holder");
+        if (p == "minecraft:function") return ctx.names("minecraft:function");
+        if (const std::string set = node.property("suggest"); !set.empty()) return ctx.names(set);
+        if (p == "minecraft:resource_location" && node.name == "sound") return ctx.names("minecraft:sound_event");
+    }
     if (p == "minecraft:item_stack" && ctx.names) return ctx.names("minecraft:item");
     if ((p == "minecraft:block_state" || p == "minecraft:block_predicate") && ctx.names) return ctx.names("minecraft:block");
     if ((p == "minecraft:resource" || p == "minecraft:resource_key" || p == "minecraft:resource_or_tag" || p == "minecraft:resource_or_tag_key") && ctx.names) {
@@ -323,6 +358,40 @@ std::vector<std::string> argumentCandidates(const CommandNode& node, const Comma
     }
     if (p == "minecraft:block_pos" || p == "minecraft:vec3" || p == "minecraft:column_pos" || p == "minecraft:vec2" || p == "minecraft:rotation") return {"~", "^"};
     return {};
+}
+
+// Inside a selector's brackets (EntitySelectorParser.suggestOptionsKey and the options' own suggestions): the text so far with each option name, or with each
+// value the option being written takes. Empty when `partial` is not such a selector or is closed.
+std::vector<std::string> selectorCandidates(const std::string& partial, const CommandContext& ctx) {
+    const std::size_t open = partial.find('[');
+    if (partial.size() < 3 || partial[0] != '@' || open == std::string::npos || partial.back() == ']') return {};
+    const std::size_t cut = partial.find_last_of("[,");
+    const std::string head = partial.substr(0, cut + 1), option = partial.substr(cut + 1);
+    const std::size_t eq = option.find('=');
+    std::vector<std::string> out;
+    if (eq == std::string::npos) {
+        for (const char* name : {"advancements", "distance", "dx", "dy", "dz", "gamemode", "level", "limit", "name", "nbt", "predicate", "scores", "sort",
+                                 "tag", "team", "type", "x", "x_rotation", "y", "y_rotation", "z"}) {
+            out.push_back(head + name + "=");
+        }
+        return out;
+    }
+    const std::string key = option.substr(0, eq + 1);
+    std::vector<std::string> values;
+    if (key == "gamemode=") values = {"adventure", "creative", "spectator", "survival"};
+    else if (key == "sort=") values = {"arbitrary", "furthest", "nearest", "random"};
+    else if (key == "type=" && ctx.names) values = ctx.names("minecraft:entity_type");
+    else if (key == "team=" && ctx.names) values = ctx.names("falcon:team");
+    for (const std::string& value : values) {
+        out.push_back(head + key + value);
+        if (key != "sort=") out.push_back(head + key + "!" + value);
+    }
+    // A value written out: the selector can be closed or go on.
+    if (option.size() > eq + 1) {
+        out.push_back(partial + "]");
+        out.push_back(partial + ",");
+    }
+    return out;
 }
 
 // Where the text can end in the tree: the node the next word follows and where that word starts. A word may fit several arguments of a node (teleport takes an
@@ -405,6 +474,14 @@ std::shared_ptr<const CommandTree> CommandTree::loadFromGameData(const std::file
         for (auto& child : n.children) mark(*child);
     };
     mark(tree->root_);
+    // Which of the plain ids name something of the world's own: those under /bossbar, and those that follow the word "storage".
+    const std::function<void(CommandNode&, const std::string&, bool)> ids = [&](CommandNode& n, const std::string& set, bool storage) {
+        for (auto& child : n.children) {
+            if (child->parser == "minecraft:resource_location" && (storage || !set.empty())) child->properties["suggest"] = storage ? "falcon:storage" : set;
+            ids(*child, n.kind == CommandNode::Kind::Root && child->name == "bossbar" ? "falcon:bossbar" : set, child->kind == CommandNode::Kind::Literal && child->name == "storage");
+        }
+    };
+    ids(tree->root_, std::string(), false);
     return tree;
 }
 
@@ -542,7 +619,11 @@ CommandSuggestions suggestCommands(const CommandTree& tree, const CommandContext
             const bool names = child->parser == "minecraft:item_stack" || child->parser == "minecraft:block_state" || child->parser == "minecraft:block_predicate" ||
                                child->parser == "minecraft:resource" || child->parser == "minecraft:resource_key" || child->parser == "minecraft:resource_or_tag" ||
                                child->parser == "minecraft:resource_or_tag_key";
-            for (const std::string& candidate : argumentCandidates(*child, ctx)) {
+            std::vector<std::string> candidates = argumentCandidates(*child, ctx);
+            if (child->parser == "minecraft:entity" || child->parser == "minecraft:score_holder") {
+                for (std::string& inside : selectorCandidates(partial, ctx)) candidates.push_back(std::move(inside));
+            }
+            for (const std::string& candidate : candidates) {
                 if (names ? matchesSubStr(partialLower, candidate) : lower(candidate).compare(0, partialLower.size(), partialLower) == 0) found.push_back({candidate, child});
             }
         }

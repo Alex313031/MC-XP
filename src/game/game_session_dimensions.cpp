@@ -33,6 +33,8 @@ bool GameSession::prepareDimension(int dimension) {
     worldgen::GeneratorOptions options;
     options.noiseSettings = dimension == 1 ? "minecraft:nether" : "minecraft:end";
     options.biomePreset = dimension == 1 ? "minecraft:nether" : "minecraft:the_end";
+    options.dataPacks = dataRoot_.parent_path().filename() == "datapacks";
+    worldgen::applyDimensionFile(dataRoot_, dimension == 1 ? "minecraft:the_nether" : "minecraft:the_end", options);
     std::string error;
     std::unique_ptr<worldgen::OverworldGenerator> generator = worldgen::OverworldGenerator::create(dataRoot_, *registry_, info_.seed, error, options);
     if (!generator) {

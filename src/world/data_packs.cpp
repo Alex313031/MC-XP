@@ -8,9 +8,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <system_error>
 
 namespace falcon {
@@ -20,7 +23,9 @@ namespace fs = std::filesystem;
 
 constexpr std::string_view kVanillaId = "vanilla";
 // The shape of the merged tree. A change to how it is built bumps this, so an old one in the cache is not used.
-constexpr std::uint64_t kMergeLayout = 2;
+constexpr std::uint64_t kMergeLayout = 3;
+// The data pack format of the game's data (26.4), which a pack's overlays are chosen by.
+constexpr int kDataPackFormat = 129;
 
 std::string lowerCase(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -36,6 +41,7 @@ std::string readFileText(const fs::path& file) {
 bool writeBytes(const fs::path& file, const std::string& bytes) {
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
+    fs::remove(file, ec);  // (it may be a hard link to the game's own file, which writing through would overwrite)
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -114,45 +120,98 @@ std::string mergeTag(const std::string& under, const std::string& over) {
     return base.dump();
 }
 
-// Lays one pack's files over the merged tree. Only its `data` folder is laid over: that is what a pack carries.
+// A format in pack.mcmeta is a number or [major, minor].
+int majorFormat(const nlohmann::json& value, int fallback) {
+    if (value.is_number()) return value.get<int>();
+    if (value.is_array() && !value.empty() && value[0].is_number()) return value[0].get<int>();
+    return fallback;
+}
+
+// The folders of a pack whose data/ applies, lowest first: the pack itself, then each overlay written for this version.
+std::vector<std::string> packLayers(const nlohmann::json& meta) {
+    std::vector<std::string> layers{""};
+    const auto overlays = meta.find("overlays");
+    if (overlays == meta.end() || !overlays->is_object()) return layers;
+    for (const nlohmann::json& entry : overlays->value("entries", nlohmann::json::array())) {
+        if (!entry.is_object()) continue;
+        const std::string directory = entry.value("directory", std::string());
+        if (directory.empty()) continue;
+        int low = 0, high = 1 << 30;
+        if (const auto formats = entry.find("formats"); formats != entry.end()) {  // (the older spelling)
+            if (formats->is_number()) low = high = formats->get<int>();
+            else if (formats->is_array() && formats->size() == 2) low = majorFormat((*formats)[0], low), high = majorFormat((*formats)[1], high);
+            else if (formats->is_object()) low = majorFormat(formats->value("min_inclusive", nlohmann::json()), low), high = majorFormat(formats->value("max_inclusive", nlohmann::json()), high);
+        }
+        if (const auto min = entry.find("min_format"); min != entry.end()) low = majorFormat(*min, low);
+        if (const auto max = entry.find("max_format"); max != entry.end()) high = majorFormat(*max, high);
+        if (kDataPackFormat >= low && kDataPackFormat <= high) layers.push_back(directory + "/");
+    }
+    return layers;
+}
+
+// pack.mcmeta's "filter": files of the layers under this pack that it takes out, by namespace and path patterns.
+void applyFilter(const nlohmann::json& meta, const fs::path& data) {
+    const auto filter = meta.find("filter");
+    if (filter == meta.end() || !filter->is_object()) return;
+    std::error_code ec;
+    for (const nlohmann::json& block : filter->value("block", nlohmann::json::array())) {
+        if (!block.is_object()) continue;
+        try {
+            const std::regex space(block.value("namespace", std::string(".*"))), path(block.value("path", std::string(".*")));
+            std::vector<fs::path> gone;
+            for (fs::recursive_directory_iterator it(data, ec), end; !ec && it != end; it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                const std::string relative = utf8FromPath(it->path().lexically_relative(data).generic_string());
+                const std::size_t slash = relative.find('/');
+                if (slash != std::string::npos && std::regex_match(relative.substr(0, slash), space) && std::regex_match(relative.substr(slash + 1), path)) {
+                    gone.push_back(it->path());
+                }
+            }
+            for (const fs::path& file : gone) fs::remove(file, ec);
+        } catch (const std::regex_error&) {
+            falcon::log::line("a data pack's filter pattern cannot be read\n");
+        }
+    }
+}
+
+// Lays one pack's files over the merged tree. Only its `data` folders are laid over: that is what a pack carries.
 bool layOverPack(const DataPack& pack, const fs::path& root, std::string& error) {
-    const auto place = [&](const std::string& relative, const std::string& bytes, const fs::path* linkFrom) {
+    const auto place = [&](const std::string& relative, const std::string& bytes) {
         const fs::path target = root / pathFromUtf8(relative);
-        if (isTagFile(relative)) {
-            std::error_code ec;
-            if (fs::exists(target, ec)) return writeBytes(target, mergeTag(readFileText(target), bytes));
-        }
-        if (linkFrom != nullptr && !isTagFile(relative)) {
-            linkOrCopy(*linkFrom, target);
-            return true;
-        }
+        std::error_code ec;
+        if (isTagFile(relative) && fs::exists(target, ec)) return writeBytes(target, mergeTag(readFileText(target), bytes));
         return writeBytes(target, bytes);
     };
 
+    std::optional<ZipArchive> zip;
     if (lowerCase(utf8FromPath(pack.path.extension())) == ".zip") {
-        const auto zip = ZipArchive::open(pack.path);
+        zip = ZipArchive::open(pack.path);
         if (!zip) {
             error = "the pack's .zip cannot be read";
             return false;
         }
-        for (const std::string& entry : zip->entryNames()) {
-            if (entry.rfind("data/", 0) != 0 || entry.back() == '/') continue;
-            const auto bytes = zip->read(entry);
-            if (!bytes) continue;
-            place(entry, std::string(bytes->begin(), bytes->end()), nullptr);
-        }
-        return true;
     }
+    const nlohmann::json meta = nlohmann::json::parse(packFile(pack, "pack.mcmeta", zip ? &*zip : nullptr).value_or("{}"), nullptr, false, true);
+    if (meta.is_object()) applyFilter(meta, root / "data");
 
-    std::error_code ec;
-    for (fs::recursive_directory_iterator it(pack.path, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
-        if (ec) break;
-        if (!it->is_regular_file(ec)) continue;
-        std::string relative = utf8FromPath(fs::relative(it->path(), pack.path, ec));
-        std::replace(relative.begin(), relative.end(), '\\', '/');  // (Windows hands the relative path back with backslashes)
-        if (ec || relative.rfind("data/", 0) != 0) continue;  // (pack.mcmeta and pack.png belong to the pack, not to the data)
-        const std::string bytes = isTagFile(relative) ? readFileText(it->path()) : std::string();
-        place(relative, bytes, &it->path());
+    for (const std::string& layer : meta.is_object() ? packLayers(meta) : std::vector<std::string>{""}) {
+        const std::string prefix = layer + "data/";
+        if (zip) {
+            for (const std::string& entry : zip->entryNames()) {
+                // (a name that climbs out of the pack is not laid anywhere)
+                if (entry.rfind(prefix, 0) != 0 || entry.back() == '/' || entry.find("..") != std::string::npos) continue;
+                const auto bytes = zip->read(entry);
+                if (bytes) place(entry.substr(layer.size()), std::string(bytes->begin(), bytes->end()));
+            }
+            continue;
+        }
+        std::error_code ec;
+        const fs::path from = pack.path / pathFromUtf8(prefix);
+        for (fs::recursive_directory_iterator it(from, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            const std::string relative = "data/" + utf8FromPath(it->path().lexically_relative(from).generic_string());
+            place(relative, readFileText(it->path()));
+        }
     }
     return true;
 }
@@ -316,7 +375,12 @@ fs::path dataRootWithPacks(const fs::path& vanillaRoot, const std::vector<DataPa
         fs::remove_all(temp, ec);
         return vanillaRoot;
     }
-    fs::rename(temp, dir, ec);
+    // (a virus scanner still reading what was just written holds the folder for a moment: Windows then refuses the rename)
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        fs::rename(temp, dir, ec);
+        if (!ec || fs::exists(dir / ".built")) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     if (ec) {
         fs::remove_all(temp, ec);
         if (fs::exists(dir / ".built")) return dir;  // (another world built the same set first)

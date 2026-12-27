@@ -80,6 +80,23 @@ LodColumn sea() {
 
 std::size_t quadsOf(const std::vector<LodRenderer::Vertex>& v) { return v.size() / 4; }
 
+// What the renderer skips as hidden behind nearer ground: it must err to drawing.
+void testHorizon() {
+    falcon::LodHorizon horizon;
+    horizon.clear();
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, -100.0f));  // nothing added: everything is seen
+    horizon.add(-200.0f, 100.0f, 400.0f, 20.0f);               // a wide hill ahead, 20 above the eyes
+    CHECK(horizon.hidden(-32.0f, 1000.0f, 64.0f, 10.0f));      // low ground far behind it
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, 300.0f));    // a mountain that rises over it
+    CHECK(!horizon.hidden(-32.0f, -1000.0f, 64.0f, 10.0f));    // behind the camera: the hill is not in the way
+    CHECK(!horizon.hidden(3000.0f, 1000.0f, 64.0f, 10.0f));     // past the side of the hill
+    CHECK(!horizon.hidden(-32.0f, -32.0f, 64.0f, -10.0f));     // under the camera
+    horizon.clear();
+    horizon.add(-200.0f, 100.0f, 400.0f, -50.0f);              // ground below the eyes hides only what is far lower
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, -60.0f));
+    CHECK(horizon.hidden(-32.0f, 1000.0f, 64.0f, -600.0f));
+}
+
 void testFlatSea() {
     const LodGrid grid = makeGrid([](int, int) { return sea(); });
     float lo = 0, hi = 0;
@@ -549,6 +566,29 @@ void testRealChunkSummary() {
     std::printf("real chunk summary: %.3f ms/chunk (synthetic, one core)\n", ms);
 }
 
+// The block light a summary works out by itself, for chunks the light engine never lit: lamps under the open sky only.
+void testLampLight() {
+    const auto& registry = falcon::blockRegistry();
+    const falcon::Block stone = *registry.find("stone");
+    const falcon::Block torch = *registry.find("torch");
+    const falcon::Block glowstone = *registry.find("glowstone");
+
+    falcon::Chunk chunk;
+    for (int z = 0; z < 16; ++z) {
+        for (int x = 0; x < 16; ++x) setBlockIn(chunk, x, 64, z, stone);
+    }
+    setBlockIn(chunk, 3, 65, 3, torch);       // on the ground
+    setBlockIn(chunk, 12, 40, 12, glowstone);  // underground: its light must not come up through the stone
+    auto biomes = std::make_shared<falcon::BiomeGrid>();
+    biomes->ids.fill(0);
+    chunk.biomes = biomes;
+
+    const auto summary = falcon::worldgen::buildLodChunkSummary(chunk, {0, 0}, 1);
+    CHECK(summary.at(3, 3).block == 14);
+    CHECK(summary.at(7, 3).block == 10);
+    CHECK(summary.at(12, 12).block == 0);
+}
+
 // How the run walk may end, and what the last run is then drawn as. Only a run still going at the depth limit is the
 // material the wall stands in (the mesher draws it to the bottom). A walk that ran out of its 6 runs stopped in the
 // middle of the profile — the run it stopped on (an ore, a thin layer) says nothing about 30 blocks lower — and a walk
@@ -838,6 +878,7 @@ int main() {
     // A registry with a leaf block (makeMinimal has none), so the summary extractor's tree path is tested too.
     std::vector<falcon::ExtraBlock> extra{{"oak_leaves", 0.0f, 0.0f, 0, false, true, "grass", {}}};
     falcon::installBlockRegistry(falcon::BlockRegistry::extended(*falcon::BlockRegistry::makeMinimal(), extra));
+    testHorizon();
     testFlatSea();
     testStepInTheGround();
     testShadesAndColours();
@@ -857,6 +898,7 @@ int main() {
     testQuadsGroupedByFace();
     testRealChunkSummary();
     testBandEnding();
+    testLampLight();
     testLodStore();
     testHybridCosts();
     testVertexLights();

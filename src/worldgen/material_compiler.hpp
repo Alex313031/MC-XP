@@ -3,10 +3,34 @@
 // The compiler of the material system (material.cpp): reads the game's surface rules, density functions and ore veins (worldgen JSON) into the nodes the system runs.
 #include "material_internal.hpp"
 
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/java_math.hpp"
 
 namespace falcon::worldgen {
 namespace material_detail {
+
+// How the router knows one: a file's id, or the function itself written out (a data pack may put a number or a whole tree there).
+inline std::string writtenJson(const JsonValue& v) {
+    if (v.kind == JsonValue::Kind::Number) return v.text;
+    if (v.kind == JsonValue::Kind::Bool) return v.boolean ? "true" : "false";
+    if (v.kind == JsonValue::Kind::Null) return "null";
+    const auto quoted = [](const std::string& text) {
+        std::string out = "\"";
+        for (const char c : text) {
+            if (c == '"' || c == '\\') out += '\\';
+            out += c;
+        }
+        return out + '"';
+    };
+    if (v.isString()) return quoted(v.text);
+    std::string out(1, v.isArray() ? '[' : '{');
+    for (const JsonValue& item : v.items) out += writtenJson(item) + ',';
+    for (const auto& [key, value] : v.members) out += quoted(key) + ':' + writtenJson(value) + ',';
+    if (out.back() == ',') out.pop_back();
+    return out + (v.isArray() ? ']' : '}');
+}
+
+inline std::string densityName(const JsonValue& v) { return v.isString() ? v.text : writtenJson(v); }
 
 class Compiler {
 public:
@@ -78,7 +102,7 @@ private:
     }
 
     bool loadNamed(const char* registry, const std::string& id, JsonValue& out) {
-        const std::filesystem::path file = m_.worldgenDir / registry / (stripNs(id) + ".json");
+        const std::filesystem::path file = worldgenFile(m_.worldgenDir, registry, id);
         std::string err;
         if (!parseJsonFile(file, out, err)) return fail(std::string(registry) + " '" + id + "': " + err);
         return true;
@@ -131,9 +155,12 @@ private:
             text = v->text;
         } else if (v->isObject()) {
             const JsonValue* name = v->find("Name");
+            if (!name) name = v->find("id");  // (26.3 and later write {id, properties})
             if (!name || !name->isString()) return fail("block state without Name");
             text = name->text;
-            if (const JsonValue* props = v->find("Properties"); props && props->isObject() && !props->members.empty()) {
+            const JsonValue* props = v->find("Properties");
+            if (!props) props = v->find("properties");
+            if (props && props->isObject() && !props->members.empty()) {
                 text += '[';
                 bool first = true;
                 for (const auto& [k, val] : props->members) {
@@ -158,7 +185,7 @@ private:
     bool addBiomeEntry(const std::string& entry, std::array<std::uint64_t, 4>& set, int depth) {
         if (!entry.empty() && entry[0] == '#') {
             if (depth > 8) return fail("biome tag nesting too deep");
-            const std::filesystem::path file = m_.worldgenDir.parent_path() / "tags" / "worldgen" / "biome" / (stripNs(entry.substr(1)) + ".json");
+            const std::filesystem::path file = dataFile(m_.worldgenDir.parent_path().parent_path(), "tags/worldgen/biome", entry.substr(1));
             JsonValue tag;
             std::string err;
             if (!parseJsonFile(file, tag, err)) return fail("biome tag " + entry + ": " + err);
@@ -219,7 +246,7 @@ private:
     void veinYRange(const std::string& ref, int& lo, int& hi) {
         JsonValue js;
         std::string err;
-        if (!parseJsonFile(m_.worldgenDir / "density_function" / (stripNs(ref) + ".json"), js, err) || !js.isObject()) return;
+        if (!parseJsonFile(worldgenFile(m_.worldgenDir, "density_function", ref), js, err) || !js.isObject()) return;
         const JsonValue* type = js.find("type");
         const JsonValue* input = js.find("input");
         const JsonValue* out = js.find("when_out_of_range");
@@ -400,9 +427,10 @@ private:
             OreVein v;
             const auto fn = [&](const char* key, DensityFunction& out) {
                 const JsonValue* ref = js.find(key);
-                if (!ref || !ref->isString()) return fail(std::string("ore_vein without ") + key);
-                out = m_.router->function(ref->text);
-                if (!out.valid()) return fail("density function " + ref->text + " was not built into the router (pass collectDensityRefs() to NoiseRouter::create)");
+                if (!ref) return fail(std::string("ore_vein without ") + key);
+                const std::string name = densityName(*ref);
+                out = m_.router->function(name);
+                if (!out.valid()) return fail("density function " + name + " was not built into the router (pass collectDensityRefs() to NoiseRouter::create)");
                 return true;
             };
             DensityFunction density, richness;
@@ -443,7 +471,7 @@ inline bool collectRefs(const std::filesystem::path& worldgenDir, const JsonValu
     if (js.isString()) {
         if (!visitedRules.insert(js.text).second) return true;
         JsonValue file;
-        if (!parseJsonFile(worldgenDir / "material_rule" / (stripNs(js.text) + ".json"), file, error)) return false;
+        if (!parseJsonFile(worldgenFile(worldgenDir, "material_rule", js.text), file, error)) return false;
         return collectRefs(worldgenDir, file, visitedRules, refs, error, depth + 1);
     }
     if (!js.isObject()) return true;
@@ -460,7 +488,10 @@ inline bool collectRefs(const std::filesystem::path& worldgenDir, const JsonValu
         if (const JsonValue* r = js.find("then_run")) return collectRefs(worldgenDir, *r, visitedRules, refs, error, depth + 1);
     } else if (t == "ore_vein") {
         for (const char* key : {"density", "richness", "filler_gap"}) {
-            if (const JsonValue* ref = js.find(key); ref && ref->isString() && std::find(refs.begin(), refs.end(), ref->text) == refs.end()) refs.push_back(ref->text);
+            const JsonValue* ref = js.find(key);
+            if (!ref) continue;
+            std::string name = densityName(*ref);
+            if (std::find(refs.begin(), refs.end(), name) == refs.end()) refs.push_back(std::move(name));
         }
     }
     return true;

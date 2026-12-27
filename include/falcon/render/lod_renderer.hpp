@@ -1,5 +1,7 @@
 #pragma once
 
+#include "falcon/render/lod_horizon.hpp"
+
 // Levels of detail for the terrain beyond the chunks that are really loaded: the ground only, from the seed's noise (worldgen/lod_surface.hpp), drawn the way Distant Horizons and
 // Voxy draw it: every cell of a tile is a column like a block, with a flat top and a wall where the next cell is lower, and every face is drawn with the texture of the block it is
 // (grass, earth, stone, leaves ...), tiled once a block, tinted by the biome, shaded by its direction and lit with the game's own light map, so it blends into the chunks; the wall is
@@ -89,10 +91,15 @@ struct LodTextures {
 
 class LodRenderer {
 public:
+    // The tile's ground in kOccluders x kOccluders squares: the height up to which each is solid (the lowest of its columns' ground), for LodHorizon.
+    static constexpr int kOccluders = 4;
+    using Solid = std::array<std::int16_t, kOccluders * kOccluders>;
+    static constexpr std::int16_t kNoSolid = -32768;
     // `trees`: what each biome grows, by biome id (Decorator::treeFacts), so that forests are drawn; `seed`: the world's, which scatters the far crowns. (The chunks' own
     // trees are the game's placed features; the far crowns are this client's approximation of them, not their positions.)
     // `models` has the pictures (and the colour maps) the faces are drawn with.
-    LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models);
+    LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models,
+                std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers = {});
     ~LodRenderer();
     LodRenderer(const LodRenderer&) = delete;
     LodRenderer& operator=(const LodRenderer&) = delete;
@@ -121,6 +128,15 @@ public:
     // -1: no cut.
     void render(const Matrix4f& view, float fovDegrees, float aspect, double camX, double camY, double camZ, int nearChunks, const std::array<float, 3>& fogColor,
                 const std::array<float, 2>& envFog, gl::GLuint lightmapTexture, int fogNearChunks = -1, int holeChunkX = 0, int holeChunkZ = 0, int holeRadius2 = -1);
+
+    // Drawn through a shader pack's program instead of the LODs' own: the caller has set the program and the state, `viewProj` is what that
+    // program projects with (for the frustum test) and `tile` is told where each tile is (from the camera) and how wide its cells are.
+    struct PackDraw {
+        const Matrix4f* viewProj;
+        std::function<void(float x, float y, float z, float cell)> tile;
+    };
+    void setPackDraw(const PackDraw* pack) { pack_ = pack; }
+    [[nodiscard]] float floorLayer() const { return static_cast<float>(textures_.gravel); }
 
     [[nodiscard]] LodStats stats() const { return stats_; }
 
@@ -185,7 +201,10 @@ public:
     static constexpr std::uint8_t kFlatPictureBit = 32;
     static constexpr int kAoShift = 6;
     // The columns of a tile as vertices (four to a quad), and the lowest and highest y among them. (Public for the tests.)
-    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth = true);
+    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth = true, bool floatingIslands = false);
+    // The blocks one chunk's island features make (world/features.hpp), for a data pack's sky islands. Set before the first tile is asked for.
+    using IslandSource = std::function<void(int chunkX, int chunkZ, std::vector<std::array<int, 3>>& blocks)>;
+    void setIslands(IslandSource source);
     // The same tile as full 3D voxel sections (solid/water cells over the tile's vertical range), greedy-meshed face by face.
     [[nodiscard]] static std::vector<Vertex> buildVoxels(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY);
     // Puts the quads in the order of the way they look (tops, north, south, west, east), so that the ways the camera cannot see are left out of the draw.
@@ -215,6 +234,7 @@ private:
     };
     enum class State : std::uint8_t { Requested, Uploaded };
     struct Tile {
+        Solid solid{};
         State state = State::Requested;
         int buffer = -1;                // where its vertices are (Uploaded): the buffer, the first vertex and how many
         std::uint32_t first = 0, count = 0;
@@ -245,8 +265,16 @@ private:
         Tile* tile;
         TileKey key;
         Tile* partner = nullptr;  // set: this is a coarser tile dissolving out, pixel for pixel as `partner` dissolves in over it
+        bool hidden = false;       // behind nearer ground this frame (see cullHidden)
     };
+    const PackDraw* pack_ = nullptr;
+    LodHorizon horizon_;
+    bool hiddenValid_ = false;  // the draw list's `hidden` flags hold for a camera within a block of these
+    double hiddenX_ = 0.0, hiddenY_ = 0.0, hiddenZ_ = 0.0;
+    std::vector<std::pair<float, std::uint32_t>> nearOrder_, occluderQueue_;  // (kept between frames: no allocating)
+
     struct Result {
+        Solid solid{};
         std::array<std::uint32_t, 5> faces{};
         TileKey key;
         int epoch;
@@ -311,6 +339,8 @@ private:
 
     int dimension_ = 0;  // 0 Overworld, 1 Nether, 2 End: which ground the predicted columns are drawn as
     std::shared_ptr<const worldgen::LodSurface> surface_;
+    struct Islands;  // what the island features have made, kept a chunk at a time
+    std::shared_ptr<Islands> islands_;
     PriorityPool& pool_;
     std::shared_ptr<Shared> shared_;
     LodSettings settings_;
