@@ -4,71 +4,114 @@
 #include "falcon/world/recipes.hpp"
 
 #include <functional>
+#include <map>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace falcon {
 
+class ContainerMenu;
 class Inventory;
-class SimpleContainer;
 
-// The recipe book of a crafting screen (the game's RecipeBookComponent): the recipes this grid can hold, each one laid out as the grid it
-// fills, and putting one of them into that grid. The inventory's own book fills its 2 x 2 grid; the crafting table's fills a 3 x 3 one, so it
-// lists more (the recipes that need it included).
+// What the recipe book keeps from one opening to the next (the game's RecipeBookSettings and the player's unlocked recipes). The session
+// holds one; nothing of it is saved.
+struct RecipeBookState {
+    bool open = false;
+    bool filterCraftable = false;
+    std::set<std::string> known;  // ids of the recipes unlocked so far
+};
+
+// The recipe book of a crafting screen (the game's RecipeBookComponent without its picture): the recipes this grid can hold, grouped into
+// the buttons of the page as the game's RecipeCollections are, the tabs, the search, the filter, and putting a recipe into the grid.
 //
-// Which recipes are listed is the game's "known" set, approximated: a recipe is listed once the inventory holds one of the things it takes
-// (the game unlocks a recipe for good when one of its ingredients is picked up; nothing here keeps that, so the book looks at what is held
-// now). Recipes the inventory cannot make right now are listed greyed out, and the filter at the top of the page hides them.
-//
-// It knows nothing of what is on screen: the screen draws the page it asks for and tells it what was clicked.
+// Which recipes are listed is the game's "known" set, approximated: a recipe is unlocked once the player is seen holding one of the things
+// it takes (the game unlocks it through an advancement when an ingredient is picked up), and stays unlocked.
 class RecipeBook {
 public:
     struct Entry {
-        std::vector<ItemStack> grid;          // what each cell shows (the first item its ingredient accepts; an empty cell holds nothing)
-        std::vector<Ingredient> ingredients;  // what each cell accepts, cell by cell (same length as `grid`)
+        std::string id;
+        std::string group;
+        RecipeCategory category = RecipeCategory::Misc;
+        bool shaped = false;
+        int width = 0, height = 0;            // of a shaped recipe's pattern
+        std::vector<Ingredient> ingredients;  // cell by cell of the pattern (shaped), or one after another (shapeless)
         ItemStack result;
+    };
+
+    // One button of the page: the recipes of a group (one, when it has none) that this grid can hold and the player knows.
+    struct Button {
+        std::vector<int> recipes;  // indices for recipe(): the ones that can be made first
+        int craftable = 0;         // how many of them can be made
     };
 
     // RecipeBookPage: five buttons across the page, four down.
     static constexpr int kColumns = 5, kRows = 4, kPerPage = kColumns * kRows;
+    // The tabs: 0 is the search tab (every recipe), then one for each RecipeCategory.
+    static constexpr int kTabs = 5;
+
+    // How many of each item a recipe could be made from.
+    using Stock = std::map<Item, int>;
+    // Adds a stack to a stock, unless it is one the game never crafts with (Inventory.isUsableForCrafting: damaged, enchanted or named).
+    static void addToStock(Stock& stock, const ItemStack& stack);
+    [[nodiscard]] static Stock stockOf(const Inventory& inventory);
 
     RecipeBook(int gridWidth, int gridHeight) : gridWidth_(gridWidth), gridHeight_(gridHeight) {}
 
-    [[nodiscard]] bool open() const { return open_; }
-    // Opening looks the recipes up again, so what it lists is what the inventory holds now.
-    void setOpen(bool open, const Inventory& inventory);
-    void toggle(const Inventory& inventory) { setOpen(!open_, inventory); }
+    void bind(RecipeBookState* state) { bound_ = state; }
+    [[nodiscard]] RecipeBookState& state() { return bound_ != nullptr ? *bound_ : own_; }
+    [[nodiscard]] const RecipeBookState& state() const { return bound_ != nullptr ? *bound_ : own_; }
+    [[nodiscard]] bool open() const { return state().open; }
+    [[nodiscard]] int gridWidth() const { return gridWidth_; }
+    [[nodiscard]] int gridHeight() const { return gridHeight_; }
 
-    // The recipes this book's grid can hold, in the game's own order (the shaped ones first), looked up again.
-    void refresh(const Inventory& inventory);
-    // What the page shows: every listed recipe, or only the ones the inventory can make while the filter is on.
-    [[nodiscard]] const std::vector<Entry>& entries() const { return entries_; }
-    // Every listed recipe, the greyed out ones included (what the filter hides).
-    [[nodiscard]] const std::vector<Entry>& listed() const { return all_; }
+    // Whether the result of a recipe answers a search (the screen knows the items' names). Without one the item's id is searched.
+    std::function<bool(const ItemStack& result, const std::string& query)> matcher;
+
+    // The stock changed (or the book was just made): what is known and what can be made is worked out again.
+    void refresh(const Stock& stock);
+    void refresh(const Inventory& inventory) { refresh(stockOf(inventory)); }
+
+    [[nodiscard]] const std::vector<Button>& buttons() const { return buttons_; }  // the current tab's, over all its pages
+    [[nodiscard]] const Entry& recipe(int index) const { return all_[static_cast<std::size_t>(index)]; }
+    [[nodiscard]] bool craftable(int index) const { return craftable_[static_cast<std::size_t>(index)] != 0; }
+    [[nodiscard]] bool tabVisible(int tab) const;
+    [[nodiscard]] int tab() const { return tab_; }
+    void selectTab(int tab);
+    [[nodiscard]] const std::string& search() const { return search_; }
+    void setSearch(const std::string& text);
+    void toggleFilter();
     [[nodiscard]] int pageCount() const;
     [[nodiscard]] int page() const { return page_; }
     void scroll(int steps);
-    // The filter of RecipeBookComponent: hide the recipes the inventory cannot make right now.
-    [[nodiscard]] bool filterCraftable() const { return filterCraftable_; }
-    void setFilterCraftable(bool on, const Inventory& inventory);
-    void toggleFilter(const Inventory& inventory) { setFilterCraftable(!filterCraftable_, inventory); }
-    // How many times the recipe can be made with what the inventory holds (0: not any more); the sprite on its button.
-    [[nodiscard]] int craftableCount(int index, const Inventory& inventory) const;
-    // Puts one of each ingredient into `grid`, taking them out of the inventory; what the grid held goes back. `changed` says the grid moved (the
-    // menu works its result out again). False when the inventory no longer holds everything it takes.
-    bool place(int index, SimpleContainer& grid, Inventory& inventory, const std::function<void()>& changed) const;
+
+    // The cell of this grid each ingredient of a recipe goes into, or -1 for an empty cell of its pattern (the game's PlaceRecipeHelper).
+    [[nodiscard]] std::vector<int> layout(const Entry& entry) const;
+    // How many times over a recipe can be made of a stock, at most a stack.
+    [[nodiscard]] static int timesCraftable(const Entry& entry, const Stock& stock);
+
+    // The game's ServerPlaceRecipe, played out as clicks of `menu` (so that a server moves the same items): what the grid held goes back,
+    // one of each ingredient is put in (one more each time the same recipe is chosen again; as many as there are with `useMax`). The grid is
+    // the menu's slots from `gridStart`, the player's own slots are [invStart, invEnd). False when the recipe cannot be made: the grid is
+    // emptied all the same, and the screen shows the ghost of the recipe.
+    bool place(int index, ContainerMenu& menu, int gridStart, int invStart, int invEnd, bool useMax);
 
 private:
-    // How many times one recipe of a list can be made (see craftableCount).
-    [[nodiscard]] static int craftableCountIn(const std::vector<Entry>& list, int index, const Inventory& inventory);
-    // The listed recipes that the filter lets through, then the page kept inside the new count.
-    void applyFilter(const Inventory& inventory);
+    void load();
+    void applyView();
+    [[nodiscard]] bool fits(const Entry& entry) const;
+    [[nodiscard]] static std::vector<Item> chooseItems(const Entry& entry, const Stock& stock, int times);
 
-    bool open_ = false;
-    bool filterCraftable_ = false;
-    int page_ = 0;
+    RecipeBookState* bound_ = nullptr;
+    RecipeBookState own_;
     int gridWidth_ = 2, gridHeight_ = 2;  // the crafting grid this book fills
-    std::vector<Entry> all_;              // every recipe the book lists (greyed out ones too)
-    std::vector<Entry> entries_;          // what the page shows
+    const RecipeManager* loaded_ = nullptr;
+    std::vector<Entry> all_;       // every recipe there is, by category and then by id
+    std::vector<char> craftable_;  // for each of all_
+    std::vector<Button> buttons_;
+    int tab_ = 0;
+    int page_ = 0;
+    std::string search_;
 };
 
 }  // namespace falcon

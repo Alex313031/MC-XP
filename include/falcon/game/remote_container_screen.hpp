@@ -31,6 +31,9 @@ protected:
     void drawBackground(GuiGraphics& graphics, int mouseX, int mouseY) override;
     void drawLabels(GuiGraphics& graphics, int mouseX, int mouseY) override;
     void slotClicked(const SlotView* view, int slotId, int button, ClickType type) override;
+    void drawOverSlots(GuiGraphics& graphics, int mouseX, int mouseY) override;
+    [[nodiscard]] bool slotsCovered(double x, double y) const override { return hasRecipeBook() && book_.coversSlots(x, y); }
+    [[nodiscard]] bool hasClickedOutside(double x, double y) const override;
 
 private:
     [[nodiscard]] int enchantButtonAt(double x, double y) const;  // the button of an enchanting table under the point (0-2), or -1
@@ -50,8 +53,8 @@ private:
     int cutterScroll_ = 0;  // the first stonecutter row in view
     int loomScroll_ = 0;    // the first loom row in view
 
-    // ---- the recipe book (a crafting table of this game's own) ----
-    [[nodiscard]] bool hasRecipeBook() const { return menu_.kind() == RemoteMenuKind::Crafting && menu_.localCrafting(); }
+    // ---- the recipe book (a crafting table, this game's own or a server's) ----
+    [[nodiscard]] bool hasRecipeBook() const { return menu_.kind() == RemoteMenuKind::Crafting; }
     void layout();  // the window, 177 to the right of the middle of the pair while the page is open
     [[nodiscard]] int bookButtonX() const { return leftPos_ + 5; }  // CraftingScreen: (leftPos + 5, height / 2 - 49)
     [[nodiscard]] int bookButtonY() const { return topPos_ + 34; }

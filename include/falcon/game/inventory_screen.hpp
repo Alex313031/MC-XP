@@ -18,7 +18,8 @@ public:
     InventoryScreen(ScreenNavigator& navigator, ScreenServices& services);
 
     bool mouseClicked(double x, double y, int button) override;
-    bool mouseScrolled(double x, double y, double dy) override;
+    bool keyPressed(int key, int mods) override;
+    void charTyped(unsigned int codePoint) override;
 
 protected:
     void init() override;
@@ -27,6 +28,9 @@ protected:
     void drawBackground(GuiGraphics& graphics, int mouseX, int mouseY) override;
     void drawLabels(GuiGraphics& graphics, int mouseX, int mouseY) override;
     void slotClicked(const SlotView* view, int slotId, int button, ClickType type) override;
+    void drawOverSlots(GuiGraphics& graphics, int mouseX, int mouseY) override;
+    [[nodiscard]] bool slotsCovered(double x, double y) const override { return book_.coversSlots(x, y); }
+    [[nodiscard]] bool hasClickedOutside(double x, double y) const override;
 
 private:
     // The window in the middle of the screen, or 177 to the right of the middle of the pair while the page is open

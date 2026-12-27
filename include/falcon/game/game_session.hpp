@@ -11,6 +11,7 @@
 #include "falcon/game/frame_stats.hpp"
 #include "falcon/game/horse_screen.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
+#include "falcon/game/recipe_book.hpp"
 #include "falcon/game/screen_services.hpp"
 #include "falcon/game/hotbar_hud.hpp"
 #include "falcon/game/mining.hpp"
@@ -339,6 +340,8 @@ public:
         return asked;
     }
     [[nodiscard]] bool advancedTooltips() const { return advancedTooltips_; }
+    // The recipe book of the crafting screens: whether it is open, its filter, and what has been unlocked.
+    [[nodiscard]] RecipeBookState& recipeBookState() { return recipeBookState_; }
     // Puts "diamond_pickaxe" or "apple:5" (an item and a count) into the inventory (--give). False if the item does not exist.
     bool giveItem(const std::string& spec);
     // FALCON_TEST_BOATS: puts one of that boat ("oak_boat") down two and a half blocks in front of the player once the world is open (a
@@ -1547,6 +1550,7 @@ private:
     SystemMemory systemMemory_;
     double systemMemoryAge_ = 1.0e9;
     bool advancedTooltips_ = false;
+    RecipeBookState recipeBookState_;
     int modGuiWidth_ = 427, modGuiHeight_ = 240, modFramebufferWidth_ = 854, modFramebufferHeight_ = 480;  // the window, as the mods are told of it
     // The mod entities the displays ticked in this game tick, and the mods that own the title and the action bar line: one line each, as in the game.
     std::vector<int> pendingModEntityTicks_;

@@ -162,7 +162,7 @@ void ContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const Frame
     mouseX_ = mouseX;
     mouseY_ = mouseY;
     views_ = slotViews();
-    hovered_ = hoveredSlot(mouseX, mouseY);
+    hovered_ = slotsCovered(mouseX, mouseY) ? nullptr : hoveredSlot(mouseX, mouseY);
     // A drag over slots adds the slot under the cursor (the game does it from the mouse-drag event; this is the same, every frame).
     if (quickCrafting_ && hovered_ != nullptr && shouldAddToQuickCraft(*hovered_) &&
         std::find(quickCraftSlots_.begin(), quickCraftSlots_.end(), hovered_->slot) == quickCraftSlots_.end()) {
@@ -180,6 +180,7 @@ void ContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const Frame
     if (hovered_ != nullptr && hovered_->slot->isHighlightable()) {
         g.blitSprite("container/slot_highlight_front", leftPos_ + hovered_->x - 4, topPos_ + hovered_->y - 4, 24, 24);
     }
+    drawOverSlots(g, mouseX, mouseY);
     drawCarried(g, mouseX, mouseY);
     // The tooltip of the hovered stack, unless the cursor holds one.
     if (hovered_ != nullptr && hovered_->slot->hasItem() && menu().carried().isEmpty()) {

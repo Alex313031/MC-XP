@@ -437,31 +437,27 @@ void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir) {
         inv.item(0) = S("oak_log", 8);
         RecipeBook book(2, 2);
         book.refresh(inv);
-        bool planks = false, wood = false;
-        int plankTimes = -1;
-        for (std::size_t i = 0; i < book.entries().size(); ++i) {
-            const RecipeBook::Entry& e = book.entries()[i];
-            if (e.result.item == itemNamed("oak_planks")) {
-                planks = true;
-                plankTimes = book.craftableCount(static_cast<int>(i), inv);
+        const auto find = [](const RecipeBook& in, const char* item) {
+            for (const RecipeBook::Button& button : in.buttons()) {
+                for (const int recipe : button.recipes) {
+                    if (in.recipe(recipe).result.item == itemNamed(item)) return recipe;
+                }
             }
-            wood = wood || e.result.item == itemNamed("oak_wood");
-        }
-        CHECK(planks && wood && plankTimes == 8);  // (one log a time, eight logs)
-        CHECK(book.entries().size() <= book.listed().size());
+            return -1;
+        };
+        const int planks = find(book, "oak_planks");
+        CHECK(planks >= 0 && find(book, "oak_wood") >= 0);
+        CHECK(RecipeBook::timesCraftable(book.recipe(planks), RecipeBook::stockOf(inv)) == 8);  // (one log a time, eight logs)
+        // The game's categories put the recipes on their tabs.
+        CHECK(book.tabVisible(static_cast<int>(RecipeCategory::Building) + 1));
         Inventory half;
         half.item(0) = S("blue_dye", 1);  // a magenta dye takes a red and a pink one too: listed, greyed out
         RecipeBook dyes(2, 2);
         dyes.refresh(half);
-        int magenta = -1;
-        for (std::size_t i = 0; i < dyes.entries().size(); ++i) {
-            if (dyes.entries()[i].result.item == itemNamed("magenta_dye")) magenta = static_cast<int>(i);
-        }
-        CHECK(magenta >= 0 && dyes.craftableCount(magenta, half) == 0);
-        dyes.setFilterCraftable(true, half);
-        bool listed = false;
-        for (const RecipeBook::Entry& e : dyes.entries()) listed = listed || e.result.item == itemNamed("magenta_dye");
-        CHECK(!listed && dyes.listed().size() > dyes.entries().size());
+        const int magenta = find(dyes, "magenta_dye");
+        CHECK(magenta >= 0 && !dyes.craftable(magenta));
+        dyes.toggleFilter();
+        CHECK(find(dyes, "magenta_dye") < 0);
     }
     // The creative tabs, the names and the pictures from the game's files.
     test_creative_tabs_real(dataDir, *items);

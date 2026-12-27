@@ -313,7 +313,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '8'};  // (8: results keep their components and more recipes are read, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '9'};  // (9: the recipe book's category and group are kept, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -433,6 +433,8 @@ public:
             put(out, static_cast<std::uint8_t>(r.ingredientCount));
             for (const Ingredient& i : r.cells) put(out, indexOf(i));
             putResult(out, r.result);
+            putString(out, r.group);
+            put(out, static_cast<std::uint8_t>(r.category));
         }
         put(out, static_cast<std::uint32_t>(m.shapeless_.size()));
         for (const ShapelessRecipe& r : m.shapeless_) {
@@ -440,6 +442,8 @@ public:
             put(out, static_cast<std::uint8_t>(r.ingredients.size()));
             for (const Ingredient& i : r.ingredients) put(out, indexOf(i));
             putResult(out, r.result);
+            putString(out, r.group);
+            put(out, static_cast<std::uint8_t>(r.category));
         }
         put(out, static_cast<std::uint32_t>(m.transmute_.size()));
         for (const TransmuteRecipe& r : m.transmute_) {
@@ -447,6 +451,8 @@ public:
             put(out, indexOf(r.input));
             put(out, indexOf(r.material));
             put(out, itemId(r.result));
+            putString(out, r.group);
+            put(out, static_cast<std::uint8_t>(r.category));
         }
         put(out, static_cast<std::uint32_t>(m.imbue_.size()));
         for (const ImbueRecipe& r : m.imbue_) {
@@ -496,6 +502,14 @@ public:
         }
     }
 
+    // The group and the recipe book category of a crafting recipe.
+    static bool getBook(std::ifstream& in, std::string& group, RecipeCategory& category) {
+        std::uint8_t c = 0;
+        if (!getString(in, group) || !get(in, c) || c > static_cast<std::uint8_t>(RecipeCategory::Redstone)) return false;
+        category = static_cast<RecipeCategory>(c);
+        return true;
+    }
+
     static bool readCache(const fs::path& path, const Fingerprint& fp, RecipeManager& m) {
         std::ifstream in(path, std::ios::binary);
         char magic[4] = {};
@@ -530,7 +544,7 @@ public:
                 std::uint32_t index = 0;
                 if (!get(in, index) || !ingredientAt(index, cell)) return false;
             }
-            if (!getResult(in, r.result)) return false;
+            if (!getResult(in, r.result) || !getBook(in, r.group, r.category)) return false;
             m.shaped_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
@@ -543,7 +557,7 @@ public:
                 std::uint32_t index = 0;
                 if (!get(in, index) || !ingredientAt(index, cell)) return false;
             }
-            if (!getResult(in, r.result)) return false;
+            if (!getResult(in, r.result) || !getBook(in, r.group, r.category)) return false;
             m.shapeless_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
@@ -553,6 +567,7 @@ public:
             std::uint16_t result = 0;
             if (!getString(in, r.id) || !get(in, a) || !get(in, b) || !get(in, result) || !ingredientAt(a, r.input) || !ingredientAt(b, r.material)) return false;
             r.result = static_cast<Item>(result);
+            if (!getBook(in, r.group, r.category)) return false;
             m.transmute_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
@@ -651,11 +666,20 @@ public:
         return true;
     }
 
+    static RecipeCategory categoryOf(const json& doc) {
+        const std::string name = doc.value("category", std::string());
+        if (name == "equipment") return RecipeCategory::Equipment;
+        if (name == "building") return RecipeCategory::Building;
+        if (name == "redstone") return RecipeCategory::Redstone;
+        return RecipeCategory::Misc;
+    }
+
     void shaped(const std::string& id, const json& doc) const {
         if (!doc.contains("pattern") || !doc["pattern"].is_array() || !doc.contains("key") || !doc["key"].is_object()) return;
         ShapedRecipe r;
         r.id = id;
         r.group = doc.value("group", std::string());
+        r.category = categoryOf(doc);
         std::vector<std::string> rows;
         for (const json& row : doc["pattern"]) {
             if (!row.is_string()) return;
@@ -699,6 +723,7 @@ public:
         ShapelessRecipe r;
         r.id = id;
         r.group = doc.value("group", std::string());
+        r.category = categoryOf(doc);
         for (const json& n : doc["ingredients"]) {
             Ingredient ing;
             if (!ingredient(n, ing)) return;
@@ -712,6 +737,8 @@ public:
     void transmute(const std::string& id, const json& doc) const {
         TransmuteRecipe r;
         r.id = id;
+        r.group = doc.value("group", std::string());
+        r.category = categoryOf(doc);
         if (!doc.contains("input") || !doc.contains("material") || !ingredient(doc["input"], r.input) || !ingredient(doc["material"], r.material)) return;
         ItemStack out;
         if (!result(doc.value("result", json()), out)) return;

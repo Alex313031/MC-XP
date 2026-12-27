@@ -38,6 +38,10 @@ struct CraftingInput {
     [[nodiscard]] static CraftingInput fromGrid(int gridWidth, int gridHeight, const std::vector<ItemStack>& grid);
 };
 
+// CraftingBookCategory: the tab of the recipe book a crafting recipe is listed under (the recipe's "category", misc when it names none).
+// In the order the book's search tab lists them.
+enum class RecipeCategory : std::uint8_t { Equipment, Building, Misc, Redstone };
+
 struct ShapedRecipe {
     std::string id;
     int width = 0;
@@ -46,6 +50,7 @@ struct ShapedRecipe {
     bool symmetrical = false;       // the pattern equals its mirror image, so mirroring cannot match anything new
     ItemStack result;
     std::string group;
+    RecipeCategory category = RecipeCategory::Misc;
     int ingredientCount = 0;
     [[nodiscard]] bool matches(const CraftingInput& input) const;
 };
@@ -55,6 +60,7 @@ struct ShapelessRecipe {
     std::vector<Ingredient> ingredients;
     ItemStack result;
     std::string group;
+    RecipeCategory category = RecipeCategory::Misc;
     [[nodiscard]] bool matches(const CraftingInput& input) const;
 };
 
@@ -65,6 +71,8 @@ struct TransmuteRecipe {
     Ingredient input;
     Ingredient material;
     Item result = Item::Air;
+    std::string group;
+    RecipeCategory category = RecipeCategory::Misc;
     [[nodiscard]] bool matches(const CraftingInput& input) const;
 };
 
