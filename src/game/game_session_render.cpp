@@ -718,6 +718,7 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         g.blit(frost, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, frost.width(), frost.height(), frost.width(), frost.height(), (alpha << 24) | 0xFFFFFFu);
     }
     drawBossBars(g, guiWidth, guiHeight);
+    if (!hudHidden_) drawSidebar(g, guiWidth, guiHeight);
 
     // F1 hides the crosshair and the hotbar (the debug screen stays, which is what people take screenshots with).
     if (!hudHidden_ && !usingSpyglass_) {
@@ -755,6 +756,33 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         const float fade = t < 1.0f ? t : (t < 2.0f ? 1.0f : std::max(0.0f, 3.0f - t));
         const auto alpha = static_cast<std::uint32_t>(std::lround(std::clamp(fade, 0.0f, 1.0f) * 255.0f));
         if (alpha > 0) g.fill(0, 0, guiWidth, guiHeight, alpha << 24);
+    }
+}
+
+// Gui.displayScoreboardSidebar: the objective's title over its scores, the highest first and fifteen at most, in a box against the right
+// edge a little below the middle of the screen; the names in white and the numbers in red.
+void GameSession::drawSidebar(GuiGraphics& g, int guiWidth, int guiHeight) {
+    const auto found = objectives_.find(sidebarObjective_);
+    if (sidebarObjective_.empty() || found == objectives_.end()) return;
+    std::vector<std::pair<std::string, int>> entries(found->second.scores.begin(), found->second.scores.end());
+    std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    if (entries.size() > 15) entries.resize(15);
+    const std::string& title = found->second.display;
+    int width = g.textWidth(title);
+    for (const auto& entry : entries) width = std::max(width, g.textWidth(entry.first) + g.textWidth(": ") + g.textWidth(std::to_string(entry.second)));
+    const int rows = static_cast<int>(entries.size());
+    const int bottom = guiHeight / 2 + rows * 9 / 3;
+    const int top = bottom - rows * 9;
+    const int left = guiWidth - width - 3, right = guiWidth - 1;
+    g.fill(left - 2, top - 10, right, top - 1, 0x66000000u);
+    g.fill(left - 2, top - 1, right, bottom, 0x4C000000u);
+    g.text(title, static_cast<float>(left + width / 2 - g.textWidth(title) / 2), static_cast<float>(top - 9), 0xFFFFFFFFu, false);
+    for (int i = 0; i < rows; ++i) {
+        const auto& entry = entries[static_cast<std::size_t>(i)];
+        const float y = static_cast<float>(top + i * 9);
+        const std::string score = std::to_string(entry.second);
+        g.text(entry.first, static_cast<float>(left), y, 0xFFFFFFFFu, false);
+        g.text(score, static_cast<float>(right - g.textWidth(score)), y, 0xFFFF5555u, false);
     }
 }
 

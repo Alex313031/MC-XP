@@ -944,7 +944,22 @@ void CommandRunner::scoreboardCommand() {
             if (o == nullptr) return;
             const std::string was = shown(*o);
             s.objectives_.erase(name);
+            if (s.sidebarObjective_ == name) s.sidebarObjective_.clear();
             return say(tr("commands.scoreboard.objectives.remove.success", {was}));
+        }
+        if (has("setdisplay")) {  // only the sidebar is drawn: the list and below_name need a player list and name tags of their own
+            const std::string slot = has("sidebar") ? "sidebar" : arg("slot");
+            if (slot != "sidebar") return unsupported("/scoreboard setdisplay " + slot);
+            if (find("objective") == nullptr) {
+                if (s.sidebarObjective_.empty()) return fail(tr("commands.scoreboard.objectives.display.alreadyEmpty"));
+                s.sidebarObjective_.clear();
+                return say(tr("commands.scoreboard.objectives.display.cleared", {slot}));
+            }
+            GameSession::Objective* o = objectiveNamed(name);
+            if (o == nullptr) return;
+            if (s.sidebarObjective_ == name) return fail(tr("commands.scoreboard.objectives.display.alreadySet"));
+            s.sidebarObjective_ = name;
+            return say(tr("commands.scoreboard.objectives.display.set", {slot, shown(*o)}));
         }
         if (has("modify") && has("displayname")) {
             GameSession::Objective* o = objectiveNamed(name);
