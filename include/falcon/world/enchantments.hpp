@@ -183,11 +183,13 @@ private:
 
 // EnchantmentHelper.getAvailableEnchantmentResults: every level of every enchantment the power `level` can buy for that item —
 // the table's tag, what supports the item, and the level's own min_cost..max_cost.
-[[nodiscard]] std::vector<AppliedEnchantment> availableEnchantments(int level, Item item, const EnchantmentRegistry& registry);
+[[nodiscard]] std::vector<AppliedEnchantment> availableEnchantments(int level, Item item, const EnchantmentRegistry& registry,
+                                                                     bool treasure = false);  // (treasure: loot may hold the ones a table never offers)
 
 // EnchantmentHelper.selectEnchantment: what the table puts on the item for `level` — one pick by weight, then more while a roll
 // (50) stays under the power, each of them compatible with what is already picked, the power halved each time.
-[[nodiscard]] std::vector<AppliedEnchantment> rollEnchantments(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random);
+[[nodiscard]] std::vector<AppliedEnchantment> rollEnchantments(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random,
+                                                                 bool treasure = false);
 
 // The one enchantment an offer's clue names: a pick from that same roll (EnchantmentMenu.getEnchantmentList + the clue).
 [[nodiscard]] std::optional<AppliedEnchantment> clueOf(int level, Item item, const EnchantmentRegistry& registry, std::mt19937& random);

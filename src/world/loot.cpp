@@ -248,6 +248,32 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                                                  : static_cast<float>(number("value", 0.0));
             }
             stack.damage = static_cast<int>(std::lround(static_cast<double>(fraction) * static_cast<double>(stack.maxDamage())));
+        } else if ((type == "enchant_with_levels" || type == "enchant_randomly") && enchantments_ != nullptr) {
+            const json options = m.contains("options") ? m["options"] : json();
+            std::vector<AppliedEnchantment> picked;
+            if (type == "enchant_with_levels") {
+                const auto levels = m.find("levels");
+                picked = rollEnchantments(levels != m.end() ? sampleCount(*levels, c) : 30, stack.item, *enchantments_, c.random, true);
+            } else {
+                // EnchantRandomlyFunction: one enchantment of the options that goes on the item, at any of its levels.
+                std::vector<const EnchantmentDef*> fit;
+                const bool book = stack.type().name == "book";
+                for (const EnchantmentDef& def : enchantments_->all()) {
+                    bool wanted = !options.is_string() || options.get<std::string>().starts_with("#") || options.get<std::string>() == def.id;
+                    if (options.is_array()) wanted = std::find(options.begin(), options.end(), def.id) != options.end();
+                    if (wanted && (book || def.supports(stack.item))) fit.push_back(&def);
+                }
+                if (!fit.empty()) {
+                    const EnchantmentDef& def = *fit[static_cast<std::size_t>(c.between(0, static_cast<int>(fit.size()) - 1))];
+                    picked.push_back({def.id, c.between(1, def.maxLevel)});
+                }
+            }
+            if (!picked.empty()) {
+                if (stack.type().name == "book") {  // (an enchanted book is its own item)
+                    if (const auto enchanted = itemRegistry().find("enchanted_book")) stack = ItemStack(*enchanted, stack.count);
+                }
+                stack.enchantments = std::move(picked);
+            }
         } else if (type == "apply_bonus") {  // the fortune and looting formulas of the tables
             const std::string formula = withoutNamespace(m.value("formula", std::string()));
             const int level = c.enchantedLevel(m.value("enchantment", std::string()));
