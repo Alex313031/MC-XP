@@ -688,6 +688,26 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
         const Texture2D& blur = g.textures().get("misc/pumpkinblur.png");
         g.blit(blur, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, blur.width(), blur.height(), blur.width(), blur.height());
     }
+    // ScreenEffectRenderer.renderWater: with the eyes under water a faint picture of it drifts over the view as the head turns, lit as the
+    // spot is. The game's quad shows the tile about five sevenths of the screen's height wide, moved by a 64th of a tile a degree.
+    if (perspective_ == 0 && info_.gameType != 3 && player_.isUnderWater() && resources_.readBytes(TextureManager::locationOf("misc/underwater.png"))) {
+        const Texture2D& water = g.textures().get("misc/underwater.png");
+        int sky = 15, block = 0;
+        renderer_.lightAt(static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y + player_.eyeHeight())), static_cast<int>(std::floor(player_.z)), sky, block);
+        const std::array<float, 3> light = entityLightColor(sky, block, effectiveGamma());
+        std::uint32_t color = 26u << 24;  // (alpha 0.1)
+        for (int i = 0; i < 3; ++i) color |= static_cast<std::uint32_t>(std::clamp(light[static_cast<std::size_t>(i)], 0.0f, 1.0f) * 255.0f) << (16 - 8 * i);
+        const int tile = std::max(1, guiHeight * 5 / 7);
+        const auto shift = [tile](float degrees) {
+            const float turns = std::fmod(-degrees / 64.0f, 1.0f);
+            return static_cast<int>((turns < 0.0f ? turns + 1.0f : turns) * static_cast<float>(tile));
+        };
+        for (int y = shift(player_.pitch) - tile; y < guiHeight; y += tile) {
+            for (int x = shift(player_.yaw) - tile; x < guiWidth; x += tile) {
+                g.blit(water, x, y, 0.0f, 0.0f, tile, tile, water.width(), water.height(), water.width(), water.height(), color);
+            }
+        }
+    }
     drawFireOverlay(g, guiWidth, guiHeight);
     drawPortalOverlay(g, guiWidth, guiHeight);
     drawSpyglassOverlay(g, guiWidth, guiHeight);
