@@ -612,6 +612,12 @@ void BlockPhysics::fireTick(int x, int y, int z) {
 
 // Lava sets fire to the air above it where something near burns, and to flammable blocks next to it.
 void BlockPhysics::lavaRandomTick(int x, int y, int z) {
+    if (fireSpreadRadius_ == 0) return;  // LavaFluid.randomTick: no fire where fire may not spread
+    if (fireSpreadRadius_ > 0 && host_.player) {
+        const PhysicsPlayer player = host_.player();
+        const double dx = x + 0.5 - (player.box.minX + player.box.maxX) * 0.5, dz = z + 0.5 - (player.box.minZ + player.box.maxZ) * 0.5;
+        if (dx * dx + dz * dz > static_cast<double>(fireSpreadRadius_) * fireSpreadRadius_) return;
+    }
     const auto flammable = [this](int a, int b, int c) { return registry_.state(block(a, b, c)).has(kStateIgnitedByLava); };
     const int i = nextInt(3);
     if (i > 0) {
