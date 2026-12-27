@@ -18,6 +18,19 @@ void GameSession::tickContact() {
         const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y - 0.2)), z = static_cast<int>(std::floor(player_.z));
         if (registry_->type(renderer_.level().block(x, y, z)).name == "magma_block") hurt(1.0f, false, false, DamageKind::Fire, "hotFloor");
     }
+    // Entity.checkInsideBlocks: every cell the body overlaps (a hair inside its faces) gets a say.
+    const Aabb box = player_.boundingBox().deflated(1.0E-5);
+    bool cactus = false;
+    for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY)); ++y) {
+        for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX)); ++x) {
+            for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ)); ++z) {
+                const Block cell = renderer_.level().block(x, y, z);
+                const std::string& name = registry_->type(cell).name;
+                if (name == "cactus") cactus = true;
+            }
+        }
+    }
+    if (cactus) hurt(1.0f, false, false, DamageKind::Generic, "cactus");  // CactusBlock.entityInside
 }
 
 }  // namespace falcon
