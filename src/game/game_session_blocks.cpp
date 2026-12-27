@@ -4,6 +4,7 @@
 #include "falcon/game/block_placement.hpp"
 #include "falcon/game/effect_rules.hpp"
 #include "falcon/world/block_outlines.hpp"
+#include "falcon/world/block_stacking.hpp"
 #include "falcon/game/creative_tabs.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
@@ -1113,25 +1114,30 @@ void GameSession::interact(double dt, bool active) {
                 return;
             }
         }
-        // SlabBlock.canBeReplaced: a slab put on the open side of a half slab of the same kind makes the double slab.
+        // Block.canBeReplaced by more of itself: a slab's other half, snow layers, candles, sea pickles, turtle eggs, petals. The clicked
+        // block is asked first, then whatever stands beside the clicked face.
         if (!useStack.isEmpty() && useStack.type().blockIndex >= 0) {
-            const Block under = renderer_.level().block(target_->x, target_->y, target_->z);
             const int heldIndex = useStack.type().blockIndex;
-            if (registry_->state(under).block == heldIndex && registry_->get(under, "type").size() > 0 && registry_->type(heldIndex).name.size() > 5 &&
-                registry_->type(heldIndex).name.compare(registry_->type(heldIndex).name.size() - 5, 5, "_slab") == 0) {
-                const std::string_view half = registry_->get(under, "type");
-                if ((half == "bottom" && target_->face == kUp) || (half == "top" && target_->face == kDown)) {
-                    setBlock(target_->x, target_->y, target_->z, registry_->with(under, "type", "double"));
-                    const std::array<double, 3> where = {target_->x + 0.5, target_->y + 0.5, target_->z + 0.5};
-                    const BlockType& slab = registry_->type(under);
-                    playBlockSound(under, "place", breakOrPlaceMix(slab.soundVolume, slab.soundPitch), SoundSource::Blocks, &where);
-                    swingArm(useOffHand);
-                    if (!creative() && !remote_) {  // (on a server the new count comes from it)
-                        useStack.shrink(1);
-                        if (useStack.isEmpty()) useStack = ItemStack();
-                    }
-                    return;
+            const double cursorY = eye[1] + look[1] * target_->distance - target_->y;
+            std::array<int, 3> at{target_->x, target_->y, target_->z};
+            auto more = stackedBlock(*registry_, renderer_.level().block(at[0], at[1], at[2]), heldIndex, {target_->face, cursorY, true, player_.sneaking});
+            if (!more) {
+                at = target_->placePosition();
+                if (at[1] >= kMinY && at[1] < kMaxY) {
+                    more = stackedBlock(*registry_, renderer_.level().block(at[0], at[1], at[2]), heldIndex, {target_->face, cursorY, false, player_.sneaking});
                 }
+            }
+            if (more) {
+                setBlock(at[0], at[1], at[2], *more);
+                const std::array<double, 3> where = {at[0] + 0.5, at[1] + 0.5, at[2] + 0.5};
+                const BlockType& stacked = registry_->type(*more);
+                playBlockSound(*more, "place", breakOrPlaceMix(stacked.soundVolume, stacked.soundPitch), SoundSource::Blocks, &where);
+                swingArm(useOffHand);
+                if (!creative() && !remote_) {  // (on a server the new count comes from it)
+                    useStack.shrink(1);
+                    if (useStack.isEmpty()) useStack = ItemStack();
+                }
+                return;
             }
         }
         // BlockPlaceContext: aiming at a block that can be replaced (grass, ferns, dead bushes, snow, water ...) puts the new block in ITS place; any other

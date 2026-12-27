@@ -541,6 +541,7 @@ add_library(falcon_core
     src/world/container_access.cpp
     src/world/collision_shapes.cpp
     src/world/block_outlines.cpp
+    src/world/block_stacking.cpp
     src/world/block_support.cpp
     src/world/block_tags.cpp
     src/world/tag_index.cpp
