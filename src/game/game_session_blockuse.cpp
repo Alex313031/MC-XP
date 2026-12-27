@@ -3,6 +3,7 @@
 #include "falcon/game/game_session.hpp"
 
 #include "falcon/world/block_physics.hpp"
+#include "falcon/world/cauldron.hpp"
 
 #include <array>
 #include <cmath>
@@ -70,6 +71,52 @@ void GameSession::explodeBed(int x, int y, int z) {
     setBlock(x, y, z, Block::Air);
     setBlock(x + dx, y, z + dz, Block::Air);
     if (physics_) physics_->explode(x + 0.5, y + 0.5, z + 0.5, 5.0f, true);
+}
+
+// CauldronInteraction's WATER entries for BannerItem and ShulkerBoxBlock: the water takes a banner's last pattern off, or a box's colour,
+// and loses a level for it.
+bool GameSession::washInCauldron(ItemStack& stack, const BlockHit& hit) {
+    const Block at = renderer_.level().block(hit.x, hit.y, hit.z);
+    if (stack.isEmpty() || registry_->type(at).name != "water_cauldron") return false;
+    const std::string& name = stack.type().name;
+    ItemStack washed = stack.copyWithCount(1);
+    const char* event = nullptr;
+    if (name.ends_with("_shulker_box")) {
+        const auto plain = itemRegistry().find("shulker_box");
+        if (!plain) return false;
+        washed.item = *plain;
+        event = "item.dye.use";
+    } else if (name.ends_with("_banner")) {
+        // The last {pattern, color} of the banner_patterns list goes, and the list with it when that was the only one.
+        const std::size_t list = washed.components.find("banner_patterns");
+        const std::size_t open = list == std::string::npos ? list : washed.components.find('[', list);
+        const std::size_t close = open == std::string::npos ? open : washed.components.find(']', open);
+        if (close == std::string::npos) return false;
+        const std::size_t last = washed.components.rfind('{', close);
+        if (last == std::string::npos || last < open) return false;
+        const std::size_t comma = washed.components.rfind(',', last);
+        if (comma != std::string::npos && comma > open) {
+            washed.components.erase(comma, close - comma);
+        } else {
+            washed.components.erase(last, close - last);
+        }
+        event = "item.dye.use";
+    }
+    if (event == nullptr) return false;
+    const cauldron::Contents before = cauldron::contentsOf(*registry_, at);
+    const cauldron::Contents after = before.level > 1 ? cauldron::Contents{cauldron::Fill::Water, before.level - 1} : cauldron::Contents{};
+    setBlock(hit.x, hit.y, hit.z, cauldron::stateOf(*registry_, after));
+    const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
+    playWorldSound(event, SoundSource::Blocks, 1.0f, 1.0f, &where);
+    if (!creative()) {
+        if (stack.count <= 1) {
+            stack = washed;
+        } else {
+            stack.shrink(1);
+            if (!inventory_.add(washed)) dropFromPlayer(washed);
+        }
+    }
+    return true;
 }
 
 }  // namespace falcon

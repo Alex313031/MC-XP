@@ -141,6 +141,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
         }
     }
     if (useRespawnAnchor(stack, hit)) return true;
+    if (washInCauldron(stack, hit)) return true;
     // BellBlock.useWithoutItem: a hand on the side of the bell rings it (the top of a standing one and the posts do not).
     if (block == "bell" && handFree && hit.face != kDown && hit.face != kUp) {
         playWorldSound("block.bell.use", SoundSource::Blocks, 2.0f, 1.0f, &where);
