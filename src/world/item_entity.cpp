@@ -65,6 +65,13 @@ ItemEntity& ItemEntities::spawn(ItemStack stack, double x, double y, double z, d
     return items_.back();
 }
 
+// The items registered with Item.Properties.fireResistant() (Items): all of netherite but its template, and ancient debris.
+bool isFireResistant(const ItemStack& stack) {
+    if (stack.isEmpty()) return false;
+    const std::string& name = stack.type().name;
+    return name == "ancient_debris" || (name.starts_with("netherite_") && name != "netherite_upgrade_smithing_template");
+}
+
 // ItemEntity.tick.
 namespace {
 constexpr double kMergeCell = 4.0;
@@ -95,14 +102,15 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
         e.zo = e.z;
         const Block cell = level.block(blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z));
         const StateInfo& here = registry.state(cell);
-        if (here.has(kStateLava)) {  // the lava burns it up
+        const bool fireproof = isFireResistant(e.stack);
+        if (here.has(kStateLava) && !fireproof) {  // the lava burns it up
             e.stack = ItemStack();
             continue;
         }
         // A flame burns a dropped item up too (ItemEntity is not fire immune: Entity.baseTick sets a body alight and an item does not
         // last). It takes a second in the fire, so an item thrown through one on its way past survives; a fire that goes out lets it be.
         const std::string& cellName = registry.type(cell).name;
-        if (cellName == "fire" || cellName == "soul_fire") {
+        if (!fireproof && (cellName == "fire" || cellName == "soul_fire")) {
             if (++e.fireTicks >= ItemEntity::kFireTicks) {
                 e.stack = ItemStack();
                 continue;
@@ -133,11 +141,10 @@ void ItemEntities::tick(const Level& level, const std::function<bool(int chunkX,
             e.vx *= 0.99;
             e.vz *= 0.99;
             e.vy += e.vy < 0.06 ? 5.0E-4 : 0.0;
-            // EntityFluidInteraction: a current carries what lies in it.
-            const std::array<double, 3> flow = FluidSimulator::flowAt(level, blockFloor(e.x), blockFloor(e.y + 0.1), blockFloor(e.z));
-            e.vx += flow[0] * 0.014;
-            e.vy += flow[1] * 0.014;
-            e.vz += flow[2] * 0.014;
+        } else if (here.has(kStateLava)) {  // setUnderLavaMovement: what does not burn drifts up through lava
+            e.vx *= 0.95;
+            e.vz *= 0.95;
+            e.vy += e.vy < 0.06 ? 5.0E-4 : 0.0;
         } else {
             e.vy -= 0.04;  // gravity
         }
