@@ -269,6 +269,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
             if (!s.isEmpty() && r.input.test(s.item)) {
                 out.customName = s.customName;
                 out.components = s.components;
+                out.contents = s.contents;  // (a dyed shulker box or bundle keeps what is in it)
                 break;
             }
         }
