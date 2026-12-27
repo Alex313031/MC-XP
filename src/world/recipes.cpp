@@ -313,7 +313,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '7'};  // (7: the dye and other special recipes are in the table, so an older cache is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '8'};  // (8: results keep their components and more recipes are read, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -368,12 +368,15 @@ public:
     static void putResult(std::ostream& out, const ItemStack& s) {
         put(out, itemId(s.item));
         put(out, static_cast<std::int32_t>(s.count));
+        putString(out, s.components);
     }
     static bool getResult(std::istream& in, ItemStack& s) {
         std::uint16_t id = 0;
         std::int32_t count = 0;
-        if (!get(in, id) || !get(in, count)) return false;
+        std::string components;
+        if (!get(in, id) || !get(in, count) || !getString(in, components)) return false;
         s = ItemStack(static_cast<Item>(id), count);
+        s.components = std::move(components);
         return true;
     }
 
@@ -643,6 +646,8 @@ public:
         const auto item = items_.find(node["id"].get<std::string>());
         if (!item) return false;
         out = ItemStack(*item, node.value("count", 1));
+        // (a result may carry components of its own: the flower's effect in a suspicious stew)
+        if (const auto components = node.find("components"); components != node.end() && components->is_object()) out.components = components->dump();
         return true;
     }
 
