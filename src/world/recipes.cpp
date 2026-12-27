@@ -236,6 +236,18 @@ bool ImbueRecipe::matches(const CraftingInput& grid) const {
     return true;
 }
 
+bool RocketRecipe::matches(const CraftingInput& grid, int& fuelCount) const {
+    int shells = 0;
+    fuelCount = 0;
+    for (const ItemStack& s : grid.items) {
+        if (s.isEmpty()) continue;
+        if (shell.test(s.item)) ++shells;
+        else if (fuel.test(s.item)) ++fuelCount;
+        else return false;
+    }
+    return shells == 1 && fuelCount >= 1 && fuelCount <= 3;
+}
+
 std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) const {
     if (input.ingredientCount == 0) return std::nullopt;
     int index = 0;
@@ -267,6 +279,13 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         if (!out.potion.isEmpty()) out.tintColor = out.potion.color;
         return CraftingMatch{out, index};
     }
+    for (const RocketRecipe& r : rockets_) {
+        int fuel = 0;
+        if (!r.matches(input, fuel)) continue;
+        ItemStack out = r.result;
+        if (fuel > 1) out.components = "{minecraft:fireworks:{flight_duration:" + std::to_string(fuel) + "}}";  // (1 is the item's own)
+        return CraftingMatch{out, index};
+    }
     return std::nullopt;
 }
 
@@ -274,7 +293,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '5'};  // (5: the imbue recipes are in the table, so a cache written by 4 is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '6'};  // (6: the imbue and rocket recipes are in the table, so an older cache is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -368,6 +387,10 @@ public:
             (void)indexOf(r.source);
             (void)indexOf(r.material);
         }
+        for (const RocketRecipe& r : m.rockets_) {
+            (void)indexOf(r.shell);
+            (void)indexOf(r.fuel);
+        }
         out.write(kRecipeCacheMagic, 4);
         put(out, fp);
         put(out, static_cast<std::uint32_t>(ordered.size()));
@@ -404,6 +427,13 @@ public:
             putString(out, r.id);
             put(out, indexOf(r.source));
             put(out, indexOf(r.material));
+            putResult(out, r.result);
+        }
+        put(out, static_cast<std::uint32_t>(m.rockets_.size()));
+        for (const RocketRecipe& r : m.rockets_) {
+            putString(out, r.id);
+            put(out, indexOf(r.shell));
+            put(out, indexOf(r.fuel));
             putResult(out, r.result);
         }
         put(out, static_cast<std::uint32_t>(m.cooking_.size()));
@@ -497,6 +527,13 @@ public:
             std::uint32_t a = 0, b = 0;
             if (!getString(in, r.id) || !get(in, a) || !get(in, b) || !ingredientAt(a, r.source) || !ingredientAt(b, r.material) || !getResult(in, r.result)) return false;
             m.imbue_.push_back(std::move(r));
+        }
+        if (!get(in, count) || count > 100000) return false;
+        for (std::uint32_t k = 0; k < count; ++k) {
+            RocketRecipe r;
+            std::uint32_t a = 0, b = 0;
+            if (!getString(in, r.id) || !get(in, a) || !get(in, b) || !ingredientAt(a, r.shell) || !ingredientAt(b, r.fuel) || !getResult(in, r.result)) return false;
+            m.rockets_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
         for (std::uint32_t k = 0; k < count; ++k) {
@@ -640,6 +677,14 @@ public:
         m_.imbue_.push_back(std::move(r));
     }
 
+    void rocket(const std::string& id, const json& doc) const {
+        RocketRecipe r;
+        r.id = id;
+        if (!doc.contains("shell") || !doc.contains("fuel") || !ingredient(doc["shell"], r.shell) || !ingredient(doc["fuel"], r.fuel)) return;
+        if (!result(doc.value("result", json()), r.result)) return;
+        m_.rockets_.push_back(std::move(r));
+    }
+
     void cooking(const std::string& id, CookingKind kind, const json& doc) const {
         CookingRecipe r;
         r.id = id;
@@ -741,6 +786,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.transmute(id, *doc);
         } else if (type == "crafting_imbue") {
             builder.imbue(id, *doc);
+        } else if (type == "crafting_special_firework_rocket") {
+            builder.rocket(id, *doc);
         } else if (type == "smelting") {
             builder.cooking(id, CookingKind::Smelting, *doc);
         } else if (type == "blasting") {

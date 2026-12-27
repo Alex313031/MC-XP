@@ -78,6 +78,16 @@ struct ImbueRecipe {
     [[nodiscard]] bool matches(const CraftingInput& input) const;
 };
 
+// crafting_special_firework_rocket (FireworkRocketRecipe): one `shell` and one to three `fuel` give rockets whose flight lasts by the
+// fuel. (The stars the game also takes are not made here, so a grid with one in it matches nothing.)
+struct RocketRecipe {
+    std::string id;
+    Ingredient shell;
+    Ingredient fuel;
+    ItemStack result;
+    [[nodiscard]] bool matches(const CraftingInput& input, int& fuelCount) const;
+};
+
 // smelting (a furnace), blasting (a blast furnace: ores and metal), smoking (a smoker: food) and campfire cooking (a campfire) : one ingredient cooked into one
 // result. No block entity of Falcon's is a campfire, so a campfire recipe is in the table and is found by findCooking, and nothing cooks in a campfire yet.
 enum class CookingKind : std::uint8_t { Smelting, Blasting, Smoking, Campfire };
@@ -198,7 +208,7 @@ public:
 
     [[nodiscard]] bool isFromGameData() const { return fromGameData_; }
     [[nodiscard]] bool isFromCache() const { return fromCache_; }
-    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size() + imbue_.size() + brewing_.size(); }
+    [[nodiscard]] std::size_t recipeCount() const { return shaped_.size() + shapeless_.size() + transmute_.size() + imbue_.size() + rockets_.size() + brewing_.size(); }
     [[nodiscard]] const std::vector<ShapedRecipe>& shaped() const { return shaped_; }
     [[nodiscard]] const std::vector<ShapelessRecipe>& shapeless() const { return shapeless_; }
     [[nodiscard]] const std::vector<TransmuteRecipe>& transmute() const { return transmute_; }
@@ -228,6 +238,7 @@ private:
     std::vector<ShapelessRecipe> shapeless_;
     std::vector<TransmuteRecipe> transmute_;
     std::vector<ImbueRecipe> imbue_;
+    std::vector<RocketRecipe> rockets_;
     std::vector<CookingRecipe> cooking_;
     std::vector<BrewingRecipe> brewing_;
 };
