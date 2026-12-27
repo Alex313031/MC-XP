@@ -1078,7 +1078,7 @@ void CommandRunner::itemReplace() {
         const int count = find("count") != nullptr ? std::atoi(arg("count").c_str()) : 1;
         stack = made->copyWithCount(std::min(count, made->maxStackSize()));
     } else {
-        const std::optional<DataTarget> source = dataTarget(literals.back() == "from" ? "storage" : literals.back(), "source");
+        const std::optional<DataTarget> source = dataTarget(literals.back(), "source");
         if (!source) return;
         const ItemStack* from = slotOf(*source, arg("sourceSlots"));
         if (from == nullptr) return fail(tr("commands.item.source.no_such_slot", {arg("sourceSlots")}));
