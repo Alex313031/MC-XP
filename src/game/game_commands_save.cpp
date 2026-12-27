@@ -45,6 +45,7 @@ void GameSession::saveCommandData() const {
         root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}, {"statSeen", o.statSeen}};
     }
     root["sidebar"] = sidebarObjective_;
+    root["teamSidebars"] = teamSidebars_;
     root["border"] = {{"x", border_.x}, {"z", border_.z}, {"from", border_.from}, {"to", border_.to},
                       {"start", border_.startTick}, {"end", border_.endTick}, {"damage", border_.damagePerBlock}, {"safeZone", border_.safeZone},
                       {"warningBlocks", border_.warningBlocks}, {"warningTime", border_.warningTime}};
@@ -100,6 +101,7 @@ void GameSession::loadCommandData() {
             o.statSeen = v.value("statSeen", std::int64_t{-1});
         }
         sidebarObjective_ = root.value("sidebar", std::string());
+        teamSidebars_ = root.value("teamSidebars", std::map<std::string, std::string>());
         if (const auto border = root.find("border"); border != root.end()) {
             border_.x = border->value("x", 0.0);
             border_.z = border->value("z", 0.0);

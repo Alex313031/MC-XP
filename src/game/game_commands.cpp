@@ -567,16 +567,18 @@ void CommandRunner::scoreboardCommand() {
         }
         if (has("setdisplay")) {  // only the sidebar is drawn: the list and below_name need a player list and name tags of their own
             const std::string slot = has("sidebar") ? "sidebar" : arg("slot");
-            if (slot != "sidebar") return unsupported("/scoreboard setdisplay " + slot);
+            const bool teamSlot = slot.rfind("sidebar.team.", 0) == 0;
+            if (slot != "sidebar" && !teamSlot) return unsupported("/scoreboard setdisplay " + slot);
+            std::string& shownThere = teamSlot ? s.teamSidebars_[slot.substr(13)] : s.sidebarObjective_;
             if (find("objective") == nullptr) {
-                if (s.sidebarObjective_.empty()) return fail(tr("commands.scoreboard.objectives.display.alreadyEmpty"));
-                s.sidebarObjective_.clear();
+                if (shownThere.empty()) return fail(tr("commands.scoreboard.objectives.display.alreadyEmpty"));
+                shownThere.clear();
                 return say(tr("commands.scoreboard.objectives.display.cleared", {slot}));
             }
             GameSession::Objective* o = objectiveNamed(name);
             if (o == nullptr) return;
-            if (s.sidebarObjective_ == name) return fail(tr("commands.scoreboard.objectives.display.alreadySet"));
-            s.sidebarObjective_ = name;
+            if (shownThere == name) return fail(tr("commands.scoreboard.objectives.display.alreadySet"));
+            shownThere = name;
             return say(tr("commands.scoreboard.objectives.display.set", {slot, shown(*o)}));
         }
         if (has("modify") && has("displayname")) {

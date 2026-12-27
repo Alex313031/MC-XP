@@ -1636,6 +1636,7 @@ private:
     };
     std::map<std::string, Objective> objectives_;
     std::string sidebarObjective_;  // /scoreboard objectives setdisplay sidebar
+    std::map<std::string, std::string> teamSidebars_;  // ... sidebar.team.<colour>: the colour and its objective
     struct Team {  // /team (PlayerTeam); members are score holders
         std::string display, color, prefix, suffix;  // color: a ChatFormatting name, "" for none
         bool friendlyFire = true, seeFriendlyInvisibles = true;

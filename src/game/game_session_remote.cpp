@@ -1646,13 +1646,19 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
         static const char* const kOwners[] = {"Steve_the_Builder", "Alex", "xX_Miner_Xx", "Notch", "jeb_"};
         for (int i = 0; i < 5; ++i) lines.push_back({StyledText{TextSpan{kOwners[i]}}, 1200 - i * 173});
     } else if (remote_ == nullptr) {  // this world's own /scoreboard
-        const auto found = objectives_.find(sidebarObjective_);
-        if (sidebarObjective_.empty() || found == objectives_.end()) return;
+        // Gui.renderScoreboardSidebar: the slot of the player's team colour, when something is shown there, else the plain sidebar.
+        std::string shown = sidebarObjective_;
+        if (const auto team = teams_.find(teamOf(services_.playerName)); team != teams_.end()) {
+            const auto slot = teamSidebars_.find(team->second.color);
+            if (slot != teamSidebars_.end() && !slot->second.empty()) shown = slot->second;
+        }
+        const auto found = objectives_.find(shown);
+        if (shown.empty() || found == objectives_.end()) return;
         title.push_back(TextSpan{found->second.display});
         std::vector<std::pair<std::string, int>> scores(found->second.scores.begin(), found->second.scores.end());
         std::stable_sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
         if (scores.size() > 15) scores.resize(15);
-        for (const auto& [owner, value] : scores) lines.push_back({StyledText{TextSpan{owner}}, value});
+        for (const auto& [owner, value] : scores) lines.push_back({parseLegacyFormatting(teamedName(owner)), value});
     } else {
         if (remote_->sidebarObjective().empty()) return;
         const auto found = remote_->objectives().find(remote_->sidebarObjective());
