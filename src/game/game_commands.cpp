@@ -1415,8 +1415,8 @@ void CommandRunner::stopSoundCommand() {
 
 // ---- /clone (CloneCommands) -------------------------------------------------------------------------------------
 // clone <begin> <end> <destination> [replace|masked|filtered <filter>|strict ...] [normal|force|move]. The source box is read into memory first, so a
-// copy that runs into itself is the game's overlap error rather than a half-copied box (unless "force"). Blocks are what is copied: a chest's own
-// contents are a block entity, and those are not moved (the game's clone carries them; Falcon's chests would go on holding what they held).
+// copy that runs into itself is the game's overlap error rather than a half-copied box (unless "force"). What a chest or a furnace holds goes with
+// its block, and what stood where a copy lands is cleared without spilling (Clearable.tryClear).
 void CommandRunner::cloneBlocks() {
     const Pos begin = position(arg("begin"), true), end = position(arg("end"), true), dest = position(arg("destination"), true);
     if (!begin.ok || !end.ok || !dest.ok) return;
@@ -1447,6 +1447,25 @@ void CommandRunner::cloneBlocks() {
             for (int x = x0; x <= x1; ++x) source[i++] = s.renderer_.level().block(x, y, z);
         }
     }
+    // The contents of the containers being copied, by their place in `source`.
+    struct Held {
+        StorageKind kind;
+        std::vector<ItemStack> items;
+        FurnaceState furnace;
+    };
+    std::map<std::size_t, Held> held;
+    i = 0;
+    for (int y = y0; y <= y1; ++y) {
+        for (int z = z0; z <= z1; ++z) {
+            for (int x = x0; x <= x1; ++x, ++i) {
+                BlockStorage* storage = s.storages_.find({x, y, z});
+                if (storage == nullptr || (masked && s.registry_->isAir(source[i])) || (filtered && !matches(source[i], filter))) continue;
+                Held kept{storage->kind, {}, storage->furnace};
+                for (int slot = 0; slot < storage->items.size(); ++slot) kept.items.push_back(storage->items.item(slot));
+                held.emplace(i, std::move(kept));
+            }
+        }
+    }
     const bool move = has("move");
     int changed = 0;
     s.renderer_.beginBatch();
@@ -1457,7 +1476,9 @@ void CommandRunner::cloneBlocks() {
         for (int y = y0; y <= y1; ++y) {
             for (int z = z0; z <= z1; ++z) {
                 for (int x = x0; x <= x1; ++x) {
-                    if (copied(source[i++])) s.setBlock(x, y, z, Block::Air);
+                    if (!copied(source[i++])) continue;
+                    s.storages_.take({x, y, z});  // (moved, not broken: nothing spills)
+                    s.setBlock(x, y, z, Block::Air);
                 }
             }
         }
@@ -1467,7 +1488,18 @@ void CommandRunner::cloneBlocks() {
         for (int z = z0; z <= z1; ++z) {
             for (int x = x0; x <= x1; ++x) {
                 const Block old = source[i++];
-                if (copied(old) && s.setBlock(x + dx, y + dy, z + dz, old)) ++changed;
+                if (!copied(old)) continue;
+                const std::array<int, 3> to{x + dx, y + dy, z + dz};
+                s.storages_.take(to);
+                const bool placed = s.setBlock(to[0], to[1], to[2], old);
+                const auto kept = held.find(i - 1);
+                if (kept != held.end()) {
+                    BlockStorage& made = s.storages_.ensure(to, kept->second.kind, static_cast<int>(kept->second.items.size()));
+                    for (std::size_t slot = 0; slot < kept->second.items.size(); ++slot) made.items.item(static_cast<int>(slot)) = kept->second.items[slot];
+                    made.furnace = kept->second.furnace;
+                    made.items.setChanged();
+                }
+                if (placed || kept != held.end()) ++changed;
             }
         }
     }
