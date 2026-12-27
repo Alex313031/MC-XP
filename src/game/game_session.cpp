@@ -1095,6 +1095,14 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
         BlockStorage& storage = storages_.ensure({x, y, z}, StorageKind::Spawner);
         if (storage.spawner.mob.empty()) storage.spawner.mob = defaultSpawnerMob(x, y, z);
     }
+    // WetSpongeBlock.onPlace: in the Nether it dries at once.
+    if (dimension_ == 1 && isBlockNamed(block, "wet_sponge")) {
+        if (const auto dry = registry_->find("sponge")) {
+            const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
+            playWorldSound("block.fire.extinguish", SoundSource::Blocks, 1.0f, (1.0f + randomFloat() * 0.2f) * 0.7f, &at);
+            return setBlock(x, y, z, *dry);
+        }
+    }
     fluids_.blockChanged(renderer_.level(), x, y, z);  // water next to it looks round again (flows into a hole, or loses its source)
     lavaFluids_.blockChanged(renderer_.level(), x, y, z);
     if (registry_->state(block).has(kStateLiquid)) fluidReact(x, y, z);  // (water in the Nether boils, lava next to water sets)
