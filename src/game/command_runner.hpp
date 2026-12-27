@@ -502,6 +502,8 @@ struct CommandRunner {
     void functionCommand();
     void returnCommand();
     void scheduleCommand();
+    void swingCommand();
+    void rideCommand();
     void reloadCommand();
     void datapackCommand();
     void teamMessage();

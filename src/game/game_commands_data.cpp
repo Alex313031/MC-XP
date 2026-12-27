@@ -360,4 +360,34 @@ int CommandRunner::mergeNbt(NbtTag& into, const NbtTag& from) {
     return changed;
 }
 
+// swing [<targets>] [mainhand|offhand] (SwingCommand). Only the player has an arm to swing here.
+void CommandRunner::swingCommand() {
+    if (find("targets") != nullptr && !picksPlayer(arg("targets"), false)) return fail(tr("commands.swing.failed.notliving"));
+    s.swingArm(has("offhand"));
+    say(tr("commands.swing.success.single", {s.services_.playerName}));
+}
+
+// ride <target> mount <vehicle> | ride <target> dismount (RideCommand): the player on and off a mob.
+void CommandRunner::rideCommand() {
+    if (!picksPlayer(arg("target"))) return;
+    const std::string rider = s.services_.playerName;
+    const auto mobName = [&](int id) {
+        const Mob* mob = s.mobSim_ != nullptr ? s.mobSim_->find(id) : nullptr;
+        return mob != nullptr ? mobSubject(*mob).name : std::string();
+    };
+    if (has("dismount")) {
+        if (s.ridingMobId_ < 0) return fail(tr("commands.ride.not_riding", {rider}));
+        const std::string vehicle = mobName(s.ridingMobId_);
+        s.dismountMob();
+        return say(tr("commands.ride.dismount.success", {rider, vehicle}));
+    }
+    const std::vector<Target> picked = targets(arg("vehicle"));
+    if (picked.empty()) return;
+    if (picked.front().player) return fail(tr("commands.ride.mount.failure.cant_ride_players"));
+    if (s.ridingMobId_ >= 0) return fail(tr("commands.ride.already_riding", {rider, mobName(s.ridingMobId_)}));
+    s.boardMob(picked.front().mobId);
+    if (s.ridingMobId_ < 0) return fail(tr("commands.ride.mount.failure.generic", {rider, picked.front().name}));
+    say(tr("commands.ride.mount.success", {rider, mobName(s.ridingMobId_)}));
+}
+
 }  // namespace falcon

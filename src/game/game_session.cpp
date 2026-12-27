@@ -1525,7 +1525,7 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     tickOverlays(frameSeconds);  // the big text and the action bar go on while a menu is open (Gui.tick), so they are not stopped with the world
     if (playerAgeTicks_ - lastSaveTicks_ >= 6000.0) {  // every five minutes of play, as the game does
         lastSaveTicks_ = playerAgeTicks_;
-        save(true);
+        if (!autosaveOff_) save(true);
     }
 }
 

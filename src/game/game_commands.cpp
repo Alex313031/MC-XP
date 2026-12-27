@@ -97,6 +97,14 @@ void CommandRunner::run() {
         say(tr("commands.save.success"));
         return;
     }
+    if (command == "save-off" || command == "save-on") {  // SaveOffCommand / SaveOnCommand: the periodic autosave only
+        const bool off = command == "save-off";
+        if (s.autosaveOff_ == off) return fail(tr(off ? "commands.save.alreadyOff" : "commands.save.alreadyOn"));
+        s.autosaveOff_ = off;
+        return say(tr(off ? "commands.save.disabled" : "commands.save.enabled"));
+    }
+    if (command == "swing") return swingCommand();
+    if (command == "ride") return rideCommand();
     if (command == "time") return timeCommand();
     if (command == "effect") return effectCommand();
     if (command == "enchant") return enchant();

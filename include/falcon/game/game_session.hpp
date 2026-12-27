@@ -1391,6 +1391,7 @@ private:
     std::filesystem::path savePath_;
     bool savingEnabled_ = true;
     double lastSaveTicks_ = 0.0;
+    bool autosaveOff_ = false;  // /save-off
     std::thread saveThread_;  // writes the autosave's files; joined before anything else reads or writes them
     void finishSaving() {
         if (saveThread_.joinable()) saveThread_.join();
