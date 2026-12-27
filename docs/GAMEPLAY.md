@@ -69,12 +69,18 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
   the time it has left off (a tenth of 20 minutes is 2 minutes a feeding; the last ten seconds are the age counting down a tick at a time).
 - **Taming** (TamableAnimal.tame): a wolf with a bone (one in three), a cat or an ocelot with cod or salmon (one in three), a parrot with seeds (one in ten); the item is used up whether or not
   the animal gives in. A tamed one keeps near the player (comes past ten blocks, is put beside them past twelve), sits down where it is when right-clicked with an empty hand, and a wolf wears the
-  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by an empty hand, one attempt in three: the game's bucking ride is **not** modelled, since the
-  player cannot sit on an animal here, so the hand is the whole attempt. **Not done**: riding a tamed horse or llama, a llama's chest and its caravan, the wolf attacking what its owner hits,
-  and nothing else. A tamed cat's or wolf's collar is drawn in its dye.
+  game's tame picture (`entity/wolf/wolf_tame`). A horse, a donkey, a mule or a llama is tamed by riding it (see below). **Not done**: a llama's caravan and its spit, the wolf attacking what its owner hits. A tamed cat's or
+  wolf's collar is drawn in its dye. Animals walk after the food held out to them (TemptGoal).
+- **Riding** (`world/mount.*`, `game/game_session_riding.cpp`): an empty hand gets on a horse, a donkey, a mule or a llama; an untamed one runs about and throws its rider until its temper (raised by
+  each attempt and by food) wins. Horses roll their own health, speed and jump strength, a colour and markings, and foals take after their parents; a horse and a donkey make a mule; only tamed, unhurt
+  ones breed, on golden carrots or apples (hay bales for a llama). A saddle gives the rider the reins (not on a llama): WASD under the look, a block's step, and the jump bar. Pigs and striders are
+  ridden with a saddle and steered with a carrot or warped fungus on a stick, which starts a burst of speed; a strider walks on lava and shivers out of it. Horse armour, donkey, mule and llama chests
+  and the horse's window (sneak and right-click a tamed one, or the inventory key from its back) work; shears take armour and saddle off. **Not done**: a llama's carpet, dispensers putting equipment
+  on, mounts in water throwing their riders, skeleton and zombie horses, camels.
 - **Wool**: shears on a sheep give one to three wool of its colour and leave it shorn (a lamb has none); a dye colours it (`Color`), or the collar of a tamed wolf or cat. A shorn sheep grows its
   wool back after a while (Falcon's own 10 to 30 second timer) if it stands on grass, which it eats and turns to dirt (EatBlockGoal). The fleece is drawn with the dye's own colour.
-- An empty bucket still milks a cow (and a mooshroom) through the bucket's own code. Villagers breed by their beds in the game, which is not done here: only the food-based animals above.
+- An empty bucket still milks a cow (and a mooshroom) through the bucket's own code. Villagers with twelve points of food picked off the ground (bread, carrots, potatoes,
+  beetroot) and a bed to spare within sixteen blocks have a child. **Not done**: farmers harvesting and sharing food, villagers claiming and sleeping in particular beds.
 - Saved with the mobs (`Age`, `InLove`, `Tame`, `Sitting`, `CollarColor`, `Color`, `Sheared`, and the inherited speed and health).
 - Test aids: `FALCON_MOB_LOG=1` prints every mob once a second, with what it holds and wears; `FALCON_TEST_MOBS=ender_dragon,ghast` draws a row of models in front of the player;
   `FALCON_TEST_MOB_PACK=zombie,husk,evoker` puts real mobs there instead (their kits are rolled, so a capture shows them), with `FALCON_TEST_MOB_KIT=hard` fixing the roll's difficulty;

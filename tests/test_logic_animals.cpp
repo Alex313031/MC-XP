@@ -369,4 +369,15 @@ void testAnimals() {
         LCHECK(dropped > 0);
         std::printf("  a grown cow's death: %d stacks of loot\n", dropped);
     }
+
+    {  // the rules of a mount (world/mount.hpp)
+        LCHECK(mountSpeciesMate("horse", "donkey") && mountSpeciesMate("llama", "llama") && !mountSpeciesMate("mule", "horse"));
+        LCHECK(mountFood("horse", "golden_carrot").love && !mountFood("horse", "wheat").love && !mountFood("horse", "stick").edible());
+        LCHECK(mountJumpCharge(0) == 0.0f && std::abs(mountJumpCharge(10) - 1.0f) < 1.0e-4f && mountJumpCharge(30) < 1.0f);
+        LCHECK(mountJumpScale(100) == 1.0f && std::abs(mountJumpScale(0) - 0.4f) < 1.0e-6f);
+        LCHECK(std::abs(foalAttribute(20.0, 20.0, 15.0, 30.0, 0.5f, 0.5f, 0.5f) - 20.0) < 1.0e-6);
+        LCHECK(foalAttribute(30.0, 30.0, 15.0, 30.0, 1.0f, 1.0f, 1.0f) <= 30.0);
+        LCHECK(horseArmorMaterial("golden_horse_armor") == "gold" && horseArmorMaterial("iron_chestplate").empty());
+        LCHECK(coatPicture("horse", 3 | (1 << 8)) == "horse/horse_brown" && markingsPicture("horse", 3 | (1 << 8)) == "horse/horse_markings_white");
+    }
 }

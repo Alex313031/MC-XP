@@ -1,5 +1,7 @@
 #include "falcon/game/horse_screen.hpp"
 
+#include "falcon/game/game_session.hpp"
+
 #include "falcon/world/mount.hpp"
 
 #include <memory>
