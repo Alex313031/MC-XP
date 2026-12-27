@@ -241,6 +241,32 @@ void GameSession::dispenseFrom(int x, int y, int z) {
                 playWorldSound("block.dispenser.fail", SoundSource::Blocks, 1.0f, 1.0f, &at);
             }
             break;
+        case DispenseKind::Bottle: {
+            ItemStack filled(plan.replacement, 1);
+            if (itemRegistry().item(plan.replacement).name == "potion") {
+                filled.potion = makePotionContents("water");
+                filled.tintColor = filled.potion.color;
+            } else {
+                setBlock(plan.cell[0], plan.cell[1], plan.cell[2], registry_->with(renderer_.level().block(plan.cell[0], plan.cell[1], plan.cell[2]), "honey_level", "0"));
+            }
+            playWorldSound("item.bottle.fill", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            held.shrink(1);
+            returnToDispenser(storage->items, slot, std::move(filled), plan.position);
+            break;
+        }
+        case DispenseKind::WaterBottle: {
+            const auto mud = registry_->find("mud");
+            if (!mud) {
+                throwOut();
+                held.shrink(1);
+                break;
+            }
+            setBlock(plan.cell[0], plan.cell[1], plan.cell[2], *mud);
+            playWorldSound("item.bottle.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            held.shrink(1);
+            returnToDispenser(storage->items, slot, ItemStack(plan.replacement, 1), plan.position);
+            break;
+        }
         case DispenseKind::Equip:
             // EquipmentDispenseItemBehavior: the first body in the cell in front with that slot free wears it.
             if (!equipFromDispenser(plan.stack, plan.cell)) throwOut();
@@ -255,6 +281,27 @@ void GameSession::dispenseFrom(int x, int y, int z) {
     if (held.isEmpty()) held = ItemStack();
     // One line a fire, so a scripted run can see what each redstone pulse did (and which slot it came from).
     falcon::log::line("%s at %d %d %d: %s from slot %d\n", blockName.c_str(), x, y, z, dispenseKindName(plan.kind), slot);  // (a test aid)
+}
+
+// DefaultDispenseItemBehavior.consumeWithRemainder: what a used item leaves goes back into the slot it came from if that is empty now,
+// else into another with room, else out of the front.
+void GameSession::returnToDispenser(Container& items, int slot, ItemStack stack, const std::array<double, 3>& at) {
+    if (items.item(slot).isEmpty()) {
+        items.item(slot) = std::move(stack);
+        return;
+    }
+    for (int i = 0; i < items.size(); ++i) {
+        ItemStack& there = items.item(i);
+        if (there.isEmpty()) {
+            there = std::move(stack);
+            return;
+        }
+        if (isSameItemSameComponents(there, stack) && there.count + stack.count <= there.maxStackSize()) {
+            there.grow(stack.count);
+            return;
+        }
+    }
+    itemEntities_.spawn(std::move(stack), at[0], at[1], at[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
 }
 
 // ShearsDispenseItemBehavior: tryShearBeehive (a full hive drops three combs and is empty again), else tryShearEntity.

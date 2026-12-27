@@ -1,6 +1,7 @@
 #include "falcon/world/dispenser.hpp"
 
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <cmath>
 #include <optional>
@@ -56,6 +57,8 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"flint_and_steel", DispenseKind::LightFire},
     {"tnt", DispenseKind::PrimeTnt},
     {"shears", DispenseKind::Shear},
+    {"glass_bottle", DispenseKind::Bottle},
+    {"potion", DispenseKind::WaterBottle},
 };
 
 // The velocity of a shot from a dispenser facing `face`: the facing, a tenth of a block up, normalised, scattered and
@@ -259,6 +262,23 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             plan.kind = DispenseKind::Shear;  // (a sheep is the caller's to find)
             plan.wear = 1;
             return plan;
+        case DispenseKind::Bottle: {
+            const std::string& type = world.registry.type(front).name;
+            const bool honey = (type == "beehive" || type == "bee_nest") && world.registry.get(front, "honey_level") == "5";
+            const auto filled = itemRegistry().find(honey ? "honey_bottle" : "potion");
+            if (!filled || (!honey && !(frontInfo.has(kStateWater) && (!frontInfo.has(kStateLiquid) || frontInfo.fluidLevel == 0)))) break;
+            plan.kind = DispenseKind::Bottle;
+            plan.replacement = *filled;
+            return plan;
+        }
+        case DispenseKind::WaterBottle: {
+            const std::string& type = world.registry.type(front).name;
+            const auto glass = itemRegistry().find("glass_bottle");
+            if (!glass || potionOfStack(stack).type != "water" || (type != "dirt" && type != "coarse_dirt" && type != "rooted_dirt")) break;
+            plan.kind = DispenseKind::WaterBottle;
+            plan.replacement = *glass;
+            return plan;
+        }
         case DispenseKind::Equip:
             plan.kind = DispenseKind::Equip;  // (who is there is the caller's to see)
             return plan;
@@ -297,6 +317,8 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Boat: return "set a boat down";
         case DispenseKind::Minecart: return "set a minecart down";
         case DispenseKind::Equip: return "equipped armour";
+        case DispenseKind::Bottle: return "filled a glass bottle";
+        case DispenseKind::WaterBottle: return "made mud";
         case DispenseKind::Shear: return "used shears";
     }
     return "nothing (fail)";

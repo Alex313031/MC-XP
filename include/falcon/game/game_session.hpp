@@ -979,6 +979,7 @@ private:
     void shootArrowFromPlayer(const ItemStack& arrow, double speed, float baseDamage, float inaccuracy, const ArrowHooks& hooks, bool crit, float yawOffsetDegrees = 0.0f);
     // A thrown trident's flight, its return (loyalty) or where it lies when it has none, and the trident itself drawn in the air.
     void tickPlayerTridents();
+    void returnToDispenser(Container& items, int slot, ItemStack stack, const std::array<double, 3>& at);  // the empty or filled bottle left over
     bool shearFromDispenser(const std::array<int, 3>& cell);  // false with no full hive and no sheep in its wool
     [[nodiscard]] bool fullBeehive(Block b) const;            // a beehive or bee nest at honey_level 5
     bool equipFromDispenser(const ItemStack& stack, const std::array<int, 3>& cell);  // false with nobody there to wear it
