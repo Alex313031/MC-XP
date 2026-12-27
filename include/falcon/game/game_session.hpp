@@ -1662,6 +1662,7 @@ private:
     std::vector<ScheduledFunction> scheduled_;  // /schedule, saved
     std::vector<std::string> tickFunctionIds_;  // #minecraft:tick
     bool loadFunctionsRan_ = false;
+    float spawnYaw_ = 0.0f;       // the way a respawn faces (/spawnpoint, /setworldspawn)
     bool spawnSet_ = false;       // spawn_ was chosen (a bed, /spawnpoint, /setworldspawn): kept with the world
     bool personalSpawn_ = false;  // ... and it is the player's own, not the world's
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)

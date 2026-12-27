@@ -50,7 +50,7 @@ void GameSession::saveCommandData() const {
     root["border"] = {{"x", border_.x}, {"z", border_.z}, {"from", border_.from}, {"to", border_.to},
                       {"start", border_.startTick}, {"end", border_.endTick}, {"damage", border_.damagePerBlock}, {"safeZone", border_.safeZone},
                       {"warningBlocks", border_.warningBlocks}, {"warningTime", border_.warningTime}};
-    if (spawnSet_) root["spawn"] = {{"x", spawn_[0]}, {"y", spawn_[1]}, {"z", spawn_[2]}, {"personal", personalSpawn_}};
+    if (spawnSet_) root["spawn"] = {{"x", spawn_[0]}, {"y", spawn_[1]}, {"z", spawn_[2]}, {"personal", personalSpawn_}, {"yaw", spawnYaw_}};
     for (const ScheduledFunction& entry : scheduled_) root["scheduled"].push_back({{"id", entry.id}, {"when", entry.when}});
     for (const auto& [id, tag] : storage_) root["storage"][id] = toSnbt(tag);
     for (const auto& [name, t] : teams_) {
@@ -121,6 +121,7 @@ void GameSession::loadCommandData() {
         if (const auto spawn = root.find("spawn"); spawn != root.end()) {
             spawn_ = {spawn->value("x", spawn_[0]), spawn->value("y", spawn_[1]), spawn->value("z", spawn_[2])};
             personalSpawn_ = spawn->value("personal", false);
+            spawnYaw_ = spawn->value("yaw", 0.0f);
             spawnSet_ = true;
         }
         for (const json& v : root.value("scheduled", json::array())) scheduled_.push_back({v.value("id", std::string()), v.value("when", 0LL)});

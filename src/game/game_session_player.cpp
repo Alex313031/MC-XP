@@ -911,6 +911,7 @@ void GameSession::respawn() {
         }
     }
     player_.setPosition(at[0], at[1], at[2]);
+    if (spawnSet_) player_.yaw = spawnYaw_;
     player_.vx = player_.vy = player_.vz = 0.0;
     player_.fallDistance = 0.0;
     player_.lastFallDamage = 0;
