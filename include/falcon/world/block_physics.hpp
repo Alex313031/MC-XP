@@ -79,6 +79,7 @@ public:
     struct Host {
         std::function<bool(int, int, int, Block)> setBlock;                                       // change a block (neighbours are told, the mesh is redone)
         std::function<void(const std::string&, float, float, double, double, double)> sound;     // event, volume, pitch, where
+        std::function<bool(bool tnt)> explosionDecay;                                             // the *_explosion_drop_decay game rules
         std::function<std::vector<ItemStack>(Block)> drops;                                       // what a block gives when it is destroyed
         std::function<PhysicsPlayer()> player;
         std::function<void(float)> hurtPlayer;
@@ -261,6 +262,7 @@ private:
     std::shared_ptr<const BlockBehaviours> behaviours_;
     ItemEntities& items_;
     Host host_;
+    bool tntBlast_ = false;  // the explosion going off is primed TNT's own
     std::mt19937 rng_;
     long long time_ = 0;
     std::multimap<long long, std::array<int, 3>> due_;

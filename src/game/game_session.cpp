@@ -358,6 +358,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                     const std::array<double, 3> at = {x, y, z};
                     playWorldSound(event, SoundSource::Blocks, volume, pitch, &at);
                 };
+                // (a bang that is not primed TNT follows the mobs' rule: creepers and fireballs are what they are here)
+                host.explosionDecay = [this](bool tnt) { return gameRuleOn(tnt ? "tnt_explosion_drop_decay" : "mob_explosion_drop_decay"); };
                 host.drops = [this](Block b) {
                     if (!gameRuleOn("block_drops")) return std::vector<ItemStack>{};
                     std::mt19937 random(rng_());
