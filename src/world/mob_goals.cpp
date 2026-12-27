@@ -287,6 +287,20 @@ bool tickGoals(MobActs& a) {
             }
         }
     }
+    // PiglinAi: it keeps away from the rotting (zombified piglins and zoglins), and with no one else to fight goes for wither skeletons and hoglins.
+    if (id == "piglin" || id == "piglin_brute") {
+        if (const Mob* rot = nearest(a, 6.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "zombified_piglin" || s == "zoglin"; }); rot != nullptr && id == "piglin") {
+            fleeFrom(a, rot->x, rot->z, 1.0f);
+            return true;
+        }
+        if (m.target == 0 && !m.baby()) {
+            const bool brute = id == "piglin_brute";
+            if (Mob* foe = nearest(a, 12.0, [&](const Mob& o) { const std::string_view s = o.species->id; return s == "wither_skeleton" || (!brute && s == "hoglin"); })) {
+                strike(a, *foe, m.species->attack);
+                return true;
+            }
+        }
+    }
     return false;
 }
 
