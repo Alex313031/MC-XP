@@ -245,6 +245,10 @@ bool GameSession::throwThrowable(ItemStack& stack, bool offhand) {
         name != "experience_bottle" && name != "brown_egg" && name != "blue_egg") {
         return false;
     }
+    if (coolingDown(name)) return false;
+    // (the use_cooldown components of the pearl, a second, and the wind charge, half of one)
+    if (name == "ender_pearl") startCooldown(name, 20);
+    if (name == "wind_charge") startCooldown(name, 10);
     const std::array<double, 3> look = Look{player_.yaw, player_.pitch}.forward();
     const std::array<double, 3> eye = player_.eyePosition(partialTick_);
     LocalPotion shot;
@@ -332,6 +336,7 @@ bool GameSession::blockingWithShield() const {
 // and the sound is the one of a shield breaking.
 void GameSession::disableShield() {
     shieldDisabled_ = projectiles::kShieldDisableTicks;
+    startCooldown("shield", projectiles::kShieldDisableTicks);
     if (usingItem_ && !inventory_.item(usedSlot_).isEmpty() && inventory_.item(usedSlot_).type().name == "shield") stopUsingItem();
     playWorldSound("item.shield.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
     log::line("shield: an axe took it out for %d ticks\n", projectiles::kShieldDisableTicks);  // (a test aid)

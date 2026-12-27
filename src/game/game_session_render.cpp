@@ -827,7 +827,7 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
     }
     g.blitSprite("hud/hotbar_selection", layout.selectionX(inventory_.selected), layout.selectionY(), 24, 23);
     // Hud.renderSlot: only the picture stretches. The count and durability bar stay in place.
-    const auto drawSlot = [&](const ItemStack& stack, int x, int y) {
+    const auto drawItemAt = [&](const ItemStack& stack, int x, int y) {
         const float pop = static_cast<float>(stack.popTime - partialTick_);
         if (pop <= 0.0f) return drawItemStack(g, itemIcons_, stack, x, y);
         const float squeeze = 1.0f + pop / 5.0f;
@@ -837,6 +837,14 @@ void GameSession::drawHotbar(GuiGraphics& g, int guiWidth, int guiHeight) {
         drawItem(g, itemIcons_, stack, x, y);
         g.popPose();
         drawItemDecorations(g, stack, x, y);
+    };
+    // GuiGraphics.renderItemCooldown: a half-white shade over the part of the slot still to wait, from the bottom up.
+    const auto drawSlot = [&](const ItemStack& stack, int x, int y) {
+        drawItemAt(stack, x, y);
+        const float wait = cooldownFraction(stack);
+        if (wait <= 0.0f) return;
+        const int top = y + static_cast<int>(std::floor(16.0f * (1.0f - wait)));
+        g.fill(x, top, x + 16, top + static_cast<int>(std::ceil(16.0f * wait)), 0x7FFFFFFFu);
     };
     const ItemStack& offhand = inventory_.offhand();
     if (!offhand.isEmpty()) {

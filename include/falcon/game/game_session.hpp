@@ -1379,6 +1379,15 @@ private:
     void completeUsingItem();
     // A chorus fruit's jump: somewhere up to eight blocks away where the player's two blocks of body fit. True if it found one.
     bool teleportLikeChorusFruit();
+    // ItemCooldowns: an item that was just used waits before it can be used again, and the hotbar shades it while it does.
+    struct Cooldown {
+        int left = 0;
+        int total = 0;
+    };
+    std::map<std::string, Cooldown> cooldowns_;  // by item name
+    void startCooldown(const std::string& item, int ticks);
+    [[nodiscard]] bool coolingDown(const std::string& item) const { return cooldowns_.contains(item); }
+    [[nodiscard]] float cooldownFraction(const ItemStack& stack) const;  // 1 just used, 0 ready (ItemCooldowns.getCooldownPercent)
     void emitUseEffects(const ItemType& type);                    // The sound of a bite or a sip
     CloakState cloak_;                          // where the cape of the player's own body hangs from (ClientAvatarState)
     std::string localCapeHash_;                 // the cape of the signed-in account, once its picture has come

@@ -51,6 +51,7 @@ void GameSession::startUsingItem(bool offhand) {
     if (kind == UseKind::None) return;
     // Player.disableShield: an axe has taken the shield out for five seconds, and it cannot be raised until they are over.
     if (type.name == "shield" && shieldDisabled_ > 0) return;
+    if (coolingDown(type.name)) return;  // (MultiPlayerGameMode.useItem answers PASS for an item that is cooling down)
     const int ticks = kind == UseKind::Consume ? std::max(static_cast<int>(type.consumeSeconds * 20.0f), 1) : projectiles::kLongUseTicks;
     usedSlot_ = offhand ? Inventory::kOffhand : inventory_.selected;
     usedOffhand_ = offhand;
@@ -192,6 +193,7 @@ void GameSession::completeUsingItem() {
         playWorldSound("entity.player.burp", SoundSource::Players, 0.5f, 0.9f + randomFloat() * 0.1f);
     }
     consumeEffectsOf(type);
+    if (type.name == "chorus_fruit") startCooldown(type.name, 20);  // (its use_cooldown component: one second)
     // A potion carries its effects in the bottle rather than in the item's data (the potion_contents component): PotionContents.forEachEffect,
     // which is what a sip of a brewed potion applies — whatever its kind (a mundane one does nothing, it has no effects).
     const PotionContents potion = potionOfStack(before);
@@ -232,6 +234,17 @@ void GameSession::useCompassOnLodestone(ItemStack& stack, int x, int y, int z) {
     bound.lodestone = tracker;
     stack.shrink(1);
     inventory_.placeItemBack(std::move(bound), [this](const ItemStack& s) { dropFromPlayer(s); });
+}
+
+void GameSession::startCooldown(const std::string& item, int ticks) {
+    if (ticks > 0) cooldowns_[item] = {ticks, ticks};
+}
+
+float GameSession::cooldownFraction(const ItemStack& stack) const {
+    if (stack.isEmpty() || cooldowns_.empty()) return 0.0f;
+    const auto it = cooldowns_.find(stack.type().name);
+    if (it == cooldowns_.end()) return 0.0f;
+    return std::clamp((static_cast<float>(it->second.left) - static_cast<float>(partialTick_)) / static_cast<float>(it->second.total), 0.0f, 1.0f);
 }
 
 bool GameSession::teleportLikeChorusFruit() {

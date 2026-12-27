@@ -900,9 +900,10 @@ void GameSession::interact(double dt, bool active) {
         }
         // GoatHornItem.use: play the horn and wait its seven seconds.
         const std::string& hornName = useStack.type().name;
-        if (hornName == "goat_horn") {
+        if (hornName == "goat_horn" && !coolingDown(hornName)) {
             playWorldSound("item.goat_horn.sound.0", SoundSource::Players, 1.0f, 1.0f);
-            placeCooldown_ = 7.0;
+            startCooldown(hornName, 140);  // (InstrumentItem: the instrument's use_duration, seven seconds)
+            placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
             return;
         }

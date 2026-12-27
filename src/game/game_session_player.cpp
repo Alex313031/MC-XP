@@ -839,6 +839,7 @@ void GameSession::tickHealth() {
     if (invulnerableTime_ > 0) --invulnerableTime_;
     if (hurtTime_ > 0) --hurtTime_;
     if (shieldDisabled_ > 0) --shieldDisabled_;  // (Player.disableShield's five seconds, which run whether or not a shield is held)
+    std::erase_if(cooldowns_, [](auto& entry) { return --entry.second.left <= 0; });  // (ItemCooldowns.tick)
     if (!survivalBars() || dead_ || remote_) return;  // (on a server the health is what it says)
     if (exhaustion_ > 4.0f) {
         exhaustion_ -= 4.0f;
