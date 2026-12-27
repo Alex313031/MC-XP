@@ -93,6 +93,7 @@ struct SavedPlayer {
     // before there was one.
     int enchantmentSeed = 0;
     bool hasEnchantmentSeed = false;
+    LodestoneTracker lastDeath;  // ServerPlayer.lastDeathLocation: what a recovery compass points at
     std::vector<std::pair<int, ItemStack>> inventory;  // (slot, stack) of the non-empty slots
     std::vector<SavedEffect> effects;                 // the effects that were running (a save from before effects has none)
 };

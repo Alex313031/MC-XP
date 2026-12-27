@@ -1271,6 +1271,7 @@ private:
     Vitals vitals_;
     // The player's effects, the extra hearts absorption gives them, and the attributes they had before any effect changed them (the modifiers are worked out from those).
     std::vector<ActiveEffect> effects_;
+    LodestoneTracker lastDeath_;  // where the player last died (present once they have)
     float absorption_ = 0.0f;
     long long effectTicks_ = 0;
     double baseMovementSpeed_ = 0.10000000149011612;

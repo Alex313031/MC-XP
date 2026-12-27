@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <array>
+#include <chrono>
 #include <cmath>
 
 namespace falcon {
@@ -636,6 +637,17 @@ static ItemModelProperties heldProperties(const ItemStack& stack, const HandFram
             tz = static_cast<double>(stack.lodestone.z) + 0.5;
         }
         properties.compassAngle = compassAngleFor(frame.player[0], frame.player[2], tx, tz, frame.yaw);
+    }
+    if (stack.type().name == "recovery_compass") {
+        // CompassItem's "recovery" target: the last death, in this dimension; with nothing to point at the needle wanders.
+        properties.hasCompass = true;
+        if (frame.lastDeath.present && frame.lastDeath.dimension == frame.dimension) {
+            properties.compassAngle = compassAngleFor(frame.player[0], frame.player[2], static_cast<double>(frame.lastDeath.x) + 0.5,
+                                                      static_cast<double>(frame.lastDeath.z) + 0.5, frame.yaw);
+        } else {
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            properties.compassAngle = static_cast<float>(std::fmod(seconds * 0.6, 1.0));
+        }
     }
     if (frame.useDuration > 0 && offhand == frame.useOffhand) {
         // The use has run for its duration less what is left, counted as the game does (the item hanging on the same number the

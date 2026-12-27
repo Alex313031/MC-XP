@@ -713,6 +713,7 @@ void GameSession::loadSave() {
         }
         inventory_.setSelected(p.selectedSlot);
         for (const SavedEffect& e : p.effects) addEffect(e.id, e.duration, e.amplifier, e.showIcon, e.ambient);  // (the effects that were running come back)
+        lastDeath_ = p.lastDeath;
         if (p.hasEnchantmentSeed) enchantmentSeed_ = p.enchantmentSeed;  // (the table's offers carry on from where they were)
     }
     for (const ItemEntity& e : saved.items) itemEntities_.items().push_back(e);
@@ -780,6 +781,7 @@ void GameSession::save(bool inBackground) {
     p.level = vitals_.level;
     p.progress = vitals_.progress;
     p.selectedSlot = inventory_.selected;
+    p.lastDeath = lastDeath_;
     p.gameType = info_.gameType;
     p.enchantmentSeed = enchantmentSeed_;
     p.hasEnchantmentSeed = true;

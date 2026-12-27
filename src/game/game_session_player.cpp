@@ -748,6 +748,7 @@ void GameSession::die() {
     deathRequested_ = true;
     playWorldSound("entity.player.death", SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     if (remote_) return;  // (on a server what the player carried is dropped by it)
+    lastDeath_ = {true, dimension_, static_cast<int>(std::floor(player_.x)), static_cast<int>(std::floor(player_.y)), static_cast<int>(std::floor(player_.z))};
     // Player.dropExperience: the levels are left on the ground as orbs — seven points a level, a hundred at most — and the bar goes back to
     // nothing with them (`keep_inventory` keeps both the things carried and the levels).
     if (!gameRuleOn("keep_inventory")) {

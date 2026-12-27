@@ -617,6 +617,11 @@ NbtTag saveToNbt(const WorldSave& save) {
         player.put("level", integer(p.level)).put("progress", flt(static_cast<double>(p.progress)));
         player.put("selected", integer(p.selectedSlot)).put("gameType", integer(p.gameType));
         if (p.hasEnchantmentSeed) player.put("enchantmentSeed", integer(p.enchantmentSeed));
+        if (p.lastDeath.present) {
+            NbtTag death = NbtTag::compound();
+            death.put("dimension", integer(p.lastDeath.dimension)).put("x", integer(p.lastDeath.x)).put("y", integer(p.lastDeath.y)).put("z", integer(p.lastDeath.z));
+            player.put("lastDeath", std::move(death));
+        }
         std::vector<NbtTag> slots;
         for (const auto& [slot, stack] : p.inventory) {
             NbtTag s = stackToNbt(stack);
@@ -805,6 +810,10 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
         if (p->contains("enchantmentSeed")) {
             s.hasEnchantmentSeed = true;
             s.enchantmentSeed = static_cast<int>(p->getInt("enchantmentSeed", 0));
+        }
+        if (const NbtTag* death = p->get("lastDeath"); death != nullptr) {
+            s.lastDeath = {true, static_cast<int>(death->getInt("dimension", 0)), static_cast<int>(death->getInt("x", 0)), static_cast<int>(death->getInt("y", 0)),
+                           static_cast<int>(death->getInt("z", 0))};
         }
         if (const NbtTag* inv = p->get("inventory"); inv != nullptr) {
             for (const NbtTag& slot : inv->items) {

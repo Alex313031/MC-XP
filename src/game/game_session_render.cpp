@@ -459,6 +459,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         frame.pitch = player_.pitch;
         frame.player = {player_.x, player_.y, player_.z};
         frame.spawn = spawn_;
+        frame.lastDeath = lastDeath_;
         frame.dimension = dimension_;
         frame.rightHanded = services_.options.mainHandRight;
         frame.underwater = eyesInWater;
