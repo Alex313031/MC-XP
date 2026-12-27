@@ -721,7 +721,14 @@ bool GameSession::hurt(float amount, bool bypassCooldown, bool bypassArmor, Dama
         invulnerableTime_ = 20;
         hurtTime_ = 10;
         hurtDirection_ = randomFloat() < 0.5f ? 0.0f : 180.0f;  // (a hit with no attacker tilts the view to a random side)
-        if (vitals_.health - applied > 0.0f) playWorldSound("entity.player.hurt", SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
+        // Player.getHurtSound: drowning, burning, freezing and berry thorns each have a cry of their own.
+        const std::string_view from = cause != nullptr ? std::string_view(cause) : std::string_view();
+        const char* cry = from == "drown" ? "entity.player.hurt_drown"
+                          : from == "freeze" ? "entity.player.hurt_freeze"
+                          : from == "sweetBerryBush" ? "entity.player.hurt_sweet_berry_bush"
+                          : kind == DamageKind::Fire ? "entity.player.hurt_on_fire"
+                                                     : "entity.player.hurt";
+        if (vitals_.health - applied > 0.0f) playWorldSound(cry, SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     }
     stats_["custom/damage_taken"] += static_cast<std::int64_t>(std::lround(applied * 10.0f));
     if (!bypassArmor && !bypassCooldown) causeExhaustion(0.1f);  // (the generic damage type's exhaustion: falls, the void and starving have none)
