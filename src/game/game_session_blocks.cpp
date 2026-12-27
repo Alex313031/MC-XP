@@ -902,7 +902,13 @@ void GameSession::interact(double dt, bool active) {
         // GoatHornItem.use: play the horn and wait its seven seconds.
         const std::string& hornName = useStack.type().name;
         if (hornName == "goat_horn" && !coolingDown(hornName)) {
-            playWorldSound("item.goat_horn.sound.0", SoundSource::Players, 1.0f, 1.0f);
+            // The horn's instrument component says which of the eight calls it has (Instruments, in their sound order); ponder by default.
+            static constexpr const char* kCalls[8] = {"ponder", "sing", "seek", "feel", "admire", "call", "yearn", "dream"};
+            int call = 0;
+            for (int i = 1; i < 8; ++i) {
+                if (useStack.components.find(std::string(kCalls[i]) + "_goat_horn") != std::string::npos) call = i;
+            }
+            playWorldSound("item.goat_horn.sound." + std::to_string(call), SoundSource::Players, 1.0f, 1.0f);
             startCooldown(hornName, 140);  // (InstrumentItem: the instrument's use_duration, seven seconds)
             placeCooldown_ = kPlaceDelay;
             swingArm(useOffHand);
