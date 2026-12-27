@@ -17,6 +17,19 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
             turn("tail", 0, -0.1f - 0.1f * std::cos(age));
             turn("tail_fin", 0, -0.2f * std::cos(age));
         }
+    } else if (type == "frog") {  // FrogModel: the legs go with its walk
+        const float swing = std::cos(pose.walkPosition * 0.6662f) * pose.walkSpeed;
+        turn("left_leg", 0, swing);
+        turn("right_leg", 0, -swing);
+        turn("left_arm", 0, -swing);
+        turn("right_arm", 0, swing);
+    } else if (type == "axolotl") {  // AxolotlModel: the tail sways and the legs paddle
+        turn("tail", 1, 0.25f * std::sin(age * 0.2f));
+        const float swing = std::cos(pose.walkPosition * 0.6662f) * pose.walkSpeed;
+        turn("right_hind_leg", 0, swing);
+        turn("left_front_leg", 0, swing);
+        turn("left_hind_leg", 0, -swing);
+        turn("right_front_leg", 0, -swing);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }

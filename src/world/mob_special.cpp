@@ -3,6 +3,7 @@
 
 #include "falcon/world/block_registry.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 
@@ -147,13 +148,107 @@ void dolphin(MobActs& a) {
     }
 }
 
+// The nearest live creature the test takes, within `range`.
+template <typename Test> Mob* nearestMob(MobActs& a, double range, Test test) {
+    Mob* found = nullptr;
+    double best = range * range;
+    for (Mob& other : a.mobs.mobs()) {
+        if (&other == &a.m || other.dead() || !test(other)) continue;
+        const double x = other.x - a.m.x, y = other.y - a.m.y, z = other.z - a.m.z;
+        if (x * x + y * y + z * z < best) {
+            best = x * x + y * y + z * z;
+            found = &other;
+        }
+    }
+    return found;
+}
+
+// Axolotl: hunts fish, squid, tadpoles, drowned and guardians (AxolotlAi), and plays dead when it is hurt in the water (Axolotl.hurtServer).
+void axolotl(MobActs& a) {
+    Mob& m = a.m;
+    if (m.attackCooldown > 0) --m.attackCooldown;
+    if (m.stateTicks > 0) {  // playing dead: it lies still and mends (Regeneration I)
+        --m.stateTicks;
+        if (m.stateTicks % 50 == 0) m.health = std::min(m.healthValue(), m.health + 1.0f);
+        a.lookAhead();
+        return;
+    }
+    if (m.hurtTime == 9 && m.inWater && a.randomInt(3) == 0) {
+        m.stateTicks = 200;
+        return;
+    }
+    Mob* prey = nearestMob(a, 8.0, [](const Mob& o) {
+        const std::string_view id = o.species->id;
+        return id == "cod" || id == "salmon" || id == "pufferfish" || id == "tropical_fish" || id == "squid" || id == "glow_squid" || id == "tadpole" || id == "drowned" ||
+               id == "guardian" || id == "elder_guardian";
+    });
+    if (prey != nullptr) {
+        if (m.inWater) swimTo(a, prey->x, prey->y, prey->z, 0.15);
+        else a.walkTo(prey->x, prey->y, prey->z, 0.6f);
+        const double x = prey->x - m.x, y = prey->y - m.y, z = prey->z - m.z;
+        if (x * x + y * y + z * z < 1.5 && m.attackCooldown <= 0) {
+            m.attackCooldown = 20;
+            a.sound("entity.axolotl.attack", 1.0f, 1.0f);
+            a.mobs.hurt(prey->id, m.species->attack, m.x, m.z, 0.4f, false);
+        }
+        return;
+    }
+    if (m.inWater) swimAround(a, 0.1);
+    else a.wander();
+}
+
+// Frog: hops about, and its tongue takes the small slimes and magma cubes (ShootTongue); a magma cube leaves it a froglight of the frog's own colour.
+void frog(MobActs& a) {
+    Mob& m = a.m;
+    if (m.stateTicks > 0) --m.stateTicks;
+    Mob* prey = nearestMob(a, 6.0, [](const Mob& o) { return o.size == 1 && (o.species->traits & kMobCube) != 0; });
+    if (prey != nullptr) {
+        const double x = prey->x - m.x, z = prey->z - m.z;
+        a.turnBody(yawTowards(x, z), 30.0f);
+        if (x * x + z * z > 4.0) {
+            if (m.inWater) swimTo(a, prey->x, prey->y, prey->z, 0.12);
+            else a.walkTo(prey->x, prey->y, prey->z, 1.0f);
+        } else if (m.stateTicks == 0) {
+            m.stateTicks = 30;
+            a.sound("entity.frog.tongue", 1.0f, 1.0f);
+            const bool magma = std::string_view(prey->species->id) == "magma_cube";
+            const int colour = m.variant;
+            a.mobs.hurt(prey->id, 100.0f, m.x, m.z, 0.0f, false, true);
+            a.sound("entity.frog.eat", 1.0f, 1.0f);
+            if (magma) a.drop(colour == 1 ? "pearlescent_froglight" : colour == 2 ? "verdant_froglight" : "ochre_froglight", 1);
+        }
+        return;
+    }
+    if (m.inWater) {
+        swimAround(a, 0.1);
+        return;
+    }
+    a.wander();
+    if (m.onGround && a.randomInt(200) == 0) {  // LongJumpToRandomPos
+        const double yaw = static_cast<double>(m.yaw / kDegrees);
+        m.vx = -std::sin(yaw) * 0.4;
+        m.vz = std::cos(yaw) * 0.4;
+        m.vy = 0.5;
+        a.sound("entity.frog.long_jump", 1.0f, 1.0f);
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
+    const std::string_view id = m.species->id;
+    if (id == "axolotl") return axolotl(a);
+    if (id == "frog") return frog(a);
+    if (id == "tadpole" && ++m.stateTicks >= 24000) {  // Tadpole.ageUp: a frog after twenty minutes
+        a.mobs.queueSpawn("frog", m.x, m.y, m.z);
+        a.sound("entity.tadpole.grow_up", 0.15f, 1.0f);
+        m.health = 0.0f;
+        m.deathTime = 100;
+        return;
+    }
     if (!m.inWater) {
         beached(a);
         return;
     }
-    const std::string_view id = m.species->id;
     if (id == "dolphin") return dolphin(a);
     if (m.hurtTime == 9 && (id == "squid" || id == "glow_squid")) a.mobs.emitAround(m, id == "squid" ? "squid_ink" : "glow_squid_ink", 20);
     swimAround(a, swimSpeed(id));

@@ -95,6 +95,8 @@ constexpr MobSpec kMobs[] = {
     {"glow_squid", "glow_squid", "squid/glow_squid", 's', 1.0f, 0.8f, 0.8f},
     {"dolphin", "dolphin", "dolphin/dolphin", 's', 1.0f, 0.9f, 0.6f},
     {"tadpole", "tadpole", "tadpole/tadpole", 's', 1.0f, 0.4f, 0.3f},
+    {"axolotl", "axolotl", "axolotl/axolotl_lucy", 's', 1.0f, 0.75f, 0.42f},
+    {"frog", "frog", "frog/frog_temperate", 's', 1.0f, 0.5f, 0.5f},
     {"turtle", "turtle", "turtle/turtle", 's', 1.0f, 1.2f, 0.4f},
     {"parrot", "parrot", "parrot/parrot_red_blue", 's', 1.0f, 0.5f, 0.9f},
     {"bee", "bee", "bee/bee", 's', 1.0f, 0.7f, 0.6f},
@@ -142,6 +144,16 @@ const MobSpec* specOf(const std::string& type) {
         if (type == spec.type) return &spec;
     }
     return nullptr;
+}
+
+// The pictures of the types that come in several looks.
+std::string variantPicture(const std::string& type, int variant, const char* usual) {
+    if (type == "axolotl") {
+        static const char* const kColours[5] = {"lucy", "wild", "gold", "cyan", "blue"};
+        return std::string("axolotl/axolotl_") + kColours[std::clamp(variant, 0, 4)];
+    }
+    if (type == "frog") return variant == 1 ? "frog/frog_warm" : variant == 2 ? "frog/frog_cold" : usual;
+    return usual;
 }
 
 // A layer of a model (a sheep's fleece) follows the limbs of the body: every part takes the pose of the part of the same name.
@@ -340,8 +352,8 @@ const Texture2D* MobRenderer::entityPicture(const std::string& path, bool baby) 
 // The model and the picture of a type, read the first time one is wanted (a type whose files are missing is remembered as not drawable). A baby has a
 // model and a picture of its own (the game's entity-model "<model>_baby" and textures "<name>_baby.png", a wolf pup's head too big for its body), and
 // is drawn at half the size.
-MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
-    const std::string key = baby ? type + "#baby" : type;
+MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby, int variant) {
+    const std::string key = (baby ? type + "#baby" : type) + (variant != 0 ? "#" + std::to_string(variant) : std::string());
     const auto found = loaded_.find(key);
     if (found != loaded_.end()) return found->second;
     Loaded& entry = loaded_[key];
@@ -356,9 +368,10 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
     if (baby) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "_baby#main", error);
     if (!model) model = loadEntityModel(dataDir_, std::string("minecraft:") + spec->model + "#main", error);
     if (!model) return entry;
+    const std::string picture = variantPicture(type, variant, spec->texture);
     std::optional<Image> image;
-    if (baby) image = readPicture(std::string("textures/entity/") + spec->texture + "_baby.png");
-    if (!image) image = readPicture(std::string("textures/entity/") + spec->texture + ".png");
+    if (baby) image = readPicture("textures/entity/" + picture + "_baby.png");
+    if (!image) image = readPicture("textures/entity/" + picture + ".png");
     if (!image || image->empty()) return entry;
     entry.model = std::move(*model);
     entry.texture = std::make_unique<Texture2D>(*image, FilterMode::Nearest);
@@ -407,7 +420,7 @@ MobRenderer::Loaded& MobRenderer::load(const std::string& type, bool baby) {
 
 void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& type, const MobPose& pose,
                          const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, MobHands* hands) {
-    Loaded& loaded = load(type, pose.baby);
+    Loaded& loaded = load(type, pose.baby, pose.variant);
     if (!loaded.ok) return;
     EntityPart model = loaded.kind == 'S' && (pose.standFlags & 1) != 0 && loaded.small ? *loaded.small : loaded.model;  // posed on a copy
     if (loaded.kind == 'S') {  // ArmorStandModel.setupAnim: every part turned as the pose says; the sticks follow the body; arms and the base plate only when the flags say so

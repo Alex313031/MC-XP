@@ -42,6 +42,7 @@ struct MobPose {
     float swell = 0.0f;  // a creeper about to go off: how far its fuse has come, 0..1
     // An animal that has not grown up: its own model and picture (<model>_baby) and half the size (AgeableMob's 0.5).
     bool baby = false;
+    int variant = 0;  // which of the type's pictures (an axolotl's colour, a frog's climate)
     float scale = 1.0f;
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
     bool saddled = false;               // a horse, a donkey, a mule, a pig or a strider with a saddle on
@@ -148,7 +149,7 @@ private:
         float scale = 1.0f;
     };
     // The model and picture of a type, or of a baby of it ("<model>_baby", drawn at half the size).
-    Loaded& load(const std::string& type, bool baby);
+    Loaded& load(const std::string& type, bool baby, int variant);
     // One of the armour layers of a model (the game's "minecraft:<model>#helmet" ...), read the first time a mob of that type wears that piece.
     // Null when the game's model file has no such layer.
     const EntityPart* armorLayer(Loaded& loaded, const std::string& type, std::size_t piece, const std::string& armorItem);

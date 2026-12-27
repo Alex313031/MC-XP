@@ -137,6 +137,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         // dyed one's is its dye (AgeableMob's scale, Sheep's color).
         pose.baby = m.baby();
         pose.scale = m.renderScale();
+        pose.variant = m.variant;
         pose.tamed = m.tamed || m.mount.cold;  // (a cold strider has a picture of its own, as a tamed wolf does)
         pose.sheared = m.sheared;
         pose.saddled = m.mount.saddled;

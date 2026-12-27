@@ -207,6 +207,8 @@ struct Mob {
     double stepDist = 0.0;  // how far it has walked since its last footstep sound
     int size = 1;           // AbstractCubeMob's size (slime, magma cube)
     int air = 300;          // ticks a water animal lasts out of water
+    int variant = 0;        // which of its species' looks (an axolotl's colour, a frog's climate)
+    int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
