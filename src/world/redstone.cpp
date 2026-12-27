@@ -279,6 +279,7 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "lightning_rod") k = kLightningRod;
         else if (n == "trapped_chest") k = kTrappedChest;
         else if (n == "hopper") k = kHopper;
+        else if (n == "bell") k = kBell;
         else if (endsWith(n, "copper_bulb")) k = kCopperBulb;  // (copper, exposed, weathered, oxidized and the four waxed ones together)
         kinds_[i] = k;
     }
@@ -1237,7 +1238,8 @@ bool Redstone::passiveKind(Kind k) {
         case kCrafter:
         case kNoteBlock:
         case kCopperBulb:
-        case kHopper: return true;
+        case kHopper:
+        case kBell: return true;
         default: return false;
     }
 }
@@ -1706,6 +1708,17 @@ void Redstone::evaluate(int x, int y, int z) {
                 host_.setBlock(x, y, z, registry_.with(b, "power", "0"));
             }
             return;
+        case kBell: {
+            // BellBlock.neighborChanged: a signal that arrives rings the bell once.
+            const bool on = hasNeighborSignal(x, y, z);
+            if (on == isTrue(b, "powered")) return;
+            host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+            if (on) {
+                snd("block.bell.use", 2.0f, 1.0f, x, y, z);
+                vibrate(x, y, z, vibration::blockChange);
+            }
+            return;
+        }
         case kHopper: {
             // HopperBlock.neighborChanged: a signal locks the hopper (`enabled` off) for as long as it stays.
             const bool enabled = !hasNeighborSignal(x, y, z);
