@@ -208,6 +208,7 @@ bool GameSession::releaseTrident(ItemStack& trident, bool offhand, int useTicks)
         LocalTrident shot;
         shot.stack = trident.copyWithCount(1);  // (the trident itself: its wear and its enchantments come back with it)
         shot.dimension = dimension_;
+        shot.free = creative();
         shot.x = eye[0];
         shot.y = eye[1] - 0.1;
         shot.z = eye[2];
@@ -427,6 +428,36 @@ void GameSession::tickPlayerTridents() {
         t.yo = t.y;
         t.zo = t.z;
         ++t.age;
+        if (t.returning) {
+            // ThrownTrident.tick: through everything, towards the eye of the one who threw it, pulled harder the more loyalty it has.
+            const int loyalty = enchantmentLevel(t.stack, "minecraft:loyalty");
+            const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+            const double dx = eye[0] - t.x, dy = eye[1] - t.y, dz = eye[2] - t.z;
+            const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (length < 1.5 && !dead_) {
+                if (!t.free) {
+                    playWorldSound("entity.item.pickup", SoundSource::Players, 0.2f, (randomFloat() - randomFloat()) * 1.4f + 2.0f);
+                    inventory_.placeItemBack(std::move(t.stack), [this](const ItemStack& s) { dropFromPlayer(s); });
+                }
+                it = tridents_.erase(it);
+                continue;
+            }
+            if (dead_) {  // (nobody to come back to: it drops as the item it is)
+                if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
+                it = tridents_.erase(it);
+                continue;
+            }
+            const double pull = 0.05 * loyalty / std::max(length, 1.0e-6);
+            t.y += dy * 0.015 * loyalty;
+            t.vx = t.vx * 0.95 + dx * pull;
+            t.vy = t.vy * 0.95 + dy * pull;
+            t.vz = t.vz * 0.95 + dz * pull;
+            t.x += t.vx;
+            t.y += t.vy;
+            t.z += t.vz;
+            ++it;
+            continue;
+        }
         const int blockX = static_cast<int>(std::floor(t.x)), blockZ = static_cast<int>(std::floor(t.z));
         if (!world.isLoaded(blockX, blockZ)) {  // (a trident that flew into a chunk that is not there waits where it is)
             ++it;
@@ -490,14 +521,15 @@ void GameSession::tickPlayerTridents() {
             }
             const int loyalty = t.stack.enchantments.empty() ? 0 : enchantmentLevel(t.stack, "minecraft:loyalty");
             t.vx = t.vy = t.vz = 0.0;
-            if (loyalty > 0) {  // ThrownTrident's loyalty: the trident comes back to the hand it left (or to the inventory, if that is full)
+            if (loyalty > 0) {  // ThrownTrident's loyalty: it turns round and flies back
                 playWorldSound("item.trident.return", SoundSource::Players, 1.0f, 1.0f);
-                inventory_.placeItemBack(std::move(t.stack), [this](const ItemStack& s) { dropFromPlayer(s); });
-            } else {
-                // Without loyalty the trident lies where it stopped: it becomes the item it is (its wear and enchantments go with it),
-                // which is what the game's ThrownTrident is once it is picked up.
-                itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f);
+                t.returning = true;
+                ++it;
+                continue;
             }
+            // Without loyalty the trident lies where it stopped until it is picked up: as the item it is (its wear and enchantments go
+            // with it), which does not despawn.
+            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
             it = tridents_.erase(it);
             continue;
         }
@@ -509,7 +541,7 @@ void GameSession::tickPlayerTridents() {
         t.vz *= drag;
         t.vy = t.vy * drag - 0.05;
         if (t.age > 600) {  // (a throw that met nothing for half a minute: it lies where it is)
-            itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f);
+            if (!t.free) itemEntities_.spawn(t.stack, t.x, t.y, t.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f).age = -32768;
             it = tridents_.erase(it);
             continue;
         }

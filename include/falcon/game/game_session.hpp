@@ -1079,6 +1079,8 @@ private:
         int age = 0;
         int stuck = 0;  // ticks since it stopped in a block (0: in flight)
         int dimension = 0;
+        bool returning = false;  // loyalty: on its way back
+        bool free = false;       // thrown in creative: there is nothing to get back (AbstractArrow.Pickup.CREATIVE_ONLY)
     };
     std::vector<LocalTrident> tridents_;
     void renderPlayerTridents(const std::array<double, 3>& camPos);
