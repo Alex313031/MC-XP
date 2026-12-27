@@ -592,6 +592,8 @@ private:
     bool useBlockContainer(int x, int y, int z);  // the right click on a crafting table, chest, furnace ...: opens its window (true if the block was one)
     void openLocalMenu(RemoteMenuKind kind, int rows, Container* storage, bool local, const std::string& title, StorageKind storageKind, const std::array<int, 3>* at);
     void tickContainers();
+    void tickConduits();  // (game_session_conduits.cpp)
+    [[nodiscard]] int conduitFrameSize(int x, int y, int z) const;
     // ---- hoppers (game_session_hoppers.cpp)
     void tickHoppers();
     bool insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove);
