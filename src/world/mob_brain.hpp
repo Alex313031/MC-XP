@@ -47,5 +47,7 @@ protected:
 
 // True when the species is one of those here, which has then thought for this tick.
 bool tickSpecialBrain(MobActs& a);
+// What it does about the creatures round it (world/mob_goals.cpp). True when that took the tick.
+bool tickGoals(MobActs& a);
 
 }  // namespace falcon

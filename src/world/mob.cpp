@@ -1818,6 +1818,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.wantsJump = false;
         if (m.mount.ridden && !m.tamed && isHorseKind(sp.id) && buckRider(m)) m.panic = std::max(m.panic, 2);  // (it runs about to be rid of them)
         if (m.mount.ridden && m.mount.steered) steerMount(m);  // (the rider has the reins: it wants nothing of its own)
+        else if (tickGoals(brain)) {}
         else if (tickSpecialBrain(brain)) {}
         else if (sp.kind == MobKind::Passive || m.mount.ridden) brain.passive();
         else if ((sp.traits & kMobDragon) != 0) brain.dragon();

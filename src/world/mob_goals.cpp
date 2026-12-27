@@ -1,0 +1,52 @@
+// What a creature does about the other creatures round it: running from them, hunting them, standing by the player against them. Each is a
+// short form of one of the game's goals, tried before the species' ordinary brain (world/mob.cpp).
+#include "mob_brain.hpp"
+
+#include <cmath>
+#include <string_view>
+
+namespace falcon {
+namespace {
+
+// The nearest live creature the test takes, within `range` (and no more than four blocks above or below, as AvoidEntityGoal's box has it).
+template <typename Test> Mob* nearest(MobActs& a, double range, Test test) {
+    Mob* found = nullptr;
+    double best = range * range;
+    for (Mob& other : a.mobs.mobs()) {
+        if (&other == &a.m || other.dead() || !test(other)) continue;
+        const double x = other.x - a.m.x, y = other.y - a.m.y, z = other.z - a.m.z;
+        if (std::abs(y) > 4.0 || x * x + y * y + z * z >= best) continue;
+        best = x * x + y * y + z * z;
+        found = &other;
+    }
+    return found;
+}
+
+// AvoidEntityGoal: a path to a place eight blocks further from what frightens it.
+void fleeFrom(MobActs& a, double fromX, double fromZ, float speed) {
+    Mob& m = a.m;
+    double x = m.x - fromX, z = m.z - fromZ;
+    const double length = std::sqrt(x * x + z * z);
+    if (length < 1.0e-3) x = 1.0, z = 0.0;
+    else x /= length, z /= length;
+    a.walkTo(m.x + x * 8.0, m.y, m.z + z * 8.0, speed);
+    a.lookAhead();
+}
+
+}  // namespace
+
+bool tickGoals(MobActs& a) {
+    Mob& m = a.m;
+    const std::string_view id = m.species->id;
+    // Creeper.registerGoals: AvoidEntityGoal for ocelots and cats, at six blocks.
+    if (id == "creeper") {
+        if (const Mob* cat = nearest(a, 6.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "cat" || s == "ocelot"; })) {
+            m.fuseDir = -1;
+            fleeFrom(a, cat->x, cat->z, 1.2f);
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace falcon
