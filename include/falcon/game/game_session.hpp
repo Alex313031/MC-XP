@@ -503,6 +503,7 @@ private:
     [[nodiscard]] double gaussian() { return std::normal_distribution<double>(0.0, 1.0)(rng_); }
     // The particles of the world and of what happens in it (game_session_ambient.cpp).
     void tickAmbientParticles();
+    void fallingDust(Block block, int x, int y, int z);
     void animateBlock(std::uint8_t kind, Block block, int x, int y, int z);
     void tickCampfireSmoke(int px, int py, int pz);
     void tickGroundParticles(double fallBefore, bool wasOnGround);

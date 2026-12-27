@@ -91,6 +91,7 @@ void GameSession::tickAmbientParticles() {
             std::uint8_t& kind = ambientKinds_[index];
             if (kind == kUnknown) kind = ambientOf(registry_->type(block).name);
             if (kind != kNone) animateBlock(kind, block, x, y, z);
+            if (randomInt(16) == 0) fallingDust(block, x, y, z);
             dripThrough(block, x, y, z);
             biomeParticle(x, y, z);
         }
@@ -473,6 +474,22 @@ void GameSession::animateBlock(std::uint8_t kind, Block block, int x, int y, int
         }
         default: break;
     }
+}
+
+// FallingBlock.animateTick: sand and the like with nothing under them shed dust of their own colour (getDustColor).
+void GameSession::fallingDust(Block block, int x, int y, int z) {
+    const Block below = renderer_.level().block(x, y - 1, z);
+    if (!registry_->isAir(below) && !registry_->state(below).has(kStateLiquid)) return;
+    const std::string_view name = registry_->type(block).name;
+    std::uint32_t colour = 0;
+    if (name == "sand" || name == "suspicious_sand") colour = 0xDBD3A0;
+    else if (name == "red_sand") colour = 0xA95821;
+    else if (name == "gravel" || name == "suspicious_gravel") colour = 0x807C7B;
+    else if (name.ends_with("concrete_powder")) colour = 0xB0B0B0;
+    else if (name.ends_with("anvil")) colour = 0x404040;
+    else return;
+    particles_.spawnTinted("falling_dust", x + static_cast<double>(randomFloat()), y - 0.05, z + static_cast<double>(randomFloat()), 0.0, 0.0, 0.0,
+                           {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f, static_cast<float>(colour & 0xFFu) / 255.0f});
 }
 
 // CampfireBlockEntity.particleTick: every lit campfire sends its smoke up each tick it happens to, not only when the random ticks find it.
