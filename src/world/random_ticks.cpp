@@ -72,6 +72,10 @@ void BlockPhysics::growthRandomTick(int x, int y, int z, Block b) {
         decayLeaves(x, y, z, b);
         return;
     }
+    if (name.size() >= 12 && endsWith(name, "redstone_ore")) {  // RedStoneOreBlock.randomTick: a glowing ore goes dark
+        if (registry_.get(b, "lit") == "true") put(x, y, z, registry_.with(b, "lit", "false"));
+        return;
+    }
     if (name == "snow") {  // SnowLayerBlock.randomTick: snow under a block light of 12 or more melts, a layer at a time
         int skyLight = 0, blockLight = 0;
         if (host_.light) host_.light(x, y, z, skyLight, blockLight);

@@ -32,6 +32,12 @@ void GameSession::tickContact() {
         }
         if (buried) hurt(1.0f, false, true, DamageKind::Generic, "inWall");
     }
+    // RedStoneOreBlock.stepOn: ore walked on without sneaking glows until a random tick puts it out again.
+    if (player_.onGround && !player_.sneaking) {
+        const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y - 0.2)), z = static_cast<int>(std::floor(player_.z));
+        const Block under = renderer_.level().block(x, y, z);
+        if (registry_->type(under).name.ends_with("redstone_ore") && registry_->get(under, "lit") == "false") setBlock(x, y, z, registry_->with(under, "lit", "true"));
+    }
     // Entity.checkInsideBlocks: every cell the body overlaps (a hair inside its faces) gets a say.
     const Aabb box = player_.boundingBox().deflated(1.0E-5);
     bool cactus = false;
