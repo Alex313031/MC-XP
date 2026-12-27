@@ -682,6 +682,10 @@ void Mobs::die(Mob& m) {
         }
     }
     if (host_.dropItem) {
+        // Enderman.dropCustomDeathLoot: what it was carrying.
+        if (m.carried != Block::Air) {
+            if (const auto item = itemRegistry().find(blockRegistry().type(m.carried).name)) host_.dropItem(ItemStack(*item, 1), m.x, m.y + 0.3, m.z);
+        }
         // What it wore and held (Mob.dropCustomDeathLoot): every slot with something in it is rolled for, the game's DEFAULT_EQUIPMENT_DROP_CHANCE
         // of 8.5 % a piece, and a slot the mob set to 1 or more always drops (a zombie's iron sword is set to 2.0). What is taken up off the ground
         // is dropped the same way, so a mob's kit is a thing to go and collect.
@@ -2582,6 +2586,7 @@ NbtTag Mobs::toNbt() const {
         if ((m.species->traits & kMobCube) != 0) t.put("Size", NbtTag::ofInteger(NbtTag::Type::Int, m.size));
         t.put("burn", NbtTag::ofInteger(NbtTag::Type::Int, m.burn));
         if (m.charged) t.put("powered", NbtTag::ofBool(true));
+        if (m.carried != Block::Air) t.put("carriedBlockState", NbtTag::ofString(std::string(blockRegistry().type(m.carried).name)));
         if (m.ignited) t.put("ignited", NbtTag::ofBool(true));
         if (m.conversion != 0) t.put("ConversionTime", NbtTag::ofInteger(NbtTag::Type::Int, m.conversion));
         t.put("angry", NbtTag::ofInteger(NbtTag::Type::Int, m.angry));
@@ -2686,6 +2691,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->yaw = m->yawo = static_cast<float>(t.getDouble("yaw"));
             m->burn = static_cast<int>(t.getInt("burn"));
             m->charged = t.getBool("powered");
+            if (const auto carried = blockRegistry().find(t.getString("carriedBlockState"))) m->carried = *carried;
             m->ignited = t.getBool("ignited");
             m->conversion = static_cast<int>(t.getInt("ConversionTime"));
             m->variant = static_cast<int>(t.getInt("Variant"));

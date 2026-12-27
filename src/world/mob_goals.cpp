@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -75,10 +76,36 @@ void snowGolem(MobActs& a) {
     }
 }
 
+// EndermanTakeBlockGoal and EndermanLeaveBlockGoal: now and then it picks a block of #enderman_holdable off the ground near it, and much
+// later puts it down again somewhere else.
+void endermanBlocks(MobActs& a) {
+    Mob& m = a.m;
+    if (!a.in.mobGriefing) return;
+    const BlockRegistry& registry = blockRegistry();
+    const bool empty = m.carried == Block::Air;
+    if (a.randomInt(empty ? 20 : 2000) != 0) return;
+    const int x = static_cast<int>(std::floor(m.x - 2.0 + static_cast<double>(a.random()) * (empty ? 4.0 : 2.0) + (empty ? 0.0 : 1.0)));
+    const int y = static_cast<int>(std::floor(m.y + static_cast<double>(a.random()) * (empty ? 3.0 : 2.0)));
+    const int z = static_cast<int>(std::floor(m.z - 2.0 + static_cast<double>(a.random()) * (empty ? 4.0 : 2.0) + (empty ? 0.0 : 1.0)));
+    if (!a.level.isLoaded(x, z)) return;
+    const Block there = a.level.block(x, y, z);
+    if (empty) {
+        const std::string_view name = registry.type(there).name;
+        static constexpr std::string_view kHoldable[] = {"dandelion", "torchflower", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip",
+            "oxeye_daisy", "cornflower", "lily_of_the_valley", "wither_rose", "brown_mushroom", "red_mushroom", "grass_block", "dirt", "coarse_dirt", "podzol", "rooted_dirt", "moss_block",
+            "mud", "muddy_mangrove_roots", "mycelium", "sand", "red_sand", "gravel", "clay", "cactus", "melon", "pumpkin", "carved_pumpkin", "tnt", "crimson_fungus", "crimson_nylium",
+            "crimson_roots", "warped_fungus", "warped_nylium", "warped_roots"};
+        if (std::find(std::begin(kHoldable), std::end(kHoldable), name) != std::end(kHoldable) && a.setBlock(x, y, z, Block::Air)) m.carried = there;
+    } else if (registry.isAir(there) && registry.state(a.level.block(x, y - 1, z)).has(kStateOpaqueCube) && a.setBlock(x, y, z, m.carried)) {
+        m.carried = Block::Air;
+    }
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
     if (id == "snow_golem") snowGolem(a);
+    if (id == "enderman" && m.target == 0) endermanBlocks(a);
     // PiglinAi.admireGoldItem: it stands over the ingot for six seconds, then throws something back for it.
     if (id == "piglin" && m.stateTicks > 0) {
         if (m.hurtTime > 0 || m.angry > 0) {
