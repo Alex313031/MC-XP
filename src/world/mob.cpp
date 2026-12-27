@@ -2590,7 +2590,7 @@ void Mobs::tickShots(const MobTick& in) {
         }
     }
     shots_.erase(std::remove_if(shots_.begin(), shots_.end(),
-                                [](const Projectile& p) { return p.age > 600 || (p.kind == Projectile::Kind::Arrow && p.stuck > 1200); }),
+                                [](const Projectile& p) { return p.age >= 10000 || (p.stuck == 0 && p.age > 600) || p.stuck > 1200; }),
                  shots_.end());
 }
 
