@@ -120,6 +120,7 @@ public:
     using Reader = std::function<Block(int, int, int)>;
     [[nodiscard]] Block afterNeighborChange(Block block, int x, int y, int z, const Reader& at);
 
+    void updateScaffolding(int x, int y, int z);      // (scaffolding.cpp)
     void lightningCleansCopper(int x, int y, int z);  // (block_ageing.cpp)
     // Block.onProjectileHit for bells, TNT, campfires, candles and chorus flowers; `face` is the side struck (world/redstone.hpp: kFaceName),
     // `hitY` the height of the hit (projectile_hits.cpp).

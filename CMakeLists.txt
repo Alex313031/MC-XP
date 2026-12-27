@@ -548,6 +548,7 @@ add_library(falcon_core
     src/world/block_physics.cpp
     src/world/projectile_hits.cpp
     src/world/bubble_column.cpp
+    src/world/scaffolding.cpp
     src/world/redstone.cpp
     src/world/analog_output.cpp
     src/world/dispenser.cpp
