@@ -121,6 +121,8 @@ void CommandRunner::run() {
     if (command == "function") return functionCommand();
     if (command == "return") return returnCommand();
     if (command == "schedule") return scheduleCommand();
+    if (command == "reload") return reloadCommand();
+    if (command == "datapack") return datapackCommand();
     if (command == "team") return teamCommand();
     if (command == "trigger") return triggerCommand();
     if (command == "teammsg" || command == "tm") return teamMessage();
@@ -2198,6 +2200,17 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
                 probe.selfMob = frames.front().mobId;
                 passed = probe.dataMatches(wordAt(i + 2), argumentAt(i + 3), argumentAt(i + 4));
                 used = 5;
+            } else if (what == "function") {  // if function <name|#tag>: one of them returns a value other than 0
+                std::string name = argumentAt(i + 2);
+                const bool tagged = !name.empty() && name[0] == '#';
+                if (tagged) name.erase(0, 1);
+                if (name.find(':') == std::string::npos) name = "minecraft:" + name;
+                const Frame& from = frames.front();
+                for (const std::string& id : tagged ? functionTag(name) : std::vector<std::string>{name}) {
+                    const FunctionRun run = runFunction(id, nullptr, from.player, from.mobId, from.origin);
+                    if (run.hasReturn && run.returned && *run.returned != 0) passed = true;
+                }
+                used = 3;
             } else if (what == "entity") {
                 passed = !probe.targets(argumentAt(i + 2), false).empty();
                 used = 3;

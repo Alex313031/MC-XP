@@ -4,6 +4,7 @@
 #include "command_runner.hpp"
 
 #include "falcon/game/snbt.hpp"
+#include "falcon/world/data_packs.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -209,6 +210,33 @@ void CommandRunner::scheduleCommand() {
     s.scheduled_.push_back({id, when});
     result = static_cast<int>(when % 2147483647LL);
     say(tr(tagged ? "commands.schedule.created.tag" : "commands.schedule.created.function", {name, std::to_string(*time), std::to_string(when)}));
+}
+
+// reload: the functions and tags are read again and #minecraft:load runs again (the rest of the data is read when the world opens).
+void CommandRunner::reloadCommand() {
+    say(tr("commands.reload.success"));
+    s.functionCache_.clear();
+    s.registryNames_.erase("minecraft:function");
+    s.loadFunctionsRan_ = false;
+}
+
+// datapack list [available|enabled]: the packs this world has on, and those it could have. Turning one on or off needs the world reopened.
+void CommandRunner::datapackCommand() {
+    if (!has("list")) return fail("Falcon changes data packs when a world is opened: use Edit World or Create New World");
+    const std::vector<DataPack> all = findDataPacks(s.services_.gameDir, s.savePath_.parent_path());
+    std::vector<std::string> on, off;
+    for (const DataPack& pack : all) {
+        const bool enabled = pack.builtin || std::find(s.info_.dataPacks.begin(), s.info_.dataPacks.end(), pack.id) != s.info_.dataPacks.end();
+        (enabled ? on : off).push_back("[" + pack.id + "]");
+    }
+    const auto report = [&](const std::vector<std::string>& packs, const std::string& key) {
+        if (packs.empty()) return say(tr(key + ".none"));
+        std::string list;
+        for (const std::string& pack : packs) list += (list.empty() ? "" : ", ") + pack;
+        say(tr(key + ".success", {std::to_string(packs.size()), list}));
+    };
+    if (!has("available")) report(on, "commands.datapack.list.enabled");
+    if (!has("enabled")) report(off, "commands.datapack.list.available");
 }
 
 // function <name> [<arguments> | with entity|block|storage <source> [<path>]]
