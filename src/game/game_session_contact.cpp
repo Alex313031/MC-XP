@@ -19,6 +19,19 @@ void GameSession::tickContact() {
         const int x = static_cast<int>(std::floor(player_.x)), y = static_cast<int>(std::floor(player_.y - 0.2)), z = static_cast<int>(std::floor(player_.z));
         if (registry_->type(renderer_.level().block(x, y, z)).name == "magma_block") hurt(1.0f, false, false, DamageKind::Fire, "hotFloor");
     }
+    // LivingEntity.baseTick and Entity.isInWall: a head inside a block that suffocates (a full, solid cube: glass and leaves do not) takes a
+    // point a tick, through armour. The box tested is flat, at eye height, and four fifths of the body wide.
+    if (!sleeping_) {
+        const double half = Player::kWidth * 0.8 / 2.0, eye = player_.eyeY();
+        bool buried = false;
+        for (int x = static_cast<int>(std::floor(player_.x - half)); x <= static_cast<int>(std::floor(player_.x + half)); ++x) {
+            for (int z = static_cast<int>(std::floor(player_.z - half)); z <= static_cast<int>(std::floor(player_.z + half)); ++z) {
+                const StateInfo& info = registry_->state(renderer_.level().block(x, static_cast<int>(std::floor(eye)), z));
+                buried = buried || (info.has(kStateOpaqueCube) && info.has(kStateFullCollision));
+            }
+        }
+        if (buried) hurt(1.0f, false, true, DamageKind::Generic, "inWall");
+    }
     // Entity.checkInsideBlocks: every cell the body overlaps (a hair inside its faces) gets a say.
     const Aabb box = player_.boundingBox().deflated(1.0E-5);
     bool cactus = false;
