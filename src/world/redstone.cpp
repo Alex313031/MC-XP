@@ -278,6 +278,7 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "jukebox") k = kJukebox;
         else if (n == "lightning_rod") k = kLightningRod;
         else if (n == "trapped_chest") k = kTrappedChest;
+        else if (n == "hopper") k = kHopper;
         else if (endsWith(n, "copper_bulb")) k = kCopperBulb;  // (copper, exposed, weathered, oxidized and the four waxed ones together)
         kinds_[i] = k;
     }
@@ -1235,7 +1236,8 @@ bool Redstone::passiveKind(Kind k) {
         case kDispenser:
         case kCrafter:
         case kNoteBlock:
-        case kCopperBulb: return true;
+        case kCopperBulb:
+        case kHopper: return true;
         default: return false;
     }
 }
@@ -1704,6 +1706,12 @@ void Redstone::evaluate(int x, int y, int z) {
                 host_.setBlock(x, y, z, registry_.with(b, "power", "0"));
             }
             return;
+        case kHopper: {
+            // HopperBlock.neighborChanged: a signal locks the hopper (`enabled` off) for as long as it stays.
+            const bool enabled = !hasNeighborSignal(x, y, z);
+            if (enabled != isTrue(b, "enabled")) host_.setBlock(x, y, z, registry_.with(b, "enabled", enabled ? "true" : "false"));
+            return;
+        }
         case kCopperBulb: {
             // CopperBulbBlock.checkAndFlip: a signal that arrives flips the bulb -- on from dark, off from lit, which is why two pulses turn it
             // on and off again -- and the signal going away clears `powered` and leaves the light where it is.
