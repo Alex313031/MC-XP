@@ -40,6 +40,21 @@ std::string biomeNameKey(const std::string& id) {
 
 // The ids in one registry of the game's own data (registries.json: mob effects, particles, sound events, attributes ...), fully qualified and sorted.
 // Empty when that registry is not in the file (the biomes, enchantments and dimensions are not: their data is a folder each).
+// Every data/<namespace>/<folder>/**<extension> under `dataRoot`, as the id it is known by (with `prefix` in front: "#" for tags).
+void listData(const std::filesystem::path& dataRoot, const std::string& folder, const char* extension, const char* prefix, std::vector<std::string>& into) {
+    std::error_code error;
+    for (const auto& space : std::filesystem::directory_iterator(dataRoot / "data", error)) {
+        const std::filesystem::path root = space.path() / folder;
+        for (std::filesystem::recursive_directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+            if (it->path().extension() != extension) continue;
+            std::filesystem::path relative = it->path().lexically_relative(root);
+            relative.replace_extension();
+            into.push_back(prefix + space.path().filename().string() + ":" + relative.generic_string());
+        }
+        error.clear();
+    }
+}
+
 std::vector<std::string> gameRegistry(const std::filesystem::path& dataRoot, const std::string& registry) {
     std::vector<std::string> names;
     std::ifstream in(dataRoot / "registries.json", std::ios::binary);
@@ -2066,18 +2081,8 @@ CommandContext GameSession::commandContext() const {
         if (registry == "falcon:objective") {
             for (const auto& entry : objectives_) names.push_back(entry.first);
         } else if (registry == "minecraft:function") {
-            // Every data/<namespace>/function/**.mcfunction, as the id it is run by.
-            std::error_code error;
-            for (const auto& space : std::filesystem::directory_iterator(dataRoot_ / "data", error)) {
-                const std::filesystem::path root = space.path() / "function";
-                for (std::filesystem::recursive_directory_iterator it2(root, error), end; !error && it2 != end; it2.increment(error)) {
-                    if (it2->path().extension() != ".mcfunction") continue;
-                    std::filesystem::path relative = it2->path().lexically_relative(root);
-                    relative.replace_extension();
-                    names.push_back(space.path().filename().string() + ":" + relative.generic_string());
-                }
-                error.clear();
-            }
+            listData(dataRoot_, "function", ".mcfunction", "", names);
+            listData(dataRoot_, "tags/function", ".json", "#", names);
         } else if (registry == "falcon:bossbar") {
             for (const auto& entry : customBossBars_) names.push_back(entry.first);
         } else if (registry == "falcon:storage") {
@@ -2114,6 +2119,12 @@ CommandContext GameSession::commandContext() const {
             for (const ShapelessRecipe& r : recipes.shapeless()) names.push_back("minecraft:" + r.id);
             for (const TransmuteRecipe& r : recipes.transmute()) names.push_back("minecraft:" + r.id);
             for (const CookingRecipe& r : recipes.cooking()) names.push_back("minecraft:" + r.id);
+        }
+        // The registries data packs fill (biomes, structures, damage types ...) are the files themselves, and their tags.
+        if (names.empty() && registry.rfind("minecraft:", 0) == 0) {
+            const std::string folder = registry.substr(10);
+            listData(dataRoot_, folder, ".json", "", names);
+            listData(dataRoot_, "tags/" + folder, ".json", "#", names);
         }
         std::sort(names.begin(), names.end());
         std::vector<std::string>& kept = registryNames_[registry];
