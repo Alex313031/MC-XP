@@ -1219,6 +1219,10 @@ void GameSession::interact(double dt, bool active) {
                 placed = support_->scaffoldingShaped(placed, place[0], place[1], place[2], at);
                 if (registry_->get(placed, "distance") == "7") return false;  // (nothing to stand it on)
             }
+            // LanternBlock.getStateForPlacement: with nothing to stand on, it hangs from what is above.
+            if (support_ && registry_->get(placed, "hanging") == "false" && !support_->canSurvive(placed, place[0], place[1], place[2], at, &light)) {
+                placed = registry_->with(placed, "hanging", "true");
+            }
             const bool tall = support_ && support_->isLowerHalf(placed);
             const bool roomAbove = !tall || (place[1] + 1 < kMaxY && registry_->state(at(place[0], place[1] + 1, place[2])).has(kStateReplaceable));
             const bool stands = !support_ || support_->canSurvive(placed, place[0], place[1], place[2], at, &light);
