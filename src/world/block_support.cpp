@@ -232,6 +232,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (nameEnds(blockName, "_fence")) out->joins_[i] = Join::Fence;
         if (nameEnds(blockName, "_fence_gate")) out->joins_[i] = Join::Gate;
         if (nameEnds(blockName, "_wall")) out->joins_[i] = Join::Wall;
+        if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
             if (p.name == "half" && std::find(p.values.begin(), p.values.end(), "lower") != p.values.end()) out->halfProperty_[i] = 1;
@@ -414,6 +415,11 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // SnowyBlock.updateShape: the sides of grass, podzol and mycelium turn white under snow.
+    if (joins_[index] == Join::Snowy) {
+        const std::string& over = registry_->type(static_cast<int>(registry_->state(at(x, y + 1, z)).block)).name;
+        return registry_->with(block, "snowy", over == "snow" || over == "snow_block" || over == "powder_snow" ? "true" : "false");
+    }
     // FenceGateBlock.updateShape: a gate between walls sits three sixteenths lower.
     if (joins_[index] == Join::Gate) {
         const std::string_view facing = registry_->get(block, "facing");
