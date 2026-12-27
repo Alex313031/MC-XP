@@ -75,6 +75,9 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"dolphin", MobKind::Neutral, 10.0f, 0.2f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1, {{{"cod", 0, 1, 1.0f}}}},
         {"axolotl", MobKind::Passive, 14.0f, 0.2f, 2.0f, 16.0f, kMobSwims, 1, {{}}},
         {"frog", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobNoFallDamage, 1, {{}}},
+        {"guardian", MobKind::Hostile, 30.0f, 0.2f, 6.0f, 16.0f, kMobSwims, 10, {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.4f}, {"prismarine_crystals", 1, 1, 0.4f}}}},
+        {"elder_guardian", MobKind::Hostile, 80.0f, 0.2f, 8.0f, 16.0f, kMobSwims, 10,
+         {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.5f}, {"prismarine_crystals", 1, 1, 0.33f}, {"wet_sponge", 1, 1, 1.0f}}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -418,7 +421,7 @@ Mob* Mobs::spawn(const std::string& type, double x, double y, double z, bool per
     m.yaw = m.yawo = random() * 360.0f - 180.0f;
     m.health = species->health;
     rollMountAttributes(m, [this] { return equipUniform_(equipRng_); });
-    m.persistent = persistent;
+    m.persistent = persistent || type == "elder_guardian";  // (Guardian family: an elder never goes away)
     m.ambientTimer = -randomInt(80);
     m.eggTimer = 6000 + randomInt(6000);
     m.flyAngle = random() * 6.28318f;
@@ -864,6 +867,9 @@ struct MobBrain final : MobActs {
     }
     void effectPlayer(const char* effect, int ticks, int amplifier) override {
         if (mobs.host_.effectPlayer) mobs.host_.effectPlayer(effect, ticks, amplifier);
+    }
+    void particle(const char* name, double x, double y, double z) override {
+        if (mobs.host_.particle) mobs.host_.particle(name, x, y, z, 0.0, 0.0, 0.0);
     }
     void drop(const char* item, int count) override {
         const auto found = itemRegistry().find(item);

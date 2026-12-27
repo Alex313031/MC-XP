@@ -36,6 +36,7 @@ struct MobActs {
     virtual void effectPlayer(const char* effect, int ticks, int amplifier) = 0;
     virtual void sound(const char* event, float volume, float pitch) = 0;
     virtual void drop(const char* item, int count) = 0;
+    virtual void particle(const char* name, double x, double y, double z) = 0;
 
 protected:
     ~MobActs() = default;

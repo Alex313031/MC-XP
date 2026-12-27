@@ -233,11 +233,45 @@ void frog(MobActs& a) {
     }
 }
 
+// Guardian and ElderGuardian: a beam that charges while the player is held in sight (GuardianAttackGoal), and the elder's curse of Mining Fatigue on
+// everyone near (ElderGuardian.customServerAiStep).
+void guardian(MobActs& a) {
+    Mob& m = a.m;
+    const bool elder = std::string_view(m.species->id) == "elder_guardian";
+    if (elder && m.age % 1200 == 0 && a.in.playerTargetable && a.distSq < 50.0 * 50.0) {
+        a.effectPlayer("mining_fatigue", 6000, 2);
+        a.sound("entity.elder_guardian.curse", 1.0f, 1.0f);
+    }
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.distSq > 9.0 && a.canSeePlayer();
+    m.target = hunting ? 1 : 0;
+    if (!hunting) {
+        m.stateTicks = 0;
+        if (m.inWater) swimAround(a, 0.1);
+        else beached(a);
+        return;
+    }
+    a.turnBody(yawTowards(a.dx, a.dz), 30.0f);
+    a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+    ++m.stateTicks;
+    if (m.stateTicks == 1) a.sound("entity.guardian.attack", 1.0f, 1.0f);
+    // (the beam, drawn as a run of bubbles from its eye to the player)
+    if (m.stateTicks > 10 && m.stateTicks % 2 == 0) {
+        for (double t = 0.1; t < 1.0; t += 0.1) {
+            a.particle("bubble", m.x + a.dx * t, m.eyeY() + (a.in.playerEyeY - 0.3 - m.eyeY()) * t, m.z + a.dz * t);
+        }
+    }
+    if (m.stateTicks >= (elder ? 60 : 80)) {
+        m.stateTicks = -20;
+        a.hurtPlayer(m.species->attack + (a.in.difficulty >= 3 ? 2.0f : 0.0f), 0.0f);
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
     if (id == "axolotl") return axolotl(a);
     if (id == "frog") return frog(a);
+    if (id == "guardian" || id == "elder_guardian") return guardian(a);
     if (id == "tadpole" && ++m.stateTicks >= 24000) {  // Tadpole.ageUp: a frog after twenty minutes
         a.mobs.queueSpawn("frog", m.x, m.y, m.z);
         a.sound("entity.tadpole.grow_up", 0.15f, 1.0f);

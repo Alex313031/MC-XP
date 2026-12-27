@@ -30,6 +30,11 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("left_front_leg", 0, swing);
         turn("left_hind_leg", 0, -swing);
         turn("right_front_leg", 0, -swing);
+    } else if (type == "guardian" || type == "elder_guardian") {  // GuardianModel: the three parts of the tail swing
+        const float swing = std::sin(age * 0.3f) * 0.2f;
+        turn("tail0", 1, swing);
+        turn("tail1", 1, swing);
+        turn("tail2", 1, swing);
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }
