@@ -12,6 +12,7 @@
 #include "falcon/world/recipes.hpp"
 #include "falcon/world/redstone.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
