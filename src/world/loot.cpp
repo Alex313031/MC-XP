@@ -1,8 +1,10 @@
 #include "falcon/world/loot.hpp"
 
 #include "falcon/game/effect_rules.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -266,7 +268,32 @@ void BlockLoot::applyModifiers(const json& modifiers, Context& c, ItemStack& sta
                 if (level > 0) stack.count *= 1 + std::max(0, c.between(0, level + 1) - 1);
             }
         }
-        // explosion_decay, copy_state, copy_components, set_components ...: nothing to do here
+        else if (type == "set_potion") {  // the brewed bottles of a chest, a fishing catch's water bottle
+            if (const std::string potion = withoutNamespace(m.value("id", std::string())); !potion.empty()) {
+                stack.potion = makePotionContents(potion);
+                if (!stack.potion.isEmpty()) stack.tintColor = stack.potion.color;
+            }
+        } else if (type == "set_stew_effect") {  // one of the listed effects, for a number of seconds
+            const auto effects = m.find("effects");
+            if (effects == m.end() || !effects->is_array() || effects->empty()) continue;
+            const json& picked = (*effects)[static_cast<std::size_t>(c.between(0, static_cast<int>(effects->size()) - 1))];
+            const std::string id = picked.value("type", std::string());
+            const auto length = picked.find("duration");
+            const int seconds = length != picked.end() ? sampleCount(*length, c) : 8;
+            stack.components = withComponent(stack.components, "suspicious_stew_effects", "[{duration:" + std::to_string(seconds * 20) + ",id:\"" + id + "\"}]");
+        } else if (type == "set_ominous_bottle_amplifier") {
+            if (const auto amplifier = m.find("amplifier"); amplifier != m.end()) {
+                stack.components = withComponent(stack.components, "ominous_bottle_amplifier", std::to_string(std::clamp(sampleCount(*amplifier, c), 0, 4)));
+            }
+        } else if (type == "set_instrument") {  // one of the four calls a horn found in the world may blow
+            static constexpr const char* kCalls[4] = {"ponder", "sing", "seek", "feel"};
+            stack.components = withComponent(stack.components, "instrument", std::string("\"minecraft:") + kCalls[c.between(0, 3)] + "_goat_horn\"");
+        } else if (type == "set_components") {
+            if (const auto components = m.find("components"); components != m.end() && components->is_object()) {
+                for (const auto& [key, value] : components->items()) stack.components = withComponent(stack.components, withoutNamespace(key), value.dump());
+            }
+        }
+        // explosion_decay, copy_state, copy_components ...: nothing to do here
     }
 }
 
