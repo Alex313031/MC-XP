@@ -275,6 +275,11 @@ void GameSession::tickPlayer(double seconds, bool steering) {
         // Player.baseTick: the attack cooldown ticks up every tick, whatever the player is doing and whoever is around. Falcon used to
         // count it in tickMobs, which a server's world never runs, so on a server the attack indicator never filled.
         ++sinceAttack_;
+        // Player.turtleHelmetTick: a turtle shell worn above water gives ten seconds of water breathing to dive with.
+        if (!remote_ && !dead_ && !player_.isUnderWater()) {
+            const ItemStack& helmet = inventory_.item(Inventory::kHead);
+            if (!helmet.isEmpty() && helmet.type().name == "turtle_helmet") addEffect("water_breathing", 200, 0, true, false);
+        }
         tickAir();
         tickBurning();
         tickContact();
