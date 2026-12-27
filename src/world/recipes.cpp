@@ -852,6 +852,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.rocket(id, *doc);
         } else if (type == "crafting_dye") {
             builder.special(id, SpecialKind::Dye, *doc, {"target", "dye"});
+        } else if (type == "crafting_decorated_pot") {
+            builder.special(id, SpecialKind::Pot, *doc, {"back", "left", "right", "front"});
         } else if (type == "crafting_special_bannerduplicate") {
             builder.special(id, SpecialKind::BannerCopy, *doc, {"banner"});
         } else if (type == "crafting_special_bookcloning") {

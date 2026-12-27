@@ -225,6 +225,24 @@ bool copyBanner(const SpecialRecipe& r, const CraftingInput& input, ItemStack& o
     return true;
 }
 
+// DecoratedPotRecipe: a brick or a sherd on each side of a diamond in a 3 x 3 grid (back, left, right, front). Slots in that order.
+bool pot(const SpecialRecipe& r, const CraftingInput& input, ItemStack& out) {
+    if (input.width != 3 || input.height != 3 || input.ingredientCount != 4) return false;
+    static constexpr int kCells[4] = {1, 3, 5, 7};
+    std::string sherds;
+    bool plain = true;
+    for (std::size_t side = 0; side < 4; ++side) {
+        const ItemStack& s = cellOf(input, kCells[side]);
+        if (s.isEmpty() || !r.slots[side].test(s.item)) return false;
+        sherds += side == 0 ? "[\"minecraft:" : ",\"minecraft:";
+        sherds += s.type().name + "\"";
+        plain = plain && s.type().name == "brick";
+    }
+    out = r.result;
+    if (!plain) out.components = withComponent({}, "pot_decorations", sherds + "]");  // (four bricks make the plain pot)
+    return true;
+}
+
 }  // namespace
 
 bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& kept) const {
@@ -237,6 +255,7 @@ bool SpecialRecipe::assemble(const CraftingInput& input, ItemStack& out, int& ke
         case SpecialKind::Shield: return slots.size() == 2 && shield(*this, input, out);
         case SpecialKind::BookCloning: return slots.size() == 2 && cloneBook(*this, input, out, kept);
         case SpecialKind::BannerCopy: return slots.size() == 1 && copyBanner(*this, input, out, kept);
+        case SpecialKind::Pot: return slots.size() == 4 && pot(*this, input, out);
     }
     return false;
 }
