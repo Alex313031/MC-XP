@@ -225,6 +225,17 @@ bool TransmuteRecipe::matches(const CraftingInput& grid) const {
     return (input.test(stacks[0]->item) && material.test(stacks[1]->item)) || (input.test(stacks[1]->item) && material.test(stacks[0]->item));
 }
 
+// ImbueRecipe.matches: a full 3 x 3, the source in the middle, the material in every other cell.
+bool ImbueRecipe::matches(const CraftingInput& grid) const {
+    if (grid.width != 3 || grid.height != 3 || grid.ingredientCount != 9) return false;
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            if (!(x == 1 && y == 1 ? source : material).test(grid.at(x, y).item)) return false;
+        }
+    }
+    return true;
+}
+
 std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) const {
     if (input.ingredientCount == 0) return std::nullopt;
     int index = 0;
@@ -249,6 +260,13 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
         }
         return CraftingMatch{out, index};
     }
+    for (const ImbueRecipe& r : imbue_) {
+        if (!r.matches(input)) continue;
+        ItemStack out = r.result;
+        out.potion = potionOfStack(input.at(1, 1));  // (ImbueRecipe.assemble: the source's potion_contents)
+        if (!out.potion.isEmpty()) out.tintColor = out.potion.color;
+        return CraftingMatch{out, index};
+    }
     return std::nullopt;
 }
 
@@ -256,7 +274,7 @@ std::optional<CraftingMatch> RecipeManager::find(const CraftingInput& input) con
 // Loading
 
 namespace {
-constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '4'};  // (4: the table holds campfire recipes too, so a cache written by 3 is rebuilt)
+constexpr char kRecipeCacheMagic[4] = {'F', 'R', 'C', '5'};  // (5: the imbue recipes are in the table, so a cache written by 4 is rebuilt)
 }  // namespace
 
 class RecipeBuilder {
@@ -346,6 +364,10 @@ public:
             (void)indexOf(r.material);
         }
         for (const CookingRecipe& r : m.cooking_) (void)indexOf(r.ingredient);
+        for (const ImbueRecipe& r : m.imbue_) {
+            (void)indexOf(r.source);
+            (void)indexOf(r.material);
+        }
         out.write(kRecipeCacheMagic, 4);
         put(out, fp);
         put(out, static_cast<std::uint32_t>(ordered.size()));
@@ -376,6 +398,13 @@ public:
             put(out, indexOf(r.input));
             put(out, indexOf(r.material));
             put(out, itemId(r.result));
+        }
+        put(out, static_cast<std::uint32_t>(m.imbue_.size()));
+        for (const ImbueRecipe& r : m.imbue_) {
+            putString(out, r.id);
+            put(out, indexOf(r.source));
+            put(out, indexOf(r.material));
+            putResult(out, r.result);
         }
         put(out, static_cast<std::uint32_t>(m.cooking_.size()));
         for (const CookingRecipe& r : m.cooking_) {
@@ -461,6 +490,13 @@ public:
             if (!getString(in, r.id) || !get(in, a) || !get(in, b) || !get(in, result) || !ingredientAt(a, r.input) || !ingredientAt(b, r.material)) return false;
             r.result = static_cast<Item>(result);
             m.transmute_.push_back(std::move(r));
+        }
+        if (!get(in, count) || count > 100000) return false;
+        for (std::uint32_t k = 0; k < count; ++k) {
+            ImbueRecipe r;
+            std::uint32_t a = 0, b = 0;
+            if (!getString(in, r.id) || !get(in, a) || !get(in, b) || !ingredientAt(a, r.source) || !ingredientAt(b, r.material) || !getResult(in, r.result)) return false;
+            m.imbue_.push_back(std::move(r));
         }
         if (!get(in, count) || count > 100000) return false;
         for (std::uint32_t k = 0; k < count; ++k) {
@@ -596,6 +632,14 @@ public:
         m_.transmute_.push_back(std::move(r));
     }
 
+    void imbue(const std::string& id, const json& doc) const {
+        ImbueRecipe r;
+        r.id = id;
+        if (!doc.contains("source") || !doc.contains("material") || !ingredient(doc["source"], r.source) || !ingredient(doc["material"], r.material)) return;
+        if (!result(doc.value("result", json()), r.result)) return;
+        m_.imbue_.push_back(std::move(r));
+    }
+
     void cooking(const std::string& id, CookingKind kind, const json& doc) const {
         CookingRecipe r;
         r.id = id;
@@ -695,6 +739,8 @@ std::shared_ptr<const RecipeManager> RecipeManager::loadFromGameData(const fs::p
             builder.shapeless(id, *doc);
         } else if (type == "crafting_transmute") {
             builder.transmute(id, *doc);
+        } else if (type == "crafting_imbue") {
+            builder.imbue(id, *doc);
         } else if (type == "smelting") {
             builder.cooking(id, CookingKind::Smelting, *doc);
         } else if (type == "blasting") {

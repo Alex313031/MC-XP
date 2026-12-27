@@ -101,6 +101,7 @@ struct ItemStack {
     if (a.item != b.item) return false;
     if (a.isEmpty() && b.isEmpty()) return true;
     if (a.damage != b.damage || a.customName != b.customName || a.components != b.components) return false;
+    if (a.potion.type != b.potion.type) return false;  // (potion_contents is a component: two kinds of tipped arrow do not stack)
     if (a.lodestone.present != b.lodestone.present) return false;
     return !a.lodestone.present || (a.lodestone.dimension == b.lodestone.dimension && a.lodestone.x == b.lodestone.x &&
                                     a.lodestone.y == b.lodestone.y && a.lodestone.z == b.lodestone.z);
