@@ -34,6 +34,8 @@ struct SelectorSubject {
     std::string gameMode;  // players only
     int level = 0;         // players only
     std::function<std::optional<int>(const std::string&)> score;
+    int mobId = -1;  // the mob this is, for the options that read it (nbt=)
+    std::function<bool(const std::string&)> done;  // players only: "story/mine_stone" or "story/mine_stone#criterion", for advancements=
 };
 
 struct SelectorPoint {

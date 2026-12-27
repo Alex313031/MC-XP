@@ -8,6 +8,7 @@
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/overlays.hpp"
 #include "falcon/game/selector.hpp"
+#include "falcon/game/snbt.hpp"
 #include "falcon/game/text_component.hpp"
 #include "falcon/world/tag_index.hpp"
 #include "falcon/util/text_util.hpp"
@@ -190,6 +191,7 @@ struct CommandRunner {
         out.level = s.vitals_.level;
         out.score = scoreOf(s.services_.playerName);
         out.team = s.teamOf(s.services_.playerName);
+        out.done = [this](const std::string& key) { return s.advancements_.count(key) != 0; };
         return out;
     }
     [[nodiscard]] SelectorSubject mobSubject(const Mob& m) const {
@@ -202,6 +204,7 @@ struct CommandRunner {
         out.score = scoreOf(mobHolder(m));
         out.team = s.teamOf(mobHolder(m));
         out.tags = &m.tags;
+        out.mobId = m.id;
         return out;
     }
     // The name a mob's scores are kept under.
@@ -217,9 +220,22 @@ struct CommandRunner {
             return score->second;
         };
     }
-    [[nodiscard]] bool passes(const Selector& sel, const SelectorSubject& who) const {
+    [[nodiscard]] bool passes(const Selector& sel, const SelectorSubject& who) {
         const SelectorPoint from = selectorOrigin(sel, {origin.x, origin.y, origin.z});
-        return selectorMatches(sel, who, from, [this](const std::string& tag, const std::string& type) { return inTypeTag(tag, type); });
+        if (!selectorMatches(sel, who, from, [this](const std::string& tag, const std::string& type) { return inTypeTag(tag, type); })) return false;
+        // nbt={...} reads the whole entity, so it is tested last, and only when it is asked for.
+        for (const auto& [key, raw] : sel.options) {
+            if (key != "nbt") continue;
+            const bool negate = !raw.empty() && raw[0] == '!';
+            const std::optional<NbtTag> filter = parseSnbt(negate ? raw.substr(1) : raw);
+            DataTarget target;
+            target.kind = "entity";
+            target.entity.player = who.player;
+            target.entity.mobId = who.mobId;
+            const std::optional<NbtTag> data = filter ? dataOf(target) : std::nullopt;
+            if (!filter || !data || nbtMatches(*filter, *data) == negate) return false;
+        }
+        return true;
     }
 
     // ---- who a command acts on ----

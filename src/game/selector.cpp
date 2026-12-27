@@ -108,7 +108,7 @@ Selector parseSelector(const std::string& text) {
         }
     };
     static const char* const kKnown[] = {"type",     "name",       "distance",   "x",     "y",    "z",     "dx",   "dy",   "dz",
-                                         "x_rotation", "y_rotation", "limit",      "sort",  "tag",  "team",  "level", "gamemode", "scores"};
+                                         "x_rotation", "y_rotation", "limit",      "sort",  "tag",  "team",  "level", "gamemode", "scores", "nbt",   "advancements"};
     for (const std::string& pair : splitTop(text.substr(3, text.size() - 4))) {
         const std::size_t eq = pair.find('=');
         if (eq == std::string::npos) {
@@ -173,6 +173,25 @@ bool selectorMatches(const Selector& selector, const SelectorSubject& s, Selecto
             if (!inRotation(raw, s.pitch)) return false;
         } else if (key == "y_rotation") {
             if (!inRotation(raw, s.yaw)) return false;
+        } else if (key == "advancements") {
+            // {story/mine_stone=true,minecraft:story/upgrade_tools={stone_pickaxe=false}}: each must be as said.
+            if (!s.player || !s.done || value.size() < 2 || value.front() != '{' || value.back() != '}') return false;
+            for (const std::string& pair : splitTop(value.substr(1, value.size() - 2))) {
+                const std::size_t eq = pair.find('=');
+                if (eq == std::string::npos) return false;
+                std::string id = trimmed(pair.substr(0, eq));
+                if (id.rfind("minecraft:", 0) == 0) id.erase(0, 10);
+                const std::string wanted = trimmed(pair.substr(eq + 1));
+                if (wanted.size() >= 2 && wanted.front() == '{') {
+                    for (const std::string& criterion : splitTop(wanted.substr(1, wanted.size() - 2))) {
+                        const std::size_t at = criterion.find('=');
+                        if (at == std::string::npos) return false;
+                        if (s.done(id + "#" + trimmed(criterion.substr(0, at))) != (trimmed(criterion.substr(at + 1)) == "true")) return false;
+                    }
+                } else if (s.done(id) != (wanted == "true")) {
+                    return false;
+                }
+            }
         } else if (key == "scores") {
             if (value.size() < 2 || value.front() != '{' || value.back() != '}') return false;
             for (const std::string& pair : splitTop(value.substr(1, value.size() - 2))) {
