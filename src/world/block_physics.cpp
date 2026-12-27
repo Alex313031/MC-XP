@@ -74,6 +74,8 @@ void BlockPhysics::runScheduled(int x, int y, int z) {
         tryFall(x, y, z);
     } else if (behaviours_->isSpreadingFire(index)) {
         fireTick(x, y, z);
+    } else if (const Block b = block(x, y, z); registry_.type(index).name == "frosted_ice") {
+        frostedIceTick(x, y, z, b);
     }
 }
 
@@ -112,7 +114,7 @@ void BlockPhysics::randomTicks() {
 // and a cauldron fills. Bare ground takes the first layer of a snowfall. FALCON_SNOW_LOG=1 prints every change (a test aid, as
 // FALCON_WEATHER_LOG is).
 void BlockPhysics::precipitationTicks() {
-    if (!host_.precipitation || !host_.player) return;
+    if (!host_.precipitation || !host_.player || !host_.setBlock) return;
     static constexpr int kRadius = 2;
     const PhysicsPlayer player = host_.player();
     const int cx = chunkOf(blockFloor((player.box.minX + player.box.maxX) * 0.5));
@@ -136,6 +138,16 @@ void BlockPhysics::columnPrecipitation(int x, int z) {
         if (!registry_.isAir(top)) break;
     }
     if (y < kMinY) return;
+    // Biome.shouldFreeze: in the cold, still water under the sky ices over from its edges, unless a lamp is by it (rain or no rain).
+    if (host_.coldAt && registry_.type(top).name == "water" && registry_.state(top).fluidLevel == 0 && host_.coldAt(x, y, z)) {
+        int sky = 0, lamp = 0;
+        if (host_.light) host_.light(x, y + 1, z, sky, lamp);
+        static constexpr int kSides[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        bool edge = false;
+        for (const auto& d : kSides) edge = edge || !registry_.state(block(x + d[0], y, z + d[1])).has(kStateWater);
+        if (const auto ice = registry_.find("ice"); ice && edge && lamp < 10) host_.setBlock(x, y, z, *ice);
+        return;
+    }
     const weather::Precipitation falls = host_.precipitation(x, y + 1, z);  // (Level.isRainingAt over the top of the column)
     if (falls == weather::Precipitation::None) return;
     if (cauldron::isCauldron(registry_, top)) {
@@ -394,6 +406,8 @@ void BlockPhysics::blockPlaced(int x, int y, int z) {
         }
     } else if (behaviours_->isSpreadingFire(index)) {
         schedule(x, y, z, 30 + nextInt(10));
+    } else if (registry_.type(index).name == "frosted_ice") {
+        schedule(x, y, z, 60 + nextInt(61));
     }
 }
 

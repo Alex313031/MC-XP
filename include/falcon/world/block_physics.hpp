@@ -89,6 +89,8 @@ public:
         // What falls out of the sky on a cell right now, and of which kind (Level.isRainingAt through Biome.getPrecipitationAt): rain,
         // snow, or nothing. The snow piles up and the cauldrons fill from it (precipitationTicks). Unset: nothing falls.
         std::function<weather::Precipitation(int, int, int)> precipitation;
+        // Whether the biome is cold enough there for water to freeze (Biome.warmEnoughToRain says no). Unset: nothing freezes.
+        std::function<bool(int, int, int)> coldAt;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity
         // The living things near an explosion besides the player (the mobs), and what it does to one: hurt it by `damage` and add
         // (pushX, pushY, pushZ) to its velocity (Explosion.hurtEntities). Unset: a bang hurts only the player.
@@ -181,6 +183,8 @@ private:
     // Copper, ice, coral, amethyst and dripstone (block_ageing.cpp). False when the block is none of them.
     bool ageingRandomTick(int x, int y, int z, Block b);
     bool weatherCopper(int x, int y, int z, Block b);
+    void meltIce(int x, int y, int z);
+    void frostedIceTick(int x, int y, int z, Block b);
     void vineRandomTick(int x, int y, int z, Block b);
     void growBambooShoot(int x, int y, int z);
     void growBamboo(int x, int y, int z, Block b, int height);

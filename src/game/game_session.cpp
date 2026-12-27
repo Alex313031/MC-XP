@@ -376,6 +376,7 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
                 host.precipitation = [this](int x, int y, int z) {
                     return rainsAt(x, y, z) ? precipitationAt(x, y, z) : weather::Precipitation::None;
                 };
+                host.coldAt = [this](int x, int y, int z) { return precipitationAt(x, y, z) == weather::Precipitation::Snow; };
                 host.pushPlayer = [this](double dx, double dy, double dz) {
                     player_.vx += dx;
                     player_.vy += dy;

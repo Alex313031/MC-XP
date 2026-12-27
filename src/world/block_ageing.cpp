@@ -62,7 +62,35 @@ bool BlockPhysics::weatherCopper(int x, int y, int z, Block b) {
     return true;
 }
 
+// IceBlock.melt: ice turns back to water.
+void BlockPhysics::meltIce(int x, int y, int z) {
+    if (const auto water = registry_.find("water"); water && host_.setBlock) host_.setBlock(x, y, z, *water);
+}
+
+// FrostedIceBlock.tick: the frost walker's ice cracks a stage at a time in the light, sooner where little ice is left round it, and then melts.
+void BlockPhysics::frostedIceTick(int x, int y, int z, Block b) {
+    static constexpr int kDir[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    int beside = 0;
+    for (const auto& d : kDir) beside += registry_.state(block(x + d[0], y + d[1], z + d[2])).block == registry_.state(b).block ? 1 : 0;
+    const int age = std::atoi(std::string(registry_.get(b, "age")).c_str());
+    if ((nextInt(3) == 0 || beside < 4) && brightness(x, y + 1, z) > 11 - age - registry_.state(b).dampening) {
+        if (age >= 3) {
+            meltIce(x, y, z);
+            return;
+        }
+        if (host_.setBlock) host_.setBlock(x, y, z, registry_.with(b, "age", std::to_string(age + 1)));  // (which schedules it again)
+        return;
+    }
+    schedule(x, y, z, 20 + nextInt(21));
+}
+
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
+    if (registry_.type(b).name == "ice") {  // IceBlock.randomTick: a lamp close by melts it
+        int sky = 0, lamp = 0;
+        if (host_.light) host_.light(x, y + 1, z, sky, lamp);
+        if (lamp > 11 - registry_.state(b).dampening) meltIce(x, y, z);
+        return true;
+    }
     return weatherCopper(x, y, z, b);
 }
 

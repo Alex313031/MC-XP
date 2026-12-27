@@ -229,7 +229,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
                                             const int x = footX + dx, z = footZ + dz;
                                             if (registry_->type(renderer_.level().block(x, by, z)).name != "water") continue;
                                             if (!registry_->isAir(renderer_.level().block(x, by + 1, z))) continue;
-                                            renderer_.setBlock(x, by, z, *ice);
+                                            setBlock(x, by, z, *ice);  // (through the world, so that it starts to melt)
                                         }
                                     }
                                 }
