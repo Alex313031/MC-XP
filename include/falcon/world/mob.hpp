@@ -14,6 +14,7 @@
 #include "falcon/world/item_entity.hpp"
 #include "falcon/world/item_stack.hpp"
 #include "falcon/world/mount.hpp"
+#include "falcon/world/spawn_tables.hpp"
 #include "falcon/world/trading.hpp"
 
 #include <array>
@@ -323,6 +324,8 @@ struct MobTick {
     const AnimalFoods* foods = nullptr;  // what each species eats (world/breeding.hpp); null: nothing is food and no animal breeds
     std::function<bool(int chunkX, int chunkZ)> isChunkVisible;
     std::function<bool(int chunkX, int chunkZ)> isChunkRendered;
+    const SpawnTables* spawns = nullptr;  // the biomes' spawn lists; null: a short list of the common ones
+    std::function<bool(int x, int y, int z, std::string& name)> biomeAt;  // Level.getBiome
 };
 
 class Mobs {
@@ -426,7 +429,8 @@ private:
     // The chunks in the 17x17 round the player that are loaded and drawn: what the mob caps are counted against.
     [[nodiscard]] int spawnableChunks(const MobTick& in) const;
     void die(Mob& m);
-    int spawnGroup(const std::string& id, int count, int x, int y, int z, const MobTick& in, bool monster);
+    int spawnGroup(const std::string& id, int count, int x, int y, int z, const MobTick& in, SpawnCategory category);
+    [[nodiscard]] const std::vector<SpawnChoice>* spawnList(const MobTick& in, SpawnCategory category, int x, int y, int z) const;
     // Animal.getBreedingPartner's end: the two go into the five-minute cooldown and a baby is queued, which `finishBirths` makes once every mob has
     // thought this tick (a mob list that grows under its own loop is nothing to walk).
     void breed(Mob& a, Mob& b);

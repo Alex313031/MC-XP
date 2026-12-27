@@ -1659,6 +1659,8 @@ private:
     std::unique_ptr<MiningRules> mining_;
     std::unique_ptr<BlockLoot> loot_;
     std::shared_ptr<const TradeData> tradeData_;  // the game's villager offers (world/trading.hpp); null when its files are missing
+    std::shared_ptr<const SpawnTables> spawnTables_;  // what spawns in each biome (world/spawn_tables.hpp)
+    bool spawnTablesRead_ = false;
     std::unique_ptr<AnimalFoods> animalFoods_;    // what each animal eats, from the game's item tags (world/breeding.hpp); null when there are none
     int tradeMobId_ = 0;                          // the villager the open window belongs to
     int tradeSelection_ = -1;                     // the offer chosen in that window (MerchantMenu.selectionHint)

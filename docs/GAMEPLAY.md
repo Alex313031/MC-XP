@@ -46,10 +46,11 @@ What a singleplayer world does beyond its terrain, how it is built, and what was
 - Coming and going: animals appear with a chunk (one in ten chunks has a herd of four on its grass, once, remembered in the save), monsters appear in the dark (24 to 100 blocks from the player,
   light by the game's rule, the sky light less what the night takes away, a cap of 70, packs of the game's size), and fade away beyond 128 blocks or, slowly, beyond 32. `/summon` makes any of them;
   `/kill` removes them. They are saved with the world.
-- Not done: the game's real spawn tables by biome and the caves' special cases, most other mobs (the wither, the shulker, the ravager, the vex, the elder guardian, the sniffer ...),
-  mobs picking up blocks, doors, boats and minecarts for mobs, pathfinding to open doors or swim, fire on a burning mob, the real dragon phases (landing, perching,
-  breath clouds). A shulker's bullets, a ravager's bite and the wither's skulls are not here either: Falcon has none of those three mobs, and the evoker is the only spell caster it does have
-  (see its fangs above). Raids and patrols are not started: they hang on a bad omen effect, a village's bed and bell memory and pillager waves, and `world/trading.cpp` has none of that.
+- **What spawns where** is read from each biome's `natural_mob_spawns` attribute (`world/spawn_tables.cpp`), with the game's category caps; a nether fortress and an ocean monument are
+  told by their blocks. The other species (`world/mob_special.cpp`): magma cubes and slimes by size, glow squid, dolphins, axolotls, frogs and tadpoles, guardians, shulkers, vexes, the wither,
+  ravagers, zoglins, camels, armadillos, sniffers, allays, breezes, the creaking, and skeleton and zombie horses, each with a short form of its own goals.
+- Not done: spawn costs and the structures' other spawn lists, the creaking heart, mobs picking up blocks, doors, boats and minecarts for mobs, pathfinding to open doors,
+  fire on a burning mob. Raids and patrols are not started: they hang on a bad omen effect, a village's bed and bell memory and pillager waves, and `world/trading.cpp` has none of that.
   Villagers and their trades are in the section below.
 
 ## Animals: breeding, taming, wool

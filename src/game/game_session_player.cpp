@@ -371,6 +371,12 @@ void GameSession::tickMobs() {
     in.renderDistance = renderDistance();
     in.simulationDistance = std::clamp(services_.options.simulationDistance, kMinRenderDistance, kMaxRenderDistance);  // (the server keeps mobs alive far out, but only ticks the ones in simulation distance)
     in.trades = tradeData_.get();
+    if (!spawnTablesRead_) {  // (the biomes' spawn lists, read once)
+        spawnTablesRead_ = true;
+        spawnTables_ = SpawnTables::load(dataRoot_ / "data" / "minecraft" / "worldgen" / "biome");
+    }
+    in.spawns = spawnTables_.get();
+    in.biomeAt = [this](int x, int y, int z, std::string& name) { return modWorld().biomeAt(x, y, z, name); };
     in.foods = animalFoods_.get();  // what an animal eats (Animal.isFood, from the game's item tags)
     in.enchantments = loadedEnchantments();  // (the offers that come enchanted are all of a level past the first: no data is read here)
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };
