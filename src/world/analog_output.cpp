@@ -24,6 +24,11 @@ int stateAnalogSignal(const BlockRegistry& registry, Block block) {
     // RespawnAnchorBlock.getScaledChargeLevel(state, 15): floor(charges / 4 * 15). EndPortalFrameBlock: fifteen with its eye in.
     if (name == "respawn_anchor") return number(registry, block, "charges") * 15 / 4;
     if (name == "end_portal_frame") return registry.get(block, "eye") == "true" ? 15 : 0;
+    // CopperGolemStatueBlock: the pose it was turned to (standing, sitting, running, star), counted from one.
+    if (name.ends_with("copper_golem_statue")) {
+        const std::string_view pose = registry.get(block, "copper_golem_pose");
+        return pose == "sitting" ? 2 : pose == "running" ? 3 : pose == "star" ? 4 : 1;
+    }
     return -1;
 }
 
