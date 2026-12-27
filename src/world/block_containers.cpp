@@ -442,6 +442,8 @@ CrafterCraft craftFromGrid(BlockStorage& storage, const RecipeManager* recipes) 
         if (!crafterSlotEnabled(storage.crafter, i)) continue;
         ItemStack& stack = storage.items.item(i);
         if (stack.isEmpty()) continue;
+        const Item left = craftingRemainder(stack.item);
+        if (left != Item::Air) out.remainders.emplace_back(left, 1);
         stack.shrink(1);
         if (stack.isEmpty()) stack = ItemStack();
         ++used;

@@ -1040,6 +1040,7 @@ void GameSession::craftFrom(int x, int y, int z) {
     const std::string_view front = orientation.substr(0, orientation.find('_'));
     const int face = dispenseFaceOf(front);
     const std::array<int, 3> cell = face >= 0 ? dispenseCell(face, x, y, z) : std::array<int, 3>{x, y, z};
+    for (const ItemStack& left : craft.remainders) itemEntities_.spawn(left, cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5, 0.0, 0.1, 0.0, 10, randomFloat() * 6.2831855f);
     // A container in front takes the result (CrafterBlock ejects into one); otherwise it is thrown out in front.
     if (BlockStorage* target = storages_.find(cell); target != nullptr) {
         ItemStack result = craft.result;

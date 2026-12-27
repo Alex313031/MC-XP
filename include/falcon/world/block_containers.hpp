@@ -172,6 +172,7 @@ BrewingTickResult tickBrewingStand(BlockStorage& storage, const RecipeManager* r
 struct CrafterCraft {
     bool made = false;
     ItemStack result;
+    std::vector<ItemStack> remainders;  // the empty buckets and bottles of what was used, thrown out after the result
 };
 [[nodiscard]] CrafterCraft craftFromGrid(BlockStorage& storage, const RecipeManager* recipes);
 
