@@ -70,6 +70,7 @@ constexpr MobSpec kMobs[] = {
     {"ravager", "ravager", "illager/ravager", 'q', 1.0f, 1.95f, 2.2f},
     {"zoglin", "zoglin", "hoglin/zoglin", 'q', 1.0f, 1.3964844f, 1.4f},
     {"camel", "camel", "camel/camel", 'q', 1.0f, 1.7f, 2.375f},
+    {"armadillo", "armadillo", "armadillo/armadillo", 'q', 1.0f, 0.7f, 0.65f},
     {"donkey", "donkey", "horse/donkey", 'q', 1.0f, 1.3964844f, 1.5f},
     {"mule", "mule", "horse/mule", 'q', 1.0f, 1.3964844f, 1.6f},
     {"goat", "goat", "goat/goat", 'q', 1.0f, 0.9f, 1.3f},

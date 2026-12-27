@@ -454,6 +454,32 @@ bool camel(MobActs& a) {
     return m.stateTicks > 0;
 }
 
+// Armadillo: rolls into a ball from a blow or from the undead and spiders near (ArmadilloAi), and sheds a scute now and then. False while it is
+// about its ordinary business.
+bool armadillo(MobActs& a) {
+    Mob& m = a.m;
+    if (!m.baby() && a.randomInt(9000) == 0) {  // (Armadillo.scuteTime: every five to ten minutes)
+        a.drop("armadillo_scute", 1);
+        a.sound("entity.armadillo.scute_drop", 1.0f, 1.0f);
+    }
+    const bool scared = m.hurtTime > 0 || nearestMob(a, 7.0, [](const Mob& o) {
+                            const std::string_view id = o.species->id;
+                            return id == "zombie" || id == "skeleton" || id == "spider" || id == "cave_spider" || id == "husk" || id == "stray" || id == "wither_skeleton";
+                        }) != nullptr;
+    if (scared) {
+        if (m.stateTicks == 0) a.sound("entity.armadillo.roll", 1.0f, 1.0f);
+        m.stateTicks = 80;
+    } else if (m.stateTicks > 0 && --m.stateTicks == 0) {
+        a.sound("entity.armadillo.unroll_finish", 1.0f, 1.0f);
+    }
+    m.action = m.stateTicks > 0 ? 1.0f : 0.0f;
+    if (m.stateTicks == 0) return false;
+    m.panic = 0;
+    a.stop();
+    a.lookAhead();
+    return true;
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -479,6 +505,7 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "armadillo") return armadillo(a);
     if (std::string_view(a.m.species->id) == "camel") return camel(a);
     if (const std::string_view id = a.m.species->id; id == "ravager" || id == "zoglin") {
         brute(a);

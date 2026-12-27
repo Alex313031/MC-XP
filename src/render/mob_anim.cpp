@@ -1,6 +1,7 @@
 #include "mob_anim.hpp"
 
 #include <cmath>
+#include <vector>
 
 namespace falcon {
 
@@ -59,6 +60,9 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
                 part->rotation[0] = part->rotation[0] * (1.0f - t) - 1.5707964f * t;
             }
         }
+    } else if (type == "armadillo") {  // ArmadilloModel: rolled up only the ball shows, otherwise everything but it
+        const bool rolled = pose.action > 0.5f;
+        std::erase_if(model.children, [rolled](const EntityPart& part) { return rolled ? part.name != "cube" : part.name == "cube"; });
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }
