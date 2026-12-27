@@ -88,6 +88,13 @@ bool GameFiles::tablesNamedFor(const std::string& version) const {
     return named == wanted;
 }
 
+std::string GameFiles::tablesVersion() const {
+    const std::string named = tables_.url.substr(tables_.url.find_last_of('/') + 1);
+    const std::string_view prefix = "falcon-data-", suffix = ".zip";
+    if (named.size() <= prefix.size() + suffix.size() || !named.starts_with(prefix) || !named.ends_with(suffix)) return {};
+    return named.substr(prefix.size(), named.size() - prefix.size() - suffix.size());
+}
+
 std::optional<fs::path> GameFiles::findGameData(const std::string& version) const {
     if (isGameDataDir(versionDir(version))) return versionDir(version);
     return std::nullopt;
@@ -269,7 +276,7 @@ Result<VersionInfo> GameFiles::resolveVersion(const std::string& version) {
     return parseVersionJson(detail.body);
 }
 
-Result<bool> GameFiles::install(const std::string& version, const ProgressFn& progress, const std::atomic<bool>& cancel) {
+Result<bool> GameFiles::install(const std::string& version, const ProgressFn& progress, const std::atomic<bool>& cancel, bool dataOnly) {
     using R = Result<bool>;
     Throttle throttle(progress);
     const auto cancelled = [&] { return cancel.load(); };
@@ -320,6 +327,15 @@ Result<bool> GameFiles::install(const std::string& version, const ProgressFn& pr
             ++index;
         }
         writeFileAtomic(marker, json{{"sha1", info->clientSha1}, {"files", names.size()}}.dump());
+    }
+
+    if (dataOnly) {
+        if (!hasTables(version)) {
+            const auto tables = installTables(version, progress, cancel);
+            if (!tables) return tables;
+        }
+        fs::remove(dir / "client.jar", ec);
+        return R::success(true);
     }
 
     // ---- the asset index: sounds and languages ----

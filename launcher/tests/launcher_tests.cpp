@@ -517,6 +517,22 @@ void test_game_file_parsing() {
     CHECK(GameFiles::assetObjectUrl("ab0123") == "https://resources.download.minecraft.net/ab/ab0123");
 }
 
+// A PC that never had Falcon: the older version's data folder is fetched without its sounds, and is not taken for an installation.
+void test_data_only_install() {
+    FakeHttp http;
+    const FakeMojang m = buildMojang(http, "26.4");
+    const fs::path root = freshFolder("data-only");
+    GameFiles files(http, root, m.tables);
+    std::atomic<bool> cancel{false};
+    CHECK(files.tablesVersion() == "26.4");
+    CHECK(!files.findOtherGameData("9.9"));
+    CHECK(files.install("26.4", [](const InstallProgress&) {}, cancel, true).ok());
+    const fs::path dir = files.versionDir("26.4");
+    CHECK(GameFiles::isGameDataDir(dir));
+    CHECK(files.findOtherGameData("9.9") == std::optional<fs::path>(dir));
+    CHECK(!fs::exists(dir / "installed.json") && !fs::exists(dir / "asset-index.json") && !fs::exists(dir / "client.jar"));
+}
+
 void test_game_file_install() {
     FakeHttp http;
     const FakeMojang m = buildMojang(http, "26.4");
@@ -1626,6 +1642,7 @@ int main() {
     test_avatar();
     test_minecraft_account();
     test_game_file_parsing();
+    test_data_only_install();
     test_game_file_install();
     test_game_data_dir();
     test_install_with_older_tables();

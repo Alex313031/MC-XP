@@ -942,6 +942,21 @@ void App::launchJob() {
             return setGameError(installed.error);
         }
     }
+    // The client's own version may have no tables yet (26.4 has none), and then it reads an older version's data folder. A PC that has
+    // never run Falcon has no such folder, so it is fetched here: that version's game data and the tables, without its sounds.
+    if (const std::string older = files_.tablesVersion(); !usableGameData() && !older.empty()) {
+        const auto fetched = files_.install(older, [&](const InstallProgress& p) { setGameProgress("working", p); }, cancel_, true);
+        if (!fetched) {
+            if (fetched.error.code == "cancelled") {
+                mutate([&](json& s) {
+                    s["game"]["status"] = gameIdleStatus();
+                    s["game"]["error"] = nullptr;
+                });
+                return;
+            }
+            return setGameError(fetched.error);
+        }
+    }
     if (cancel_.load()) return mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
 
     // 4. start it

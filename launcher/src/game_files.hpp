@@ -64,7 +64,8 @@ public:
 
     [[nodiscard]] Result<VersionInfo> resolveVersion(const std::string& version);
     // Installs what is missing (a second call after an interruption carries on rather than starting again).
-    [[nodiscard]] Result<bool> install(const std::string& version, const ProgressFn& progress, const std::atomic<bool>& cancel);
+    // With `dataOnly`, only what a --data folder needs (the game's data and Falcon's tables): no sounds or languages, and the version is not marked installed.
+    [[nodiscard]] Result<bool> install(const std::string& version, const ProgressFn& progress, const std::atomic<bool>& cancel, bool dataOnly = false);
 
     // ---- pure parts, exposed for the tests ----
     [[nodiscard]] static Result<std::string> findVersionUrl(const std::string& manifestJson, const std::string& version);
@@ -84,6 +85,8 @@ public:
     [[nodiscard]] std::optional<std::filesystem::path> findGameData(const std::string& version) const;
     // True when the data tables this launcher carries are named for `version` (falcon-data-<version>.zip).
     [[nodiscard]] bool tablesNamedFor(const std::string& version) const;
+    // The version the carried tables are named for ("26.3" from falcon-data-26.3.zip); empty when the address is not of that form.
+    [[nodiscard]] std::string tablesVersion() const;
     // A complete, installed data folder of some other version in this launcher's own game folder, used when the tables of
     // `version` have not been exported yet and another version's tables and data are there to run with its assets.
     [[nodiscard]] std::optional<std::filesystem::path> findOtherGameData(const std::string& version) const;
