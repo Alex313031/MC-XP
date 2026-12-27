@@ -235,6 +235,7 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (blockName == "bell") out->joins_[i] = Join::Bell;
         if (blockName == "scaffolding") out->joins_[i] = Join::Scaffolding;
+        if (blockName == "water" || blockName == "bubble_column") out->joins_[i] = Join::Water;
         if (blockName == "campfire" || blockName == "soul_campfire") out->joins_[i] = Join::Campfire;
         if (nameEnds(blockName, "_pane")) out->joins_[i] = Join::Bars;  // glass panes are IronBarsBlock too
         for (const BlockProperty& p : registry.blocks()[i].properties) {
@@ -418,6 +419,22 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // BubbleColumnBlock.updateColumn: a source of water over soul sand or magma (or over a column) bubbles, and stops when that goes.
+    if (joins_[index] == Join::Water) {
+        const Block under = at(x, y - 1, z);
+        const std::string& below = registry_->type(static_cast<int>(registry_->state(under).block)).name;
+        const bool column = registry_->type(static_cast<int>(index)).name == "bubble_column";
+        if (!column && registry_->state(block).fluidLevel != 0) return block;
+        if (below == "soul_sand" || below == "magma_block" || below == "bubble_column") {
+            const auto bubbles = registry_->find("bubble_column");
+            if (!bubbles) return block;
+            const bool down = below == "magma_block" || (below == "bubble_column" && registry_->get(under, "drag") == "true");
+            return registry_->with(*bubbles, "drag", down ? "true" : "false");
+        }
+        if (!column) return block;
+        const auto water = registry_->find("water");
+        return water ? *water : block;
+    }
     // ScaffoldingBlock.tick: one that is seven from any footing comes apart.
     if (joins_[index] == Join::Scaffolding) {
         const Block now = scaffoldingShaped(block, x, y, z, at);
