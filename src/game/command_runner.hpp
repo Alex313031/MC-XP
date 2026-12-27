@@ -436,6 +436,7 @@ struct CommandRunner {
     bool setData(const DataTarget& target, const NbtTag& data);
     static int mergeNbt(NbtTag& into, const NbtTag& from);  // CompoundTag.merge; how many entries changed
     void dataCommand();
+    [[nodiscard]] ItemStack* slotOf(const DataTarget& target, const std::string& name);  // for /item
     [[nodiscard]] bool dataMatches(const std::string& kind, const std::string& source, const std::string& path);
 
     int result = 1;  // what the command returns (/execute store, /return)

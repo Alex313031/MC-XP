@@ -12,6 +12,7 @@
 #include "falcon/text/styled_text.hpp"
 #include "falcon/util/log.hpp"
 #include "falcon/util/text_util.hpp"
+#include "falcon/world/block_containers.hpp"
 #include "falcon/world/enchantments.hpp"
 #include "falcon/world/loot.hpp"
 #include "falcon/world/mob.hpp"
@@ -1028,29 +1029,70 @@ void CommandRunner::help() {
     }
 }
 
-// item replace entity <targets> <slot> with <item> [<count>]
-void CommandRunner::itemReplace() {
-    if (!has("replace") || !has("entity") || !has("with")) return unsupported("/item with that form");
-    if (!picksPlayer(arg("target"))) return;
-    const std::string slotName = arg("slots");
-    const std::optional<ItemStack> made = itemArgument(arg("item"));
-    if (!made) return;
+// The slot of a player, a mob or a container that a slot name means (SlotRanges); null when it has none of that name.
+ItemStack* CommandRunner::slotOf(const DataTarget& target, const std::string& name) {
+    const auto number = [&](const std::string& prefix) { return name.rfind(prefix, 0) == 0 && name.size() > prefix.size() ? std::atoi(name.c_str() + prefix.size()) : -1; };
+    if (target.kind == "block") {
+        BlockStorage* storage = s.storages_.find(target.pos);
+        const int slot = number("container.");
+        return storage != nullptr && slot >= 0 && slot < storage->items.size() ? &storage->items.item(slot) : nullptr;
+    }
+    if (!target.entity.player) {
+        Mob* mob = s.mobSim_ != nullptr ? s.mobSim_->find(target.entity.mobId) : nullptr;
+        if (mob == nullptr) return nullptr;
+        const int slot = name == "weapon" || name == "weapon.mainhand" ? kMobHand
+                         : name == "armor.head"                        ? kMobHead
+                         : name == "armor.chest"                       ? kMobChest
+                         : name == "armor.legs"                        ? kMobLegs
+                         : name == "armor.feet"                        ? kMobFeet
+                                                                       : -1;
+        return slot >= 0 ? &mob->equipment[static_cast<std::size_t>(slot)] : nullptr;
+    }
     int slot = -1;
-    const auto number = [&](const std::string& prefix) { return slotName.rfind(prefix, 0) == 0 ? std::atoi(slotName.c_str() + prefix.size()) : -1; };
-    if (slotName == "weapon" || slotName == "weapon.mainhand") slot = s.inventory_.selected;
-    else if (slotName == "weapon.offhand") slot = Inventory::kOffhand;
-    else if (slotName == "armor.feet") slot = Inventory::kFeet;
-    else if (slotName == "armor.legs") slot = Inventory::kLegs;
-    else if (slotName == "armor.chest") slot = Inventory::kChest;
-    else if (slotName == "armor.head") slot = Inventory::kHead;
+    if (name == "weapon" || name == "weapon.mainhand") slot = s.inventory_.selected;
+    else if (name == "weapon.offhand") slot = Inventory::kOffhand;
+    else if (name == "armor.feet") slot = Inventory::kFeet;
+    else if (name == "armor.legs") slot = Inventory::kLegs;
+    else if (name == "armor.chest") slot = Inventory::kChest;
+    else if (name == "armor.head") slot = Inventory::kHead;
     else if (const int h = number("hotbar."); h >= 0 && h < 9) slot = h;
     else if (const int i = number("inventory."); i >= 0 && i < 27) slot = 9 + i;
     else if (const int c = number("container."); c >= 0 && c < 36) slot = c;
-    if (slot < 0) return fail(tr("commands.item.target.no_such_slot", {slotName}));
-    const int count = find("count") != nullptr ? std::atoi(arg("count").c_str()) : 1;
-    const ItemStack stack = made->copyWithCount(std::min(count, made->maxStackSize()));
-    s.inventory_.item(slot) = stack;
-    say(tr("commands.item.entity.set.success.single", {s.services_.playerName, "[" + itemDisplayName(stack, s.services_.language) + "]"}));
+    if (slot >= 0) return &s.inventory_.item(slot);
+    const int ender = number("enderchest.");
+    return ender >= 0 && ender < s.enderChest_.size() ? &s.enderChest_.item(ender) : nullptr;
+}
+
+// item replace|override entity|block <target> <slot> with <item> [<count>] | from entity|block <source> <slot> (ItemCommands)
+void CommandRunner::itemReplace() {
+    if (literals.size() < 3 || (!has("replace") && !has("override")) || (!has("with") && !has("from")) || find("modifier") != nullptr) {
+        return unsupported("/item with that form");
+    }
+    const std::optional<DataTarget> target = dataTarget(literals[2], "target");
+    if (!target) return;
+    const std::string slotName = arg("slots");
+    ItemStack stack;
+    if (has("with")) {
+        const std::optional<ItemStack> made = itemArgument(arg("item"));
+        if (!made) return;
+        const int count = find("count") != nullptr ? std::atoi(arg("count").c_str()) : 1;
+        stack = made->copyWithCount(std::min(count, made->maxStackSize()));
+    } else {
+        const std::optional<DataTarget> source = dataTarget(literals.back() == "from" ? "storage" : literals.back(), "source");
+        if (!source) return;
+        const ItemStack* from = slotOf(*source, arg("sourceSlots"));
+        if (from == nullptr) return fail(tr("commands.item.source.no_such_slot", {arg("sourceSlots")}));
+        stack = *from;
+    }
+    ItemStack* slot = slotOf(*target, slotName);
+    if (slot == nullptr) return fail(tr("commands.item.target.no_such_slot", {slotName}));
+    *slot = stack;
+    if (target->kind == "block") {
+        if (BlockStorage* storage = s.storages_.find(target->pos)) storage->items.setChanged();
+        return say(tr("commands.item.block.set.success", {std::to_string(target->pos[0]), std::to_string(target->pos[1]), std::to_string(target->pos[2]),
+                                                          "[" + itemDisplayName(stack, s.services_.language) + "]"}));
+    }
+    say(tr("commands.item.entity.set.success.single", {target->entity.name, "[" + itemDisplayName(stack, s.services_.language) + "]"}));
 }
 
 // (chat, not feedback: send_command_feedback does not silence these)
