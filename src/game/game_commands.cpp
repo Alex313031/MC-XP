@@ -968,7 +968,27 @@ void CommandRunner::summon() {
         if (!item || *item == Item::Air) return fail("Unknown item '" + id + "'");
         s.itemEntities_.spawn(ItemStack(*item, count), at.x, at.y, at.z, 0.0, 0.0, 0.0, 10, s.randomFloat() * 6.2831855f);
     } else if (s.mobSim_ && mobSpecies(entity) != nullptr) {
-        if (Mob* mob = s.mobSim_->spawn(entity, at.x, at.y, at.z, true)) mob->yaw = mob->yawo = s.randomFloat() * 360.0f - 180.0f;
+        Mob* mob = s.mobSim_->spawn(entity, at.x, at.y, at.z, true);
+        if (mob == nullptr) return fail(tr("commands.summon.failed"));
+        mob->yaw = mob->yawo = s.randomFloat() * 360.0f - 180.0f;
+        if (!nbt.empty()) {  // the entity's own tags over what it was made with (CustomName, Tags, Health, Age, Motion ...)
+            const std::optional<NbtTag> given = parseSnbt(nbt);
+            if (!given || given->type != NbtTag::Type::Compound) return fail(tr("commands.summon.failed"));
+            DataTarget target;
+            target.kind = "entity";
+            target.entity = Target{false, mob->id, mob->x, mob->y, mob->z, mob->yaw, mob->headPitch, std::string()};
+            std::optional<NbtTag> data = dataOf(target);
+            if (!data) return;
+            for (const auto& [key, value] : given->fields) {
+                if (key == "CustomName" && value.type == NbtTag::Type::Compound) {  // a text component: its words are the name
+                    data->put(key, NbtTag::ofString(plainText(component(toSnbt(value)))));
+                } else {
+                    data->put(key, value);
+                }
+            }
+            data->put("PersistenceRequired", NbtTag::ofBool(true));
+            setData(target, *data);
+        }
     } else {
         return fail("Falcon has no " + tr("entity.minecraft." + entity) + " yet");
     }
