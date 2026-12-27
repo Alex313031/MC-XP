@@ -1512,8 +1512,11 @@ void CommandRunner::locateCommand() {
         return sayLink("commands.locate.structure.success", {requested, coordinates, std::to_string(static_cast<int>(std::sqrt(dx * dx + dz * dz)))}, 1,
                        "suggest_command", "command", "/tp @s " + std::to_string(x) + " ~ " + std::to_string(z), "chat.coordinates.tooltip");
     }
-    const std::string wanted = "minecraft:" + stripNamespace(arg("biome"));
-    if (wanted.rfind("minecraft:#", 0) == 0 || arg("biome").rfind('#', 0) == 0) return fail("Falcon cannot locate a biome tag yet");
+    const std::string asked = arg("biome");
+    const bool tag = !asked.empty() && asked[0] == '#';
+    const std::set<std::string> wanted = biomesNamed(asked);
+    const std::string shownAs = tag ? asked : tr(biomeNameKey("minecraft:" + stripNamespace(asked)));
+    if (wanted.empty()) return fail(tr("commands.locate.biome.not_found", {shownAs}));
     const auto generator = s.dims_[static_cast<std::size_t>(s.dimension_)].generator;
     if (generator == nullptr) return fail("Falcon has no biome map of this dimension");
     const int startX = static_cast<int>(std::floor(origin.x)), startZ = static_cast<int>(std::floor(origin.z));
@@ -1525,15 +1528,16 @@ void CommandRunner::locateCommand() {
                 if (ring != 0 && std::abs(dx) != ring && std::abs(dz) != ring) continue;  // (only the square's edge is new)
                 const int x = startX + dx * kStep, z = startZ + dz * kStep;
                 const int y = generator->surfaceHeightAt(x, z);
-                if (generator->biomeNameAt(x, y, z) != wanted) continue;
+                const std::string here(generator->biomeNameAt(x, y, z));
+                if (wanted.count(here) == 0) continue;
                 const double distance = std::sqrt(static_cast<double>((x - origin.x) * (x - origin.x) + (z - origin.z) * (z - origin.z)));
                 const std::string coordinates = std::to_string(x) + ", ~, " + std::to_string(z);
-                return sayLink("commands.locate.biome.success", {tr(biomeNameKey(wanted)), coordinates, std::to_string(static_cast<int>(distance))}, 1,
+                return sayLink("commands.locate.biome.success", {tag ? asked + " (" + here + ")" : shownAs, coordinates, std::to_string(static_cast<int>(distance))}, 1,
                                "suggest_command", "command", "/tp @s " + std::to_string(x) + " ~ " + std::to_string(z), "chat.coordinates.tooltip");
             }
         }
     }
-    fail(tr("commands.locate.biome.not_found", {tr(biomeNameKey(wanted))}));
+    fail(tr("commands.locate.biome.not_found", {shownAs}));
 }
 
 // ---- /title (TitleCommand) --------------------------------------------------------------------------------------
@@ -2505,8 +2509,8 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
                 const CommandRunner::Pos p = probe.position(argumentAt(i + 2), true);
                 if (!p.ok) return std::nullopt;
                 const auto generator = dims_[static_cast<std::size_t>(dimension_)].generator;
-                const std::string wanted = "minecraft:" + stripNamespace(argumentAt(i + 3));
-                passed = generator != nullptr && generator->biomeNameAt(static_cast<int>(p.x), static_cast<int>(p.y), static_cast<int>(p.z)) == wanted;
+                const std::set<std::string> wanted = probe.biomesNamed(argumentAt(i + 3));
+                passed = generator != nullptr && wanted.count(std::string(generator->biomeNameAt(static_cast<int>(p.x), static_cast<int>(p.y), static_cast<int>(p.z)))) != 0;
                 used = 4;
             } else {
                 unsupportedModifier(word + " " + what);

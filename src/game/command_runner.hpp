@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -518,6 +519,7 @@ struct CommandRunner {
     void functionCommand();
     void returnCommand();
     void scheduleCommand();
+    [[nodiscard]] std::set<std::string> biomesNamed(const std::string& text, int depth = 0) const;
     void worldBorderCommand();
     void swingCommand();
     void rideCommand();

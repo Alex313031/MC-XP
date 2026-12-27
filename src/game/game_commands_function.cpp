@@ -241,6 +241,24 @@ void CommandRunner::datapackCommand() {
     if (!has("enabled")) report(off, "commands.datapack.list.available");
 }
 
+// The biomes an argument names: itself, or what the tag "#namespace:path" lists (ResourceOrTagArgument).
+std::set<std::string> CommandRunner::biomesNamed(const std::string& text, int depth) const {
+    if (text.empty() || text[0] != '#') return {"minecraft:" + stripNamespace(text)};
+    std::set<std::string> out;
+    const std::filesystem::path file = dataFile(s.dataRoot_, text.substr(1), "tags/worldgen/biome", ".json");
+    std::ifstream in(file, std::ios::binary);
+    if (depth > 8 || file.empty() || !in) return out;
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    if (!doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return out;
+    for (const nlohmann::json& value : doc["values"]) {
+        std::string id;
+        if (value.is_string()) id = value.get<std::string>();
+        else if (value.is_object() && value.contains("id") && value["id"].is_string()) id = value["id"].get<std::string>();
+        if (!id.empty()) out.merge(biomesNamed(id, depth + 1));
+    }
+    return out;
+}
+
 // function <name> [<arguments> | with entity|block|storage <source> [<path>]]
 void CommandRunner::functionCommand() {
     std::string name = arg("name");
