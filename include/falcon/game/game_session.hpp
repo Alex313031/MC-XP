@@ -596,6 +596,7 @@ private:
     void tickHoppers();
     bool hopperPush(int x, int y, int z, BlockStorage& hopper);
     bool hopperPull(int x, int y, int z, BlockStorage& hopper);
+    bool hopperCollect(int x, int y, int z, BlockStorage& hopper);
     [[nodiscard]] std::vector<std::pair<std::array<int, 3>, BlockStorage*>> hopperContainers(int x, int y, int z);
     void tickSpawners();  // BaseSpawner.serverTick for every spawner whose chunk is loaded
     [[nodiscard]] std::string defaultSpawnerMob(int x, int y, int z) const;

@@ -150,6 +150,18 @@ bool GameSession::hopperPull(int x, int y, int z, BlockStorage& hopper) {
     return false;
 }
 
+// HopperBlockEntity.suckInItems with no container on top: the items lying in the bowl and in the block above it go in, a stack at a time.
+bool GameSession::hopperCollect(int x, int y, int z, BlockStorage& hopper) {
+    const Aabb bowl{static_cast<double>(x), y + 0.6875, static_cast<double>(z), x + 1.0, y + 2.0, z + 1.0};
+    for (ItemEntity& entity : itemEntities_.items()) {
+        if (entity.stack.isEmpty() || !entity.box().intersects(bowl)) continue;
+        bool took = false;
+        while (!entity.stack.isEmpty() && putOne(entity.stack, hopper.items, everySlot(hopper.items))) took = true;
+        if (took) return true;
+    }
+    return false;
+}
+
 void GameSession::tickHoppers() {
     if (remote_ || storages_.size() == 0) return;
     std::vector<std::array<int, 3>> hoppers;  // (listed first: pushing and pulling add storages to the map being walked)
@@ -166,7 +178,9 @@ void GameSession::tickHoppers() {
         BlockStorage* storage = storages_.find(pos);
         if (storage == nullptr) continue;
         const bool pushed = hopperPush(pos[0], pos[1], pos[2], *storage);
-        const bool pulled = hopperPull(pos[0], pos[1], pos[2], *storage);
+        // (a container on top is what it pulls from; without one it collects what lies there)
+        const bool pulled = hopperContainers(pos[0], pos[1] + 1, pos[2]).empty() ? hopperCollect(pos[0], pos[1], pos[2], *storage)
+                                                                                   : hopperPull(pos[0], pos[1], pos[2], *storage);
         if (!pushed && !pulled) continue;
         hopperCooldowns_[pos] = kHopperCooldown;
         if (redstone_) redstone_->blockChanged(pos[0], pos[1], pos[2]);
