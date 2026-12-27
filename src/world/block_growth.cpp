@@ -183,6 +183,20 @@ bool BlockPhysics::otherRandomTick(int x, int y, int z, Block b) {
     return false;
 }
 
+// BigDripleafBlock: the leaf goes a block higher on a stalk. It grows from the bottom up, so that each length always has what holds it.
+bool BlockPhysics::growDripleaf(int x, int y, int z) {
+    const Block leaf = block(x, y, z);
+    const auto stem = registry_.find("big_dripleaf_stem");
+    if (!stem || !host_.setBlock) return false;
+    const Block above = block(x, y + 1, z);
+    const bool water = registry_.type(above).name == "water";
+    if (!registry_.isAir(above) && !water) return false;
+    const std::string_view facing = registry_.get(leaf, "facing");
+    host_.setBlock(x, y + 1, z, registry_.with(registry_.with(leaf, "tilt", "none"), "waterlogged", water ? "true" : "false"));
+    host_.setBlock(x, y, z, registry_.with(registry_.with(*stem, "facing", facing), "waterlogged", registry_.get(leaf, "waterlogged")));
+    return true;
+}
+
 bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     const Block b = block(x, y, z);
     const std::string& name = registry_.type(b).name;
@@ -192,6 +206,13 @@ bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     if (name == "azalea" || name == "flowering_azalea") return !registry_.state(block(x, y + 1, z)).has(kStateWater);
     if (name == "mangrove_propagule") return registry_.get(b, "hanging") != "true" || registry_.get(b, "age") != "4";
     if (name == "mangrove_leaves") return registry_.isAir(block(x, y - 1, z));
+    if (name == "small_dripleaf" || name == "big_dripleaf") return true;
+    if (name == "big_dripleaf_stem") {
+        int top = y;
+        while (registry_.type(block(x, top, z)).name == name) ++top;
+        const Block over = block(x, top + 1, z);
+        return registry_.type(block(x, top, z)).name == "big_dripleaf" && (registry_.isAir(over) || registry_.type(over).name == "water");
+    }
     return false;
 }
 
@@ -223,6 +244,22 @@ bool BlockPhysics::boneMealOther(int x, int y, int z) {
         const auto young = registry_.find("mangrove_propagule");
         if (!young || !host_.setBlock) return false;
         host_.setBlock(x, y - 1, z, registry_.with(registry_.with(*young, "hanging", "true"), "age", "0"));
+        return true;
+    }
+    if (name == "big_dripleaf") return growDripleaf(x, y, z);
+    if (name == "big_dripleaf_stem") {
+        int top = y;
+        while (registry_.type(block(x, top, z)).name == name) ++top;
+        return growDripleaf(x, top, z);
+    }
+    if (name == "small_dripleaf") {  // SmallDripleafBlock.performBonemeal: it becomes a big dripleaf two to five blocks high
+        const int foot = registry_.get(b, "half") == "upper" ? y - 1 : y;
+        const auto big = registry_.find("big_dripleaf");
+        if (!big || !host_.setBlock) return false;
+        const Block small = block(x, foot, z);
+        const Block leaf = registry_.with(registry_.with(*big, "facing", registry_.get(small, "facing")), "waterlogged", registry_.get(small, "waterlogged"));
+        host_.setBlock(x, foot, z, leaf);  // (the upper half, left without its foot, goes with it)
+        for (int top = foot, more = 1 + nextInt(4); more > 0 && growDripleaf(x, top, z); --more) ++top;
         return true;
     }
     return false;
