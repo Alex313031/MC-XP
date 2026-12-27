@@ -151,7 +151,7 @@ struct CommandRunner {
         else if (name == "place") needs = "the feature and template placement";
         else if (name == "fillbiome") needs = "a biome over a whole volume";
         else if (name == "forceload") needs = "chunks a server keeps loaded";
-        else if (name == "spreadplayers") needs = "a place for many bodies to be spread over";
+
         else if (name == "data" || name == "compute") needs = "the NBT of blocks and entities";
         else if (name == "fetchprofile" || name == "version" || name == "posteffect") needs = "what only a server knows";
         fail("Falcon cannot run " + what + " yet: it needs " + needs);
@@ -402,6 +402,7 @@ struct CommandRunner {
     bool askedRotation(const Target& t, double x, double y, double z, float& yaw, float& pitch);
     void teleport();
     void rotateCommand();
+    void spreadPlayersCommand();
     void setblock();
     void fillBlocks();
     void gamerule();
@@ -444,6 +445,7 @@ void CommandRunner::run() {
     }
     if (command == "teleport") return teleport();
     if (command == "rotate") return rotateCommand();
+    if (command == "spreadplayers") return spreadPlayersCommand();
     if (command == "setblock") return setblock();
     if (command == "fill") return fillBlocks();
     if (command == "gamerule") return gamerule();
@@ -720,6 +722,41 @@ void CommandRunner::rotateCommand() {
     if (!askedRotation(t, t.x, t.y, t.z, yaw, pitch)) return;
     turnTarget(t, yaw, pitch);
     say(tr("commands.rotate.success", {t.name}));
+}
+
+// spreadplayers <center> <spreadDistance> <maxRange> [under <maxHeight>] <respectTeams> <targets> (SpreadPlayersCommand): everyone picked is
+// put at a random spot of the square round the centre, no two closer than spreadDistance, on the highest ground there that is not a liquid.
+void CommandRunner::spreadPlayersCommand() {
+    const std::vector<Target> picked = targets(arg("targets"));
+    if (picked.empty()) return;
+    const std::string center = arg("center");
+    const std::size_t space = center.find(' ');
+    const auto coordinate = [](const std::string& w, double base) {
+        return !w.empty() && w[0] == '~' ? base + (w.size() > 1 ? std::atof(w.c_str() + 1) : 0.0) : std::atof(w.c_str());
+    };
+    const double cx = coordinate(center.substr(0, space), origin.x);
+    const double cz = coordinate(space == std::string::npos ? "~" : center.substr(space + 1), origin.z);
+    const double spread = std::atof(arg("spreadDistance").c_str());
+    const double range = std::atof(arg("maxRange").c_str());
+    const int top = find("maxHeight") != nullptr ? std::min(std::atoi(arg("maxHeight").c_str()), kMaxY - 1) : kMaxY - 1;
+    if (top < kMinY) return fail(tr("commands.spreadplayers.failed.invalid.height", {std::to_string(top), std::to_string(kMinY)}));
+    std::vector<std::array<double, 3>> spots;
+    for (int attempt = 0; attempt < 10000 && spots.size() < picked.size(); ++attempt) {
+        const int x = static_cast<int>(std::floor(cx + (static_cast<double>(s.randomFloat()) * 2.0 - 1.0) * range));
+        const int z = static_cast<int>(std::floor(cz + (static_cast<double>(s.randomFloat()) * 2.0 - 1.0) * range));
+        const bool crowded = std::any_of(spots.begin(), spots.end(), [&](const std::array<double, 3>& p) { return std::hypot(p[0] - (x + 0.5), p[2] - (z + 0.5)) < spread; });
+        if (crowded || !s.renderer_.level().isLoaded(x, z)) continue;
+        for (int y = top; y >= kMinY; --y) {
+            const Block ground = s.renderer_.level().block(x, y, z);
+            if (s.registry_->isAir(ground)) continue;
+            if (!s.registry_->state(ground).has(kStateLiquid)) spots.push_back({x + 0.5, static_cast<double>(y + 1), z + 0.5});
+            break;  // (the highest block of the column decides it)
+        }
+    }
+    const std::string count = std::to_string(picked.size());
+    if (spots.size() < picked.size()) return fail(tr("commands.spreadplayers.failed.entities", {count, decimals(cx), decimals(cz), decimals(spread)}));
+    for (std::size_t i = 0; i < picked.size(); ++i) moveTarget(picked[i], spots[i][0], spots[i][1], spots[i][2]);
+    say(tr("commands.spreadplayers.success.entities", {count, decimals(cx), decimals(cz), decimals(spread)}));
 }
 
 void CommandRunner::setblock() {
