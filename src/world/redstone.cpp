@@ -280,6 +280,7 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "trapped_chest") k = kTrappedChest;
         else if (n == "hopper") k = kHopper;
         else if (n == "bell") k = kBell;
+        else if (n == "big_dripleaf") k = kDripleaf;
         else if (endsWith(n, "copper_bulb")) k = kCopperBulb;  // (copper, exposed, weathered, oxidized and the four waxed ones together)
         kinds_[i] = k;
     }
@@ -1239,7 +1240,8 @@ bool Redstone::passiveKind(Kind k) {
         case kNoteBlock:
         case kCopperBulb:
         case kHopper:
-        case kBell: return true;
+        case kBell:
+        case kDripleaf: return true;
         default: return false;
     }
 }
@@ -1706,6 +1708,13 @@ void Redstone::evaluate(int x, int y, int z) {
             sensors_.insert({x, y, z});
             if (std::atoi(std::string(registry_.get(b, "power")).c_str()) != 0 && scheduled_.count({x, y, z}) == 0) {
                 host_.setBlock(x, y, z, registry_.with(b, "power", "0"));
+            }
+            return;
+        case kDripleaf:
+            // BigDripleafBlock.neighborChanged: a signal stands the leaf up and holds it there.
+            if (hasNeighborSignal(x, y, z) && registry_.get(b, "tilt") != "none") {
+                host_.setBlock(x, y, z, registry_.with(b, "tilt", "none"));
+                snd("block.big_dripleaf.tilt_up", 1.0f, 1.0f, x, y, z);
             }
             return;
         case kBell: {
