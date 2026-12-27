@@ -160,7 +160,7 @@ Block blockStateForPlacement(const PlacementContext& context) {
         set("facing", kFaceName[player]);
         return state;
     }
-    if ((name == "lever" || endsWith(name, "_button")) && hasProperty(type, "face")) {  // FaceAttachedHorizontalDirectionalBlock
+    if ((name == "lever" || name == "grindstone" || endsWith(name, "_button")) && hasProperty(type, "face")) {  // FaceAttachedHorizontalDirectionalBlock
         if (sideClicked) {
             set("face", "wall");
             set("facing", kFaceName[clicked]);
@@ -192,6 +192,16 @@ Block blockStateForPlacement(const PlacementContext& context) {
     }
     if (name == "cocoa" && sideClicked) {  // CocoaBlock: the pod faces the log it grows on
         set("facing", kFaceName[opposite(clicked)]);
+        return state;
+    }
+    // CampfireBlock, DecoratedPotBlock and CalibratedSculkSensorBlock turn the way the player looks, not back at them.
+    if (endsWith(name, "campfire") || name == "decorated_pot" || name == "calibrated_sculk_sensor") {
+        set("facing", kFaceName[player]);
+        return state;
+    }
+    // TripWireHookBlock: it sticks out of the wall it was put on.
+    if (name == "tripwire_hook" && sideClicked) {
+        set("facing", kFaceName[clicked]);
         return state;
     }
     // ShulkerBoxBlock and AmethystClusterBlock: out of the face that was clicked.
