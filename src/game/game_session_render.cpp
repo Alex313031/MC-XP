@@ -155,6 +155,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.hurt = m.hurtTime > 0 || (m.dead() && !dragon) ? (static_cast<float>(m.hurtTime) - partial) / 10.0f : 0.0f;
         if (m.dead() && !dragon) pose.hurt = 1.0f;
         pose.death = m.dead() ? static_cast<float>(m.deathTime) + partial + 1.0f : 0.0f;
+        pose.action = m.action;
         pose.flapTime = m.oFlapTime + (m.flapTime - m.oFlapTime) * partial;
         pose.swell = m.fuse > 0 ? (static_cast<float>(m.fuse) + (m.fuseDir > 0 ? partial : -partial)) / 28.0f : 0.0f;
         int sky = 15, block = 0;
@@ -193,6 +194,12 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
             pose.light = entityLightColor(sky, block, effectiveGamma());
             if (p.stuck > 0) pose.bodyYaw = pose.headPitch = 0.0f;  // (an arrow in a block keeps where it was pointing: the velocity is gone, so it stands up; hide that)
             if (p.stuck == 0) mobs_->render(viewProj, camPos, p.spectral ? "spectral_arrow" : "arrow", pose, mobFogColor, mobFogRange, envFog);
+        } else if (p.kind == Projectile::Kind::ShulkerBullet) {
+            MobPose pose;
+            pose.position = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
+            pose.ageTicks = static_cast<double>(p.age) + partialTick_;
+            pose.light = entityLightColor(15, 15, effectiveGamma());
+            mobs_->render(viewProj, camPos, "shulker_bullet", pose, mobFogColor, mobFogRange, envFog);
         } else if (p.kind == Projectile::Kind::Fangs) {  // an evoker's fang, standing where it was raised (it does not move)
             MobPose pose;
             pose.position = {p.x, p.y, p.z};

@@ -78,6 +78,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"guardian", MobKind::Hostile, 30.0f, 0.2f, 6.0f, 16.0f, kMobSwims, 10, {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.4f}, {"prismarine_crystals", 1, 1, 0.4f}}}},
         {"elder_guardian", MobKind::Hostile, 80.0f, 0.2f, 8.0f, 16.0f, kMobSwims, 10,
          {{{"prismarine_shard", 0, 2, 1.0f}, {"cod", 1, 1, 0.5f}, {"prismarine_crystals", 1, 1, 0.33f}, {"wet_sponge", 1, 1, 1.0f}}}},
+        {"shulker", MobKind::Hostile, 30.0f, 0.0f, 4.0f, 16.0f, kMobRooted, 5, {{{"shulker_shell", 1, 1, 0.5f}}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -525,6 +526,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         worn.points += m->mount.bodyArmor.type().armor;
         worn.toughness += m->mount.bodyArmor.type().armorToughness;
     }
+    if ((m->species->traits & kMobRooted) != 0 && m->action <= 0.0f) worn.points += 20.0f;  // (a closed shulker: Shulker's covered armour modifier)
     float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn);
     if (applied <= 0.0f) return false;
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
@@ -1343,7 +1345,7 @@ struct MobBrain final : MobActs {
         }
         return true;
     }
-    bool teleportRandom() {
+    bool teleportRandom() override {
         for (int tries = 0; tries < 6; ++tries) {
             if (teleportTo(m.x + (static_cast<double>(mobs.random()) - 0.5) * 64.0, m.y + static_cast<double>(mobs.randomInt(64)) - 32.0, m.z + (static_cast<double>(mobs.random()) - 0.5) * 64.0)) return true;
         }
@@ -1893,6 +1895,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         m.x += m.vx;
         m.y += m.vy;
         m.z += m.vz;
+    } else if ((sp.traits & kMobRooted) != 0) {
+        m.vx = m.vy = m.vz = 0.0;
     } else if ((sp.traits & kMobSwims) != 0 && m.inWater) {  // (the brain sets the velocity: the water only slows it)
         moveBody(level, m, m.vx, m.vy, m.vz, false);
         m.vx *= 0.9;
@@ -2142,6 +2146,27 @@ void Mobs::tickShots(const MobTick& in) {
                 }
             }
             if (p.age > p.warmup + 20) p.age = 100000;
+            continue;
+        }
+        if (p.kind == Projectile::Kind::ShulkerBullet) {
+            // ShulkerBullet.tick: it steers after its target; a hit is four damage and ten seconds of Levitation.
+            const double tx = in.player[0] - p.x, ty = in.player[1] + static_cast<double>(in.playerHeight) * 0.5 - p.y, tz = in.player[2] - p.z;
+            const double length = std::max(1.0e-6, std::sqrt(tx * tx + ty * ty + tz * tz));
+            p.vx += (tx / length * 0.15 - p.vx) * 0.1;
+            p.vy += (ty / length * 0.15 - p.vy) * 0.1;
+            p.vz += (tz / length * 0.15 - p.vz) * 0.1;
+            p.x += p.vx;
+            p.y += p.vy;
+            p.z += p.vz;
+            if (in.playerTargetable && length < 0.8) {
+                if (host_.hurtPlayer) host_.hurtPlayer(scaleForDifficulty(p.damage, in.difficulty), p.x - p.vx, p.z - p.vz, 0.1f);
+                if (host_.effectPlayer) host_.effectPlayer("levitation", 200, 0);
+                if (host_.sound) host_.sound("entity.shulker_bullet.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                p.age = 100000;
+            } else if (mobBlocks(level.block(fl(p.x), fl(p.y), fl(p.z)))) {
+                if (host_.sound) host_.sound("entity.shulker_bullet.hit", p.x, p.y, p.z, 1.0f, 1.0f, true);
+                p.age = 100000;
+            }
             continue;
         }
         if (p.kind == Projectile::Kind::Arrow && p.stuck > 0) {

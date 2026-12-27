@@ -266,6 +266,29 @@ void guardian(MobActs& a) {
     }
 }
 
+// Shulker: shut in its shell (where little can hurt it), it opens now and then, and while it is open it sends bullets after the player (ShulkerPeekGoal,
+// ShulkerAttackGoal); hurt, it may move to another place (Shulker.hurtServer's teleport).
+void shulker(MobActs& a) {
+    Mob& m = a.m;
+    const bool hunting = a.in.playerTargetable && a.in.difficulty > 0 && a.distSq < 16.0 * 16.0 && a.canSeePlayer();
+    m.target = hunting ? 1 : 0;
+    if (m.stateTicks > 0) --m.stateTicks;
+    if (m.stateTicks == 0 && a.randomInt(hunting ? 20 : 340) == 0) {
+        m.stateTicks = hunting ? 80 + a.randomInt(40) : 20 + a.randomInt(40);
+        a.sound("entity.shulker.open", 1.0f, 1.0f);
+    }
+    const float want = m.stateTicks > 0 ? (hunting ? 1.0f : 0.3f) : 0.0f;
+    if (m.action > 0.0f && want == 0.0f && m.action <= 0.05f) a.sound("entity.shulker.close", 1.0f, 1.0f);
+    m.action += std::clamp(want - m.action, -0.05f, 0.05f);
+    if (m.action < 0.001f) m.action = 0.0f;
+    if (m.hurtTime == 9 && m.health < m.healthValue() * 0.5f && a.randomInt(4) == 0) a.teleportRandom();
+    if (hunting && m.stateTicks > 0 && --m.shootCooldown <= 0) {
+        m.shootCooldown = 20 + a.randomInt(10) * 10;
+        a.mobs.shoot(Projectile::Kind::ShulkerBullet, m.x, m.y + 0.8, m.z, 0.0, 0.15, 0.0, 4.0f, m.id);
+        a.sound("entity.shulker.shoot", 2.0f, (a.random() - a.random()) * 0.2f + 1.0f);
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
@@ -291,6 +314,10 @@ void swimmer(MobActs& a) {
 }  // namespace
 
 bool tickSpecialBrain(MobActs& a) {
+    if (std::string_view(a.m.species->id) == "shulker") {
+        shulker(a);
+        return true;
+    }
     if ((a.m.species->traits & kMobCube) != 0) {
         cube(a);
         return true;

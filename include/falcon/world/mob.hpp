@@ -55,6 +55,7 @@ enum MobTrait : std::uint32_t {
     kMobCube = 1u << 19,              // slime, magma cube: comes in sizes 1, 2 and 4, hops, splits when it dies
     kMobSwims = 1u << 20,             // swims freely in water, without gravity (squid, fish, dolphin ...)
     kMobWaterBound = 1u << 21,        // runs out of air on land (WaterAnimal.handleAirSupply)
+    kMobRooted = 1u << 22,            // shulker: stays on its block
 };
 
 struct MobDrop {
@@ -209,6 +210,7 @@ struct Mob {
     int air = 300;          // ticks a water animal lasts out of water
     int variant = 0;        // which of its species' looks (an axolotl's colour, a frog's climate)
     int stateTicks = 0;     // the species' own clock (world/mob_special.cpp)
+    float action = 0.0f;    // 0..1, how far into its own pose it is (a shulker's lid): what the renderer animates
 
     // The animals (world/breeding.hpp). AgeableMob's age counts towards 0: a baby's is negative until it has grown up, and both parents of a baby take
     // 6000 (the five minutes before they can be asked again). Animal's love is 600 ticks, and only a grown animal that is not in a cooldown has it.
@@ -248,7 +250,7 @@ struct Mob {
 
 // A shot: an arrow (from a skeleton, from the player's bow, from a dispenser) or a fireball (blaze: small, ghast: large), or the fangs an evoker raises out of the ground.
 struct Projectile {
-    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs };
+    enum class Kind : std::uint8_t { Arrow, SmallFireball, LargeFireball, Fangs, ShulkerBullet };
     Kind kind = Kind::Arrow;
     int id = 0;
     double x = 0.0, y = 0.0, z = 0.0;

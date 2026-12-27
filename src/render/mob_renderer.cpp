@@ -97,6 +97,8 @@ constexpr MobSpec kMobs[] = {
     {"tadpole", "tadpole", "tadpole/tadpole", 's', 1.0f, 0.4f, 0.3f},
     {"axolotl", "axolotl", "axolotl/axolotl_lucy", 's', 1.0f, 0.75f, 0.42f},
     {"frog", "frog", "frog/frog_temperate", 's', 1.0f, 0.5f, 0.5f},
+    {"shulker", "shulker", "shulker/shulker", 's', 1.0f, 1.0f, 1.0f},
+    {"shulker_bullet", "shulker_bullet", "shulker/spark", 'A', 1.0f, 0.3125f, 0.3125f},
     {"guardian", "guardian", "guardian/guardian", 's', 1.0f, 0.85f, 0.85f},
     {"elder_guardian", "elder_guardian", "guardian/guardian_elder", 's', 1.0f, 1.9975f, 1.9975f},
     {"turtle", "turtle", "turtle/turtle", 's', 1.0f, 1.2f, 0.4f},

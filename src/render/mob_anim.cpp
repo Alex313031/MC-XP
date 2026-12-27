@@ -35,6 +35,12 @@ void animateMobModel(const std::string& type, EntityPart& model, const MobPose& 
         turn("tail0", 1, swing);
         turn("tail1", 1, swing);
         turn("tail2", 1, swing);
+    } else if (type == "shulker") {  // ShulkerModel.setupAnim: the lid rises and turns as it peeks
+        const float f = (0.5f + pose.action) * 3.1415927f;
+        if (EntityPart* lid = model.find("lid")) {
+            lid->offset[1] += (std::sin(f) - 1.0f) * 8.0f;
+            if (f > 3.1415927f) lid->rotation[1] = std::pow(-1.0f + std::sin(f), 4.0f) * 3.1415927f * 0.125f;
+        }
     } else if (type == "tadpole") {  // TadpoleModel: the tail wags
         turn("tail", 1, -0.25f * std::sin(age * 0.3f));
     }
