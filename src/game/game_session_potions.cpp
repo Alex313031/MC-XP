@@ -334,6 +334,34 @@ void GameSession::tickPotionClouds() {
     std::erase_if(clouds_, [](const PotionCloud& c) { return c.age >= 610 || c.radius < 0.5f; });
 }
 
+// ThrownSplashPotion.onHitAsWater: fire, campfires and candles around go out, a burning player is put out, and the water stings the
+// creatures it hurts.
+void GameSession::douseWithWater(double x, double y, double z) {
+    const int bx = static_cast<int>(std::floor(x)), by = static_cast<int>(std::floor(y)), bz = static_cast<int>(std::floor(z));
+    static constexpr int kAround[7][3] = {{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}};
+    for (const auto& offset : kAround) {
+        const int cx = bx + offset[0], cy = by + offset[1], cz = bz + offset[2];
+        const Block block = renderer_.level().block(cx, cy, cz);
+        const std::string& name = registry_->type(registry_->state(block).block).name;
+        if (name == "fire" || name == "soul_fire") {
+            setBlock(cx, cy, cz, Block::Air);
+        } else if ((name.ends_with("campfire") || name.ends_with("candle") || name.ends_with("candle_cake")) && registry_->get(block, "lit") == "true") {
+            setBlock(cx, cy, cz, registry_->with(block, "lit", "false"));
+            const std::array<double, 3> at = {cx + 0.5, cy + 0.5, cz + 0.5};
+            playWorldSound("block.fire.extinguish", SoundSource::Blocks, 0.5f, 2.6f, &at);
+        }
+    }
+    if (std::abs(player_.x - x) < kSplashRadius && std::abs(player_.z - z) < kSplashRadius && std::abs(player_.y - y) < 2.0) burnTicks_ = 0;
+    if (mobSim_ == nullptr) return;
+    std::vector<int> stung;
+    for (const Mob& m : mobSim_->mobs()) {
+        if (m.dead() || m.species == nullptr || std::abs(m.x - x) >= kSplashRadius || std::abs(m.z - z) >= kSplashRadius || std::abs(m.y - y) >= 2.0) continue;
+        const std::string& species = m.species->id;
+        if (species == "blaze" || species == "enderman" || species == "snow_golem" || species == "strider") stung.push_back(m.id);
+    }
+    for (const int id : stung) mobSim_->hurt(id, 1.0f, x, z, 0.0f, true);
+}
+
 // ThrownPotion.splash: the bottle breaks, and every body in the box four blocks either way and two up and down gets its effects, each
 // times how close it stood. Falcon's mobs have no effects of their own (world/mob.hpp), so the player is the body here.
 void GameSession::splashPotion(const LocalPotion& potion) {
@@ -343,6 +371,7 @@ void GameSession::splashPotion(const LocalPotion& potion) {
     potionBurst(potion.x, potion.y, potion.z, potion.contents.isEmpty() ? 0x385DC6u : potion.contents.color,
                 effects.find("healing") != std::string::npos || effects.find("harming") != std::string::npos);
     if (remote_) return;
+    if (potion.contents.type == "water") douseWithWater(potion.x, potion.y, potion.z);
     if (itemRegistry().item(potion.item).name == "lingering_potion" && !potion.contents.effects.empty()) {  // (ThrownLingeringPotion: a cloud instead of a splash)
         clouds_.push_back({potion.contents, potion.x, potion.y, potion.z, 3.0f, 0, dimension_, {}});
         return;
