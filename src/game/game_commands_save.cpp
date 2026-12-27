@@ -45,6 +45,7 @@ void GameSession::saveCommandData() const {
         root["objectives"][name] = {{"criteria", o.criteria}, {"display", o.display}, {"scores", o.scores}, {"enabled", o.enabled}};
     }
     root["sidebar"] = sidebarObjective_;
+    for (const ScheduledFunction& entry : scheduled_) root["scheduled"].push_back({{"id", entry.id}, {"when", entry.when}});
     for (const auto& [id, tag] : storage_) root["storage"][id] = toSnbt(tag);
     for (const auto& [name, t] : teams_) {
         root["teams"][name] = {{"display", t.display},
@@ -94,6 +95,7 @@ void GameSession::loadCommandData() {
             o.enabled = v.value("enabled", std::set<std::string>());
         }
         sidebarObjective_ = root.value("sidebar", std::string());
+        for (const json& v : root.value("scheduled", json::array())) scheduled_.push_back({v.value("id", std::string()), v.value("when", 0LL)});
         for (const auto& [id, v] : root.value("storage", json::object()).items()) {
             if (const std::optional<NbtTag> tag = parseSnbt(v.get<std::string>())) storage_[id] = *tag;
         }

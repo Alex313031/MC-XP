@@ -489,6 +489,7 @@ struct CommandRunner {
     void teamCommand();
     void functionCommand();
     void returnCommand();
+    void scheduleCommand();
     void teamMessage();
     void triggerCommand();
     void locateCommand();

@@ -540,6 +540,7 @@ void GameSession::mobHitsPlayer(float amount, double fromX, double fromZ, float 
 
 void GameSession::tickTime() {
     ++gameTime_;
+    tickFunctions();
     if (timeFrozen_ || timePaused_ || !gameRuleOn("advance_time")) return;
     timeFraction_ += timeRate_;
     const long long whole = static_cast<long long>(timeFraction_);

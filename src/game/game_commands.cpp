@@ -120,6 +120,7 @@ void CommandRunner::run() {
     if (command == "data") return dataCommand();
     if (command == "function") return functionCommand();
     if (command == "return") return returnCommand();
+    if (command == "schedule") return scheduleCommand();
     if (command == "team") return teamCommand();
     if (command == "trigger") return triggerCommand();
     if (command == "teammsg" || command == "tm") return teamMessage();

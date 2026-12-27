@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 
@@ -146,6 +147,68 @@ FunctionRun GameSession::runFunction(const std::string& id, const NbtTag* argume
     --quietCommands_;
     --functionDepth_;
     return out;
+}
+
+// ServerFunctionManager.tick and TimerQueue.tick: #minecraft:load once, #minecraft:tick every tick, then what /schedule left due.
+void GameSession::tickFunctions() {
+    const CommandOrigin spawn{spawn_[0], spawn_[1], spawn_[2], 0.0f, 0.0f};
+    // The server runs these, not a player: there is no @s.
+    const auto run = [&](const std::string& id) { runFunction(id, nullptr, false, 0, spawn); };
+    if (!loadFunctionsRan_) {
+        loadFunctionsRan_ = true;
+        for (const std::string& id : functionTag("minecraft:load")) run(id);
+        tickFunctionIds_ = functionTag("minecraft:tick");
+    }
+    for (const std::string& id : tickFunctionIds_) run(id);
+    std::vector<ScheduledFunction> due;
+    for (std::size_t i = 0; i < scheduled_.size();) {
+        if (scheduled_[i].when > gameTime_) {
+            ++i;
+            continue;
+        }
+        due.push_back(std::move(scheduled_[i]));
+        scheduled_.erase(scheduled_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    for (const ScheduledFunction& entry : due) {
+        if (entry.id.empty()) continue;
+        if (entry.id[0] != '#') {
+            run(entry.id);
+            continue;
+        }
+        for (const std::string& id : functionTag(entry.id.substr(1))) run(id);
+    }
+}
+
+// schedule function <function> <time> [append|replace] | schedule clear <id> (ScheduleCommand).
+void CommandRunner::scheduleCommand() {
+    std::string name = arg("function");
+    const bool tagged = !name.empty() && name[0] == '#';
+    if (tagged) name.erase(0, 1);
+    if (name.find(':') == std::string::npos) name = "minecraft:" + name;
+    const std::string id = (tagged ? "#" : "") + name;
+    const auto drop = [&] {
+        const std::size_t before = s.scheduled_.size();
+        s.scheduled_.erase(std::remove_if(s.scheduled_.begin(), s.scheduled_.end(), [&](const GameSession::ScheduledFunction& entry) { return entry.id == id; }),
+                           s.scheduled_.end());
+        return static_cast<int>(before - s.scheduled_.size());
+    };
+    if (has("clear")) {
+        const int removed = drop();
+        if (removed == 0) return fail(tr("commands.schedule.cleared.failure", {id}));
+        result = removed;
+        return say(tr("commands.schedule.cleared.success", {std::to_string(removed), id}));
+    }
+    const auto time = daycycle::parseTime(arg("time"));
+    if (!time) return fail("Invalid time '" + arg("time") + "'");
+    if (*time == 0) return fail(tr("commands.schedule.same_tick"));
+    if (tagged ? s.functionTag(name).empty() : s.functionLines(name) == nullptr) {
+        return fail(tr(tagged ? "arguments.function.tag.unknown" : "arguments.function.unknown", {name}));
+    }
+    if (!has("append")) drop();
+    const long long when = s.gameTime_ + static_cast<long long>(*time);
+    s.scheduled_.push_back({id, when});
+    result = static_cast<int>(when % 2147483647LL);
+    say(tr(tagged ? "commands.schedule.created.tag" : "commands.schedule.created.function", {name, std::to_string(*time), std::to_string(when)}));
 }
 
 // function <name> [<arguments> | with entity|block|storage <source> [<path>]]

@@ -846,6 +846,11 @@ private:
     // `selfIsPlayer` false means the executor is the mob `selfMob` of this world (its @s, its rotation). `depth` stops a runaway chain.
     // Its result, or nothing when it failed.
     std::optional<int> runCommandAs(const std::string& text, bool selfIsPlayer, int selfMob, const CommandOrigin& origin, int depth);
+    struct ScheduledFunction {
+        std::string id;  // "#..." for a tag
+        long long when = 0;
+    };
+    void tickFunctions();
     FunctionRun runFunction(const std::string& id, const NbtTag* arguments, bool selfIsPlayer, int selfMob, const CommandOrigin& origin);
     [[nodiscard]] const std::vector<std::string>* functionLines(const std::string& id);
     [[nodiscard]] std::vector<std::string> functionTag(const std::string& tag, int depth = 0) const;
@@ -1635,6 +1640,9 @@ private:
     int functionDepth_ = 0;
     int quietCommands_ = 0;                                           // above 0: commands give no feedback
     long long commandsInFunction_ = 0;
+    std::vector<ScheduledFunction> scheduled_;  // /schedule, saved
+    std::vector<std::string> tickFunctionIds_;  // #minecraft:tick
+    bool loadFunctionsRan_ = false;
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)
