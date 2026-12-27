@@ -360,6 +360,7 @@ public:
     // LivingEntity.knockback on its own: a push of this strength away from the direction (towardX, towardZ) (the blow of a sprinting player pushes a second time, along where they look).
     void push(int id, float strength, double towardX, double towardZ);
     [[nodiscard]] Mob* find(int id);
+    [[nodiscard]] int ownerFoe() const { return ownerFoe_; }
     // LivingEntity.addEffect, for what a potion gives: instant health and damage happen at once (the other way round for the undead).
     void addEffect(int id, const std::string& effect, int duration, int amplifier, float scale = 1.0f);
     [[nodiscard]] int count(MobKind kind) const;
@@ -468,6 +469,7 @@ private:
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
     std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
+    int ownerFoe_ = 0;  // the creature the player last struck: tamed wolves go for it (OwnerHurtTargetGoal)
     bool chargedBlast_ = false;  // a charged creeper's explosion is running: the next creature it kills leaves its head
 };
 

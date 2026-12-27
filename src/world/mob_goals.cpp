@@ -200,6 +200,17 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // OwnerHurtTargetGoal: a tamed wolf that is not sitting goes for what its owner hits.
+    if (id == "wolf" && m.tamed && !m.sitting && a.mobs.ownerFoe() != 0) {
+        Mob* foe = a.mobs.find(a.mobs.ownerFoe());
+        if (foe != nullptr && !foe->dead() && foe != &m) {
+            const double x = foe->x - m.x, z = foe->z - m.z;
+            if (x * x + z * z < 24.0 * 24.0) {
+                strike(a, *foe, 4.0f);
+                return true;
+            }
+        }
+    }
     return false;
 }
 

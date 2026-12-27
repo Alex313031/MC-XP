@@ -579,6 +579,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     }
     m->health -= applied;
     const std::string_view kind = m->species->id;
+    if (byPlayer && !m->tamed && kind != "creeper" && kind != "end_crystal") ownerFoe_ = m->id;
     // Guardian.hurtServer: its spines answer a blow struck by hand (knockback is what tells one from an arrow or the world's own harm).
     if (byPlayer && knockback > 0.0f && (kind == "guardian" || kind == "elder_guardian") && std::abs(fromX - playerAt_[0]) < 0.6 && std::abs(fromZ - playerAt_[1]) < 0.6 && host_.hurtPlayer) {
         host_.hurtPlayer(2.0f, m->x, m->z, 0.0f);
