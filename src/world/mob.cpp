@@ -660,8 +660,8 @@ void Mobs::die(Mob& m) {
             if (!stack.isEmpty()) host_.dropItem(stack, m.x, m.y + 0.3, m.z);
         }
     }
-    // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
-    if (m.baby()) return;
+    // An animal that has not grown up drops no loot and pays no experience; a baby monster pays 12 (Zombie.getBaseExperienceReward, two and a half times).
+    if (m.baby() && (m.species->kind == MobKind::Passive || animalRule(m.species->id) != nullptr)) return;
     bool loot = true;
     if ((m.species->traits & kMobCube) != 0) {
         // AbstractCubeMob.remove: a big one breaks into two to four of half its size. Their loot tables: a slime's ball only from the smallest, a magma
@@ -695,7 +695,7 @@ void Mobs::die(Mob& m) {
     }
     // The experience a kill pays is dropped where the mob fell, as orbs that have to be walked into (LivingEntity.die and
     // ExperienceOrb.award); it is not added to the bar from here.
-    const int points = (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? m.species->xp : 1 + randomInt(3);
+    const int points = (m.species->traits & kMobCube) != 0 ? m.size : m.species->xp > 1 ? (m.baby() ? m.species->xp * 5 / 2 : m.species->xp) : 1 + randomInt(3);
     if (byPlayer && host_.addExperience) host_.addExperience(points, m.x, m.y + 0.5, m.z);
 }
 
@@ -1815,7 +1815,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     // ---- AgeableMob's age, and Animal's love ----
     // The age counts towards 0: a baby's up to being grown (twenty minutes), a parent's down through the five minutes it takes to be ready again. At 0
     // it has grown up, and its box is the species' again.
-    if (m.growingAge != 0) {
+    const bool monster = sp.kind != MobKind::Passive && animalRule(sp.id) == nullptr;  // (a baby monster never grows up)
+    if (m.growingAge != 0 && !(monster && m.growingAge < 0)) {
         m.growingAge += m.growingAge < 0 ? 1 : -1;
         if (m.growingAge == 0) applyAgeSize(m);
     }
@@ -2062,7 +2063,7 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
             m.vy = 0.42 * static_cast<double>(registry.state(level.block(fl(m.x), fl(m.y - 0.5), fl(m.z))).jumpFactor);
         }
         if ((sp.traits & kMobClimbs) != 0 && m.horizontalCollision && m.target != 0) m.vy = std::max(m.vy, 0.2);  // a spider climbs a wall
-        const float speed = m.speedValue() * m.moveSpeed;
+        const float speed = m.speedValue() * m.moveSpeed * (monster && m.baby() ? 1.5f : 1.0f);  // (Zombie's baby speed modifier: half as fast again)
         // What a walking mob pushes itself with: Mob.setSpeed makes its forward input its speed too, and the input is 0.98 of that, so it speeds up by its speed times itself (a player's
         // input is 1, so a player speeds up by the speed alone): a zombie (0.23) walks at about 2.3 blocks a second, a panicking pig at about 4.
         const double input = static_cast<double>(speed) * 0.98;

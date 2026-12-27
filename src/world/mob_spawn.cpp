@@ -172,6 +172,11 @@ int Mobs::spawnGroup(const std::string& id, int count, int x, int y, int z, cons
         }
         if (Mob* made = spawn(id, gx + 0.5, gy, gz + 0.5); made != nullptr) {
             ++placed;
+            // Zombie.finalizeSpawn and AbstractPiglin's: one in twenty is a baby, and stays one.
+            if ((id == "zombie" || id == "husk" || id == "drowned" || id == "zombie_villager" || id == "zombified_piglin" || id == "piglin") && randomInt(20) == 0) {
+                made->equipment = {};
+                setAge(made->id, kAnimalBabyAge);
+            }
             if (id == "frog") {  // (FrogVariants.selectVariant: by the biome's warmth)
                 const bool warm = biome.ends_with("mangrove_swamp") || biome.ends_with("desert") || biome.find("jungle") != std::string::npos || biome.find("savanna") != std::string::npos;
                 const bool cold = biome.find("snowy") != std::string::npos || biome.find("frozen") != std::string::npos;
