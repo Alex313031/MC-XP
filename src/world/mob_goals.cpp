@@ -2,8 +2,11 @@
 // short form of one of the game's goals, tried before the species' ordinary brain (world/mob.cpp).
 #include "mob_brain.hpp"
 
+#include "falcon/world/block_registry.hpp"
+
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <string_view>
 
 namespace falcon {
@@ -48,9 +51,34 @@ void strike(MobActs& a, Mob& victim, float damage) {
 
 }  // namespace
 
+// SnowGolem.aiStep: it melts where the biome is too warm for it, and leaves a layer of snow under each of its four corners.
+void snowGolem(MobActs& a) {
+    Mob& m = a.m;
+    const int y = static_cast<int>(std::floor(m.y));
+    std::string biome;
+    if (a.in.biomeAt && a.in.biomeAt(static_cast<int>(std::floor(m.x)), y, static_cast<int>(std::floor(m.z)), biome)) {
+        const bool warm = a.in.dimension == 1 || biome.find("desert") != std::string::npos || biome.find("savanna") != std::string::npos || biome.find("badlands") != std::string::npos;
+        if (warm) {
+            if (m.age % 10 == 0) a.mobs.hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, true);
+            return;
+        }
+        if (biome.find("jungle") != std::string::npos) return;  // (too warm for the trail, not warm enough to melt it)
+    }
+    if (!a.in.mobGriefing || !m.onGround) return;
+    const BlockRegistry& registry = blockRegistry();
+    const auto snow = registry.find("snow");
+    if (!snow) return;
+    for (int i = 0; i < 4; ++i) {
+        const int x = static_cast<int>(std::floor(m.x + static_cast<double>(i % 2 * 2 - 1) * 0.25));
+        const int z = static_cast<int>(std::floor(m.z + static_cast<double>(i / 2 % 2 * 2 - 1) * 0.25));
+        if (registry.isAir(a.level.block(x, y, z)) && registry.state(a.level.block(x, y - 1, z)).has(kStateOpaqueCube)) a.setBlock(x, y, z, *snow);
+    }
+}
+
 bool tickGoals(MobActs& a) {
     Mob& m = a.m;
     const std::string_view id = m.species->id;
+    if (id == "snow_golem") snowGolem(a);
     // Creeper.registerGoals: AvoidEntityGoal for ocelots and cats, at six blocks.
     if (id == "creeper") {
         if (const Mob* cat = nearest(a, 6.0, [](const Mob& o) { const std::string_view s = o.species->id; return s == "cat" || s == "ocelot"; })) {
