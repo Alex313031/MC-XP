@@ -139,7 +139,7 @@ struct CommandRunner {
         std::string name = what.rfind("/", 0) == 0 ? what.substr(1) : what;
         if (const std::size_t space = name.find(' '); space != std::string::npos) name.erase(space);
         const char* needs = "a part of the game Falcon does not have";
-        if (name == "scoreboard" || name == "team" || name == "teammsg" || name == "trigger" || name == "execute") needs = "the scoreboard";
+        if (name == "scoreboard" || name == "team" || name == "teammsg" || name == "trigger" || name == "execute") needs = "that part of the scoreboard";
         else if (name == "datapack" || name == "function" || name == "reload" || name == "schedule" || name == "return" || name == "debug" || name == "jfr" ||
                  name == "perf" || name == "test") needs = "data packs and functions";
         else if (name == "worldborder") needs = "a world border";
@@ -405,6 +405,8 @@ struct CommandRunner {
     void rotateCommand();
     void stopwatchCommand();
     void bossbarCommand();
+    void scoreboardCommand();
+    std::vector<std::string> scoreHolders(const std::string& text);
     void spreadPlayersCommand();
     void setblock();
     void fillBlocks();
@@ -450,6 +452,7 @@ void CommandRunner::run() {
     if (command == "rotate") return rotateCommand();
     if (command == "stopwatch") return stopwatchCommand();
     if (command == "bossbar") return bossbarCommand();
+    if (command == "scoreboard") return scoreboardCommand();
     if (command == "spreadplayers") return spreadPlayersCommand();
     if (command == "setblock") return setblock();
     if (command == "fill") return fillBlocks();
@@ -887,6 +890,159 @@ void CommandRunner::bossbarCommand() {
     }
     show(bar);
     say(tr(done, detail.empty() ? std::vector<std::string>{shown} : std::vector<std::string>{shown, detail}));
+}
+
+// Who a scoreboard argument names: "*" is every holder that has a score, a selector the player or mobs, anything else a made-up holder of that name.
+std::vector<std::string> CommandRunner::scoreHolders(const std::string& text) {
+    std::vector<std::string> names;
+    if (text == "*") {
+        std::set<std::string> all;
+        for (const auto& objective : s.objectives_) {
+            for (const auto& entry : objective.second.scores) all.insert(entry.first);
+        }
+        names.assign(all.begin(), all.end());
+    } else if (!text.empty() && text[0] == '@') {
+        for (const Target& t : targets(text)) names.push_back(t.player ? t.name : t.name + " #" + std::to_string(t.mobId));
+    } else if (!text.empty()) {
+        names.push_back(text);
+    }
+    return names;
+}
+
+// scoreboard objectives add|list|remove|modify displayname, scoreboard players set|add|remove|get|list|reset|operation (ScoreboardCommand).
+void CommandRunner::scoreboardCommand() {
+    const auto componentText = [](const std::string& text) {
+        const StyledText styled = parseChatComponentJson(text);
+        std::string plain;
+        for (const TextSpan& span : styled) plain += span.text;
+        return styled.empty() ? text : plain;
+    };
+    const auto objectiveNamed = [&](const std::string& name) -> GameSession::Objective* {
+        const auto found = s.objectives_.find(name);
+        if (found != s.objectives_.end()) return &found->second;
+        fail(tr("arguments.objective.notFound", {name}));
+        return nullptr;
+    };
+    const auto shown = [](const GameSession::Objective& o) { return "[" + o.display + "]"; };
+    if (has("objectives")) {
+        const std::string name = arg("objective");
+        if (has("add")) {
+            if (s.objectives_.count(name) != 0) return fail(tr("commands.scoreboard.objectives.add.duplicate"));
+            GameSession::Objective& made = s.objectives_[name];
+            made.criteria = arg("criteria");
+            made.display = find("displayName") != nullptr ? componentText(arg("displayName")) : name;
+            return say(tr("commands.scoreboard.objectives.add.success", {shown(made)}));
+        }
+        if (has("list")) {
+            if (s.objectives_.empty()) return say(tr("commands.scoreboard.objectives.list.empty"));
+            std::string list;
+            for (const auto& entry : s.objectives_) list += (list.empty() ? "" : ", ") + shown(entry.second);
+            return say(tr("commands.scoreboard.objectives.list.success", {std::to_string(s.objectives_.size()), list}));
+        }
+        if (has("remove")) {
+            GameSession::Objective* o = objectiveNamed(name);
+            if (o == nullptr) return;
+            const std::string was = shown(*o);
+            s.objectives_.erase(name);
+            return say(tr("commands.scoreboard.objectives.remove.success", {was}));
+        }
+        if (has("modify") && has("displayname")) {
+            GameSession::Objective* o = objectiveNamed(name);
+            if (o == nullptr) return;
+            o->display = componentText(arg("displayName"));
+            return say(tr("commands.scoreboard.objectives.modify.displayname", {name, shown(*o)}));
+        }
+        return unsupported("/scoreboard with that form");
+    }
+    if (has("list")) {
+        if (find("target") != nullptr) {
+            const std::vector<std::string> names = scoreHolders(arg("target"));
+            if (names.empty()) return;
+            std::vector<std::string> lines;
+            for (const auto& entry : s.objectives_) {
+                const auto score = entry.second.scores.find(names.front());
+                if (score != entry.second.scores.end()) lines.push_back(tr("commands.scoreboard.players.list.entity.entry", {shown(entry.second), std::to_string(score->second)}));
+            }
+            if (lines.empty()) return say(tr("commands.scoreboard.players.list.entity.empty", {names.front()}));
+            say(tr("commands.scoreboard.players.list.entity.success", {names.front(), std::to_string(lines.size())}));
+            for (const std::string& line : lines) say(line);
+            return;
+        }
+        const std::vector<std::string> names = scoreHolders("*");
+        if (names.empty()) return say(tr("commands.scoreboard.players.list.empty"));
+        std::string list;
+        for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
+        return say(tr("commands.scoreboard.players.list.success", {std::to_string(names.size()), list}));
+    }
+    if (has("get")) {
+        GameSession::Objective* o = objectiveNamed(arg("objective"));
+        const std::vector<std::string> names = scoreHolders(arg("target"));
+        if (o == nullptr || names.empty()) return;
+        const auto score = o->scores.find(names.front());
+        if (score == o->scores.end()) return fail(tr("commands.scoreboard.players.get.null", {shown(*o), names.front()}));
+        return say(tr("commands.scoreboard.players.get.success", {names.front(), std::to_string(score->second), shown(*o)}));
+    }
+    const std::vector<std::string> names = scoreHolders(arg("targets"));
+    if (names.empty()) return;
+    const bool one = names.size() == 1;
+    const std::string who = one ? names.front() : std::to_string(names.size());
+    if (has("reset")) {
+        if (find("objective") == nullptr) {
+            for (auto& entry : s.objectives_) {
+                for (const std::string& n : names) entry.second.scores.erase(n);
+            }
+            return say(tr(one ? "commands.scoreboard.players.reset.all.single" : "commands.scoreboard.players.reset.all.multiple", {who}));
+        }
+        GameSession::Objective* o = objectiveNamed(arg("objective"));
+        if (o == nullptr) return;
+        for (const std::string& n : names) o->scores.erase(n);
+        return say(tr(one ? "commands.scoreboard.players.reset.specific.single" : "commands.scoreboard.players.reset.specific.multiple", {shown(*o), who}));
+    }
+    if (has("operation")) {
+        GameSession::Objective* target = objectiveNamed(arg("targetObjective"));
+        GameSession::Objective* source = objectiveNamed(arg("sourceObjective"));
+        if (target == nullptr || source == nullptr) return;
+        const std::vector<std::string> sources = scoreHolders(arg("source"));
+        const std::string op = arg("operation");
+        int last = 0;
+        for (const std::string& n : names) {
+            for (const std::string& from : sources) {
+                int& value = target->scores[n];
+                int& other = source->scores[from];
+                const long long a = value, b = other;
+                if (op == "=") value = other;
+                else if (op == "+=") value = static_cast<int>(a + b);
+                else if (op == "-=") value = static_cast<int>(a - b);
+                else if (op == "*=") value = static_cast<int>(a * b);
+                else if ((op == "/=" || op == "%=") && b == 0) return fail(tr("arguments.operation.div0"));
+                else if (op == "/=") value = static_cast<int>(a / b - ((a % b != 0 && (a < 0) != (b < 0)) ? 1 : 0));  // (Mth.floorDiv)
+                else if (op == "%=") value = static_cast<int>((a % b + b) % b);                                        // (Mth.positiveModulo)
+                else if (op == "<") value = std::min(value, other);
+                else if (op == ">") value = std::max(value, other);
+                else if (op == "><") std::swap(value, other);
+                last = value;
+            }
+        }
+        if (one) return say(tr("commands.scoreboard.players.operation.success.single", {shown(*target), who, std::to_string(last)}));
+        return say(tr("commands.scoreboard.players.operation.success.multiple", {shown(*target), who}));
+    }
+    GameSession::Objective* o = objectiveNamed(arg("objective"));
+    if (o == nullptr) return;
+    const int amount = std::atoi(arg("score").c_str());
+    int last = 0;
+    if (has("set")) {
+        for (const std::string& n : names) o->scores[n] = amount;
+        return say(tr(one ? "commands.scoreboard.players.set.success.single" : "commands.scoreboard.players.set.success.multiple",
+                      {shown(*o), who, std::to_string(amount)}));
+    }
+    const bool add = has("add");
+    for (const std::string& n : names) {
+        int& value = o->scores[n];
+        value = static_cast<int>(add ? static_cast<long long>(value) + amount : static_cast<long long>(value) - amount);
+        last = value;
+    }
+    const std::string key = std::string("commands.scoreboard.players.") + (add ? "add" : "remove") + (one ? ".success.single" : ".success.multiple");
+    say(tr(key, {std::to_string(amount), shown(*o), who, std::to_string(last)}));
 }
 
 void CommandRunner::setblock() {

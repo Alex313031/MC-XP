@@ -1531,6 +1531,11 @@ private:
         bool visible = true, forPlayer = false;
     };
     std::map<std::string, CustomBossBar> customBossBars_;
+    struct Objective {  // /scoreboard (Scoreboard, Objective): a criterion and each holder's score; not saved
+        std::string criteria, display;
+        std::map<std::string, int> scores;
+    };
+    std::map<std::string, Objective> objectives_;
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)
