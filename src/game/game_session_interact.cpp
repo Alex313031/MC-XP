@@ -257,6 +257,13 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             return true;
         }
     }
+    // GrowingPlantHeadBlock.useItemOn: shears trim the tip of kelp or a hanging vine, which then grows no further.
+    if (item == "shears" && (block == "kelp" || block == "weeping_vines" || block == "twisting_vines" || block == "cave_vines") && registry_->get(clicked, "age") != "25") {
+        setBlock(x, y, z, registry_->with(clicked, "age", "25"));
+        sound("block.growing_plant.crop");
+        wearTool(stack, 1);
+        return true;
+    }
     // AbstractCandleBlock.useItemOn: a free hand snuffs a lit candle.
     if ((block.ends_with("candle") || block.ends_with("candle_cake")) && item.empty() && registry_->get(clicked, "lit") == "true") {
         setBlock(x, y, z, registry_->with(clicked, "lit", "false"));
