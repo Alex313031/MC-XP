@@ -2,6 +2,8 @@
 
 #include "falcon/game/game_session.hpp"
 
+#include "falcon/render/camera.hpp"
+
 #include "falcon/world/block_render.hpp"
 
 #include "falcon/world/block_physics.hpp"

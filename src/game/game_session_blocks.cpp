@@ -849,7 +849,9 @@ void GameSession::interact(double dt, bool active) {
             placeCooldown_ = kPlaceDelay;
             return;
         }
-        if ((useStack.type().name == "written_book" || useStack.type().name == "writable_book") && openBook(useOffHand ? Inventory::kOffhand : inventory_.selected)) {
+        if ((useStack.type().name == "written_book" || useStack.type().name == "writable_book") &&
+            !(target_ && !player_.sneaking && isBlockNamed(renderer_.level().block(target_->x, target_->y, target_->z), "chiseled_bookshelf")) &&
+            openBook(useOffHand ? Inventory::kOffhand : inventory_.selected)) {
             swingArm(useOffHand);
             placeCooldown_ = kPlaceDelay;
             return;
