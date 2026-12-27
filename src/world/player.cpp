@@ -40,14 +40,15 @@ void Player::collectColliders(const Aabb& box, std::vector<Collider>& out) const
     forEachCollider<Collider>(
         *level_, box,
         [&](const Collider& c) {
-            out.push_back(c);
+            const bool scaffold = (traitsOf(blockRegistry(), blockAt(c.x, c.y, c.z)) & kScaffolding) != 0;
+            if (!scaffold || (!keys_.shift && y >= c.y + 1.0 - 1.0E-5)) out.push_back(c);
             return false;
         },
-        powderSnowBoots ? &powderSnowWalkableShape : nullptr);
+        powderSnowBoots ? &powderSnowWalkableShape : &walkShape);
 }
 
 bool Player::noCollision(const Aabb& box) const {
-    return !forEachCollider<Collider>(*level_, box, [](const Collider&) { return true; });
+    return !forEachCollider<Collider>(*level_, box, [](const Collider&) { return true; }, &throughScaffoldingShape);
 }
 
 bool Player::collides(const Level& level, double px, double py, double pz) {
