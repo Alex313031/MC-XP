@@ -72,6 +72,7 @@ const std::vector<MobSpecies>& makeSpecies() {
         {"magma_cube", MobKind::Hostile, 16.0f, 0.2f, 0.0f, 16.0f, kMobCube | kMobFireImmune | kMobNoFallDamage, 1, {{{"magma_cream", -2, 1, 1.0f}}}},
         {"squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"ink_sac", 1, 3, 1.0f}}}},
         {"glow_squid", MobKind::Passive, 10.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 1, {{{"glow_ink_sac", 1, 3, 1.0f}}}},
+        {"dolphin", MobKind::Neutral, 10.0f, 0.2f, 3.0f, 16.0f, kMobSwims | kMobWaterBound | kMobAngryWhenHurt, 1, {{{"cod", 0, 1, 1.0f}}}},
         {"tadpole", MobKind::Passive, 6.0f, 0.2f, 0.0f, 16.0f, kMobSwims | kMobWaterBound, 0, {{}}},
         {"turtle", MobKind::Passive, 30.0f, 0.1f, 0.0f, 16.0f, 0, 1, {{{"seagrass", 0, 2, 1.0f}}}},
         {"parrot", MobKind::Passive, 6.0f, 0.3f, 0.0f, 16.0f, kMobFlies | kMobNoFallDamage, 1, {{{"feather", 1, 2, 1.0f}}}},
@@ -857,6 +858,9 @@ struct MobBrain final : MobActs {
     int randomInt(int bound) override { return mobs.randomInt(bound); }
     void hurtPlayer(float amount, float knockback) override {
         if (mobs.host_.hurtPlayer) mobs.host_.hurtPlayer(scaleForDifficulty(amount, in.difficulty), m.x, m.z, knockback);
+    }
+    void effectPlayer(const char* effect, int ticks, int amplifier) override {
+        if (mobs.host_.effectPlayer) mobs.host_.effectPlayer(effect, ticks, amplifier);
     }
     void sound(const char* event, float volume, float pitch) override {
         if (mobs.host_.sound) mobs.host_.sound(event, m.x, m.y + 0.5, m.z, volume, pitch, m.species->kind != MobKind::Passive);

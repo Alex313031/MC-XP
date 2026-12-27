@@ -33,6 +33,7 @@ struct MobActs {
     [[nodiscard]] virtual bool canSeePlayer() const = 0;
     // A blow or a shot's worth of damage, as the game gives it on Normal: the difficulty scales it here.
     virtual void hurtPlayer(float amount, float knockback) = 0;
+    virtual void effectPlayer(const char* effect, int ticks, int amplifier) = 0;
     virtual void sound(const char* event, float volume, float pitch) = 0;
 
 protected:

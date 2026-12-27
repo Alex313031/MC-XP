@@ -113,6 +113,40 @@ void beached(MobActs& a) {
     }
 }
 
+bool playerInWater(const MobActs& a) {
+    return wet(a.level, static_cast<int>(std::floor(a.in.player[0])), static_cast<int>(std::floor(a.in.player[1] + 0.4)), static_cast<int>(std::floor(a.in.player[2])));
+}
+
+// Dolphin: rams back at whoever hit it, keeps a swimmer company and gives them Dolphin's Grace (DolphinSwimWithPlayerGoal), and leaps (DolphinJumpGoal).
+void dolphin(MobActs& a) {
+    Mob& m = a.m;
+    if (m.attackCooldown > 0) --m.attackCooldown;
+    if (m.angry > 0) --m.angry;
+    const bool targetable = a.in.playerTargetable && a.distSq < 100.0;
+    if (m.angry > 0 && targetable && a.in.difficulty > 0) {
+        a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+        swimTo(a, a.in.player[0], a.in.player[1] + 0.5, a.in.player[2], 0.3);
+        if (a.distSq < 3.0 && m.attackCooldown <= 0) {
+            m.attackCooldown = 20;
+            a.hurtPlayer(m.species->attack, 0.4f);
+            a.sound("entity.dolphin.attack", 1.0f, 1.0f);
+        }
+        return;
+    }
+    if (targetable && playerInWater(a)) {
+        a.lookAt(a.in.player[0], a.in.playerEyeY, a.in.player[2]);
+        if (a.distSq > 6.0) swimTo(a, a.in.player[0], a.in.player[1], a.in.player[2], 0.25);
+        if (m.age % 40 == 0) a.effectPlayer("dolphins_grace", 100, 0);
+        return;
+    }
+    swimAround(a, 0.3);
+    const int x = static_cast<int>(std::floor(m.x)), y = static_cast<int>(std::floor(m.y)), z = static_cast<int>(std::floor(m.z));
+    if (a.randomInt(300) == 0 && !wet(a.level, x, y + 2, z) && !mobBlocks(a.level.block(x, y + 2, z))) {
+        m.vy = 0.65;
+        a.sound("entity.dolphin.jump", 1.0f, 1.0f);
+    }
+}
+
 void swimmer(MobActs& a) {
     Mob& m = a.m;
     if (!m.inWater) {
@@ -120,6 +154,7 @@ void swimmer(MobActs& a) {
         return;
     }
     const std::string_view id = m.species->id;
+    if (id == "dolphin") return dolphin(a);
     if (m.hurtTime == 9 && (id == "squid" || id == "glow_squid")) a.mobs.emitAround(m, id == "squid" ? "squid_ink" : "glow_squid_ink", 20);
     swimAround(a, swimSpeed(id));
 }
