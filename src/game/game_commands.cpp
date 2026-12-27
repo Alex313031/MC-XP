@@ -994,6 +994,8 @@ void CommandRunner::spawnpoint(bool world) {
     if (!world && find("targets") != nullptr && !picksPlayer(arg("targets"))) return;
     s.spawn_ = {at.x + 0.5, at.y, at.z + 0.5};
     s.spawnDimension_ = s.dimension_;
+    s.spawnSet_ = true;
+    s.personalSpawn_ = !world;
     const std::string rotation = arg("rotation");
     const std::string angle = rotation.empty() ? "0.0" : rotation.substr(0, rotation.find(' '));
     if (world) return say(tr("commands.setworldspawn.success", {std::to_string(static_cast<int>(at.x)), std::to_string(static_cast<int>(at.y)), std::to_string(static_cast<int>(at.z)), angle}));

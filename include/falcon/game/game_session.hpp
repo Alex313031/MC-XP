@@ -1643,6 +1643,8 @@ private:
     std::vector<ScheduledFunction> scheduled_;  // /schedule, saved
     std::vector<std::string> tickFunctionIds_;  // #minecraft:tick
     bool loadFunctionsRan_ = false;
+    bool spawnSet_ = false;       // spawn_ was chosen (a bed, /spawnpoint, /setworldspawn): kept with the world
+    bool personalSpawn_ = false;  // ... and it is the player's own, not the world's
     std::set<std::string> recipesUnlocked_;      // /recipe give|take: the recipes the book was told about (see the comment on /recipe)
     int spectateId_ = -1;                        // /spectate: the mob the camera follows, -1 for nobody
     bool tickFrozen_ = false;                    // /tick freeze: the world's ticks stand still (the world is drawn, nothing moves)
