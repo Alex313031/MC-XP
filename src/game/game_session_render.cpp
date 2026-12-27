@@ -683,6 +683,12 @@ void GameSession::renderHud(GuiGraphics& g, int guiWidth, int guiHeight, bool ch
     drawFireOverlay(g, guiWidth, guiHeight);
     drawPortalOverlay(g, guiWidth, guiHeight);
     drawSpyglassOverlay(g, guiWidth, guiHeight);
+    // Gui.extractCameraOverlays: the frost creeps in from the edges as the cold of powder snow builds (Entity.getPercentFrozen).
+    if (player_.freezeTime > 0 && resources_.readBytes(TextureManager::locationOf("misc/powder_snow_outline.png"))) {
+        const Texture2D& frost = g.textures().get("misc/powder_snow_outline.png");
+        const auto alpha = static_cast<std::uint32_t>(std::min(1.0f, static_cast<float>(player_.freezeTime) / 140.0f) * 255.0f);
+        g.blit(frost, 0, 0, 0.0f, 0.0f, guiWidth, guiHeight, frost.width(), frost.height(), frost.width(), frost.height(), (alpha << 24) | 0xFFFFFFu);
+    }
     drawBossBars(g, guiWidth, guiHeight);
 
     // F1 hides the crosshair and the hotbar (the debug screen stays, which is what people take screenshots with).
