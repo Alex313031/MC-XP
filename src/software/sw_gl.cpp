@@ -749,6 +749,7 @@ void APIENTRY Uniform1i_(GLint at, GLint v) {
     if (UniformValue* u = uniform(at)) u->i = v, u->f[0] = static_cast<float>(v);
 }
 void APIENTRY Uniform2i_(GLint at, GLint x, GLint y) { setFloats(at, static_cast<float>(x), static_cast<float>(y)); }
+void APIENTRY Uniform3i_(GLint at, GLint x, GLint y, GLint z) { setFloats(at, static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)); }
 void APIENTRY Uniform1f_(GLint at, GLfloat x) { setFloats(at, x); }
 void APIENTRY Uniform2f_(GLint at, GLfloat x, GLfloat y) { setFloats(at, x, y); }
 void APIENTRY Uniform3f_(GLint at, GLfloat x, GLfloat y, GLfloat z) { setFloats(at, x, y, z); }
