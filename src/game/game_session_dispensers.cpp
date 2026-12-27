@@ -61,6 +61,16 @@ void GameSession::dispenseFrom(int x, int y, int z) {
     if (dropper) {  // DropperBlock.dispenseFrom: a container in front takes one item instead of it being thrown, and a full one keeps it back
         const std::string_view facing = registry_->get(blockHere, "facing");
         const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dy = facing == "up" ? 1 : facing == "down" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        // ComposterBlock.InputContainer: a composter takes from above only; from any other side the dropper keeps the item.
+        if (registry_->type(renderer_.level().block(x + dx, y + dy, z + dz)).name == "composter") {
+            ItemStack& stack = storage->items.item(slot);
+            if (dy == -1 && compostInto(x + dx, y + dy, z + dz, stack.type().name)) {
+                stack.shrink(1);
+                if (stack.isEmpty()) stack = ItemStack();
+                if (redstone_) redstone_->blockChanged(x, y, z);
+            }
+            return;
+        }
         const auto targets = hopperContainers(x + dx, y + dy, z + dz);
         if (!targets.empty()) {
             storage = storages_.find({x, y, z});  // (the targets may have added storages: the pointer is asked for again)
