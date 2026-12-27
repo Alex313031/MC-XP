@@ -3,6 +3,7 @@
 #include "game_session_internal.hpp"
 
 #include "falcon/world/block_render.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/world/recipes.hpp"
 #include "falcon/util/log.hpp"
 
@@ -137,8 +138,13 @@ void GameSession::storageBlockReplaced(Block old, Block now, int x, int y, int z
             any = any || !held.back().isEmpty();
         }
         const Item box = itemRegistry().itemOfBlock(registry_->state(old).block);
-        if (any && box != Item::Air) brokenShulkers_.push_back({{x, y, z}, box, std::move(held)});
+        if (any && box != Item::Air) brokenShulkers_.push_back({{x, y, z}, box, std::move(held), {}});
         return;
+    }
+    // DecoratedPotBlock's loot table, copy_components: a pot taken whole keeps its four sides.
+    if (kind == StorageKind::DecoratedPot && !storage->sherds.empty()) {
+        const Item pot = itemRegistry().itemOfBlock(registry_->state(old).block);
+        if (pot != Item::Air) brokenShulkers_.push_back({{x, y, z}, pot, {}, storage->sherds});
     }
     for (int i = 0; i < storage->items.size(); ++i) {
         ItemStack stack = storage->items.item(i);
@@ -158,11 +164,15 @@ void GameSession::packBrokenShulkers() {
         const auto [x, y, z] = broken.at;
         ItemEntity* dropped = nullptr;
         for (ItemEntity& e : itemEntities_.items()) {
-            if (e.stack.item == broken.box && e.stack.contents.empty() && e.age <= 1 && std::abs(e.x - (x + 0.5)) < 1.0 && std::abs(e.y - (y + 0.5)) < 1.0 &&
-                std::abs(e.z - (z + 0.5)) < 1.0) {
+            if (e.stack.item == broken.box && e.stack.contents.empty() && e.stack.components.empty() && e.age <= 1 && std::abs(e.x - (x + 0.5)) < 1.0 &&
+                std::abs(e.y - (y + 0.5)) < 1.0 && std::abs(e.z - (z + 0.5)) < 1.0) {
                 dropped = &e;
                 break;
             }
+        }
+        if (!broken.sherds.empty()) {  // (a pot that shattered or was broken in creative dropped none, and none is made)
+            if (dropped != nullptr) dropped->stack.components = withComponent({}, "pot_decorations", broken.sherds);
+            continue;
         }
         if (dropped == nullptr) dropped = &itemEntities_.spawn(ItemStack(broken.box, 1), x + 0.5, y + 0.5, z + 0.5, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
         dropped->stack.contents = std::move(broken.contents);

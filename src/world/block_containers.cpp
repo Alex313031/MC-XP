@@ -126,7 +126,8 @@ NbtTag BlockStorages::toNbt() const {
             !(storage->kind == StorageKind::Lectern && storage->lectern.page > 0) &&
             !(storage->kind == StorageKind::Crafter && storage->crafter.disabled != 0) &&
             !(storage->kind == StorageKind::Spawner && !storage->spawner.mob.empty()) && storage->kind != StorageKind::Hopper &&
-            !(storage->kind == StorageKind::ChiseledBookshelf && storage->lastShelfSlot >= 0)) {  // (an empty hopper still pulls)
+            !(storage->kind == StorageKind::ChiseledBookshelf && storage->lastShelfSlot >= 0) &&  // (an empty hopper still pulls)
+            !(storage->kind == StorageKind::DecoratedPot && !storage->sherds.empty())) {
             continue;
         }
         NbtTag t = NbtTag::compound();
@@ -149,6 +150,7 @@ NbtTag BlockStorages::toNbt() const {
         }
         if (storage->kind == StorageKind::Lectern) t.put("page", integer(storage->lectern.page));
         if (storage->kind == StorageKind::ChiseledBookshelf) t.put("lastSlot", integer(storage->lastShelfSlot));
+        if (storage->kind == StorageKind::DecoratedPot && !storage->sherds.empty()) t.put("sherds", NbtTag::ofString(storage->sherds));
         if (storage->kind == StorageKind::Campfire) {
             for (int i = 0; i < 4; ++i) {
                 t.put("cook" + std::to_string(i), integer(storage->campfire.progress[i])).put("cookTotal" + std::to_string(i), integer(storage->campfire.total[i]));
@@ -207,6 +209,7 @@ void BlockStorages::fromNbt(const NbtTag& list) {
         }
         if (kind == StorageKind::Lectern) storage.lectern.page = std::max(0, static_cast<int>(t.getInt("page")));
         if (kind == StorageKind::ChiseledBookshelf) storage.lastShelfSlot = static_cast<int>(t.getInt("lastSlot", -1));
+        if (kind == StorageKind::DecoratedPot) storage.sherds = t.getString("sherds");
         if (kind == StorageKind::Campfire) {
             for (int i = 0; i < 4; ++i) {
                 storage.campfire.progress[i] = static_cast<int>(t.getInt("cook" + std::to_string(i)));

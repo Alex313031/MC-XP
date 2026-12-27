@@ -1701,11 +1701,13 @@ private:
     std::map<std::array<int, 3>, int> hopperCooldowns_;     // ticks until each hopper may move an item again
     SimpleContainer enderChest_{27};                        // the player's own ender chest (the same behind every ender chest block)
     std::unique_ptr<CompoundContainer> openCompound_;       // the two halves of the double chest that is open
-    // Shulker boxes broken since the last tick, with what was in them: their drop takes it with it (ShulkerBoxBlock).
+    // Shulker boxes broken since the last tick, with what was in them: their drop takes it with it (ShulkerBoxBlock). A decorated pot with
+    // sherds is the same, with the sherds in `sherds` and nothing in `contents`.
     struct BrokenShulker {
         std::array<int, 3> at;
         Item box;
         std::vector<ItemStack> contents;
+        std::string sherds;
     };
     std::vector<BrokenShulker> brokenShulkers_;
     void packBrokenShulkers();

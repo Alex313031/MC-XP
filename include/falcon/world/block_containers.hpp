@@ -120,6 +120,7 @@ struct BlockStorage {
     SpawnerState spawner;
     CampfireState campfire;
     int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
+    std::string sherds;      // DecoratedPotBlockEntity's PotDecorations, as the item's pot_decorations component writes them
 };
 
 // Every such block that has been used or filled, by position. Saved with the world.

@@ -5,6 +5,7 @@
 #include "falcon/game/effect_rules.hpp"
 #include "falcon/world/block_outlines.hpp"
 #include "falcon/world/block_stacking.hpp"
+#include "falcon/world/components.hpp"
 #include "falcon/game/creative_tabs.hpp"
 #include "falcon/game/item_names.hpp"
 #include "falcon/game/item_render.hpp"
@@ -1302,6 +1303,12 @@ void GameSession::interact(double dt, bool active) {
             if (!remote_ && !placing.contents.empty() && registry_->type(placed).name.ends_with("shulker_box")) {
                 BlockStorage& box = storages_.ensure({place[0], place[1], place[2]}, StorageKind::Shulker);
                 for (int i = 0; i < box.items.size() && i < static_cast<int>(placing.contents.size()); ++i) box.items.item(i) = placing.contents[static_cast<std::size_t>(i)];
+            }
+            // (DecoratedPotBlockEntity.applyImplicitComponents: a pot put down has the sherds its item carried)
+            if (!remote_ && registry_->type(placed).name == "decorated_pot") {
+                if (const std::string_view sherds = componentValue(placing.components, "pot_decorations"); !sherds.empty()) {
+                    storages_.ensure({place[0], place[1], place[2]}, StorageKind::DecoratedPot).sherds = std::string(sherds);
+                }
             }
             if (!creative() && !remote_) {
                 placing.shrink(1);
