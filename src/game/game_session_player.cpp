@@ -892,7 +892,23 @@ void GameSession::respawn() {
     invulnerableTime_ = hurtTime_ = regenTimer_ = 0;
     lastHurt_ = 0.0f;
     lastHealthShown_ = displayHealth_ = static_cast<int>(vitals_.maxHealth);
-    player_.setPosition(spawn_[0], spawn_[1], spawn_[2]);
+    std::array<double, 3> at = spawn_;
+    // PlayerSpawnFinder: at the world's spawn (not one's own) a player lands somewhere within respawn_radius of it, on open ground.
+    const int radius = std::atoi(gameRuleValue("respawn_radius").c_str());
+    if (!personalSpawn_ && info_.gameType != 2 && radius > 0 && dimension_ == 0) {
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            const int x = static_cast<int>(std::floor(spawn_[0])) + static_cast<int>(randomFloat() * static_cast<float>(2 * radius + 1)) - radius;
+            const int z = static_cast<int>(std::floor(spawn_[2])) + static_cast<int>(randomFloat() * static_cast<float>(2 * radius + 1)) - radius;
+            if (!renderer_.level().isLoaded(x, z)) continue;
+            int y = std::min(kMaxY - 3, static_cast<int>(spawn_[1]) + 32);
+            while (y > kMinY && registry_->isAir(renderer_.level().block(x, y, z))) --y;
+            const StateInfo& ground = registry_->state(renderer_.level().block(x, y, z));
+            if (!ground.has(kStateFullCollision) || !registry_->isAir(renderer_.level().block(x, y + 2, z))) continue;
+            at = {x + 0.5, static_cast<double>(y + 1), z + 0.5};
+            break;
+        }
+    }
+    player_.setPosition(at[0], at[1], at[2]);
     player_.vx = player_.vy = player_.vz = 0.0;
     player_.fallDistance = 0.0;
     player_.lastFallDamage = 0;
