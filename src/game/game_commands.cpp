@@ -33,7 +33,10 @@ namespace falcon {
 namespace {
 
 // The name a biome is shown by ("Plains"): the game's own key for it, from the id with or without its namespace.
-std::string biomeNameKey(const std::string& id) { return "biome." + (id.rfind("minecraft:", 0) == 0 ? id : "minecraft:" + id); }
+std::string biomeNameKey(const std::string& id) {
+    const std::size_t colon = id.find(':');
+    return "biome." + (colon == std::string::npos ? "minecraft." + id : id.substr(0, colon) + "." + id.substr(colon + 1));
+}
 
 // The ids in one registry of the game's own data (registries.json: mob effects, particles, sound events, attributes ...), fully qualified and sorted.
 // Empty when that registry is not in the file (the biomes, enchantments and dimensions are not: their data is a folder each).
