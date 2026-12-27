@@ -109,6 +109,7 @@ void GameSession::tickPlayer(double seconds, bool steering) {
             ++sleepTicks_;
             if (!sleepSpawnSet_ && sleepTicks_ >= 20) {
                 spawn_ = sleepBed_;
+                spawnDimension_ = 0;
                 // SleepStatus: more than 100 % of the players can never be in bed, so the night is not skipped.
                 if (std::atoi(gameRuleValue("players_sleeping_percentage").c_str()) <= 100) setDayTime((dayTime() / 24000 + 1) * 24000);
                 sleepSpawnSet_ = true;
@@ -891,7 +892,7 @@ void GameSession::respawn() {
     player_.fallDistance = 0.0;
     player_.lastFallDamage = 0;
     stepClock_ = StepClock();
-    if (dimension_ != 0) travelTo(0, spawn_[0], spawn_[1], spawn_[2], false);  // (home: the Overworld)
+    if (dimension_ != spawnDimension_) travelTo(spawnDimension_, spawn_[0], spawn_[1], spawn_[2], false);
 }
 
 // With the eyes under water a player who can drown loses a point of air a tick; at -20 the air is reset to 0 and the player takes 2 damage (through armor), and again

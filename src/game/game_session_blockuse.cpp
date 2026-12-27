@@ -2,8 +2,11 @@
 
 #include "falcon/game/game_session.hpp"
 
+#include "falcon/world/block_physics.hpp"
+
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 namespace falcon {
@@ -30,6 +33,32 @@ bool GameSession::placeOnWater(ItemStack& stack, const std::array<double, 3>& ey
         return true;
     }
     return false;
+}
+
+// RespawnAnchorBlock.useItemOn / useWithoutItem: glowstone charges it; a charged one holds the respawn point in the Nether and blows
+// up anywhere else.
+bool GameSession::useRespawnAnchor(ItemStack& stack, const BlockHit& hit) {
+    const Block anchor = renderer_.level().block(hit.x, hit.y, hit.z);
+    if (registry_->type(anchor).name != "respawn_anchor") return false;
+    const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
+    const int charges = std::atoi(std::string(registry_->get(anchor, "charges")).c_str());
+    if (!stack.isEmpty() && stack.type().name == "glowstone" && charges < 4) {
+        setBlock(hit.x, hit.y, hit.z, registry_->with(anchor, "charges", std::to_string(charges + 1)));
+        useUpOne(stack);
+        playWorldSound("block.respawn_anchor.charge", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        return true;
+    }
+    if (charges == 0) return false;
+    if (dimension_ != 1) {
+        setBlock(hit.x, hit.y, hit.z, Block::Air);
+        if (physics_) physics_->explode(where[0], where[1], where[2], 5.0f, true);
+        return true;
+    }
+    spawn_ = {hit.x + 0.5, hit.y + 1.0, hit.z + 0.5};
+    spawnDimension_ = 1;
+    playWorldSound("block.respawn_anchor.set_spawn", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    addChatMessage(services_.language.get("block.minecraft.set_spawn"));
+    return true;
 }
 
 }  // namespace falcon

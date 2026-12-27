@@ -520,6 +520,7 @@ private:
     void dripThrough(Block block, int x, int y, int z);
     // What a click with an item does to a block (game_session_interact.cpp).
     bool useItemOnBlock(ItemStack& stack, const BlockHit& hit);
+    bool useRespawnAnchor(ItemStack& stack, const BlockHit& hit);
     bool placeOnWater(ItemStack& stack, const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand);  // lily pads, frogspawn
     [[nodiscard]] Block sameShape(Block from, Block to) const;
     void useUpOne(ItemStack& stack);
@@ -1517,6 +1518,7 @@ private:
     WaterFogTable waterFogs_;       // each biome's water fog colour and reach
     double partialTick_ = 0.0;      // how far the frame is into the next tick (0..1), for the interpolated camera
     std::array<double, 3> spawn_{};
+    int spawnDimension_ = 0;  // where that point is: the Nether once a respawn anchor has set it
     // A bed: the player lies still, the screen fades black, the clock skips to morning and then the
     // player stands up (ServerPlayer.startSleepInBed, without the multiplayer wake rules).
     bool sleeping_ = false;
