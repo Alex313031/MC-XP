@@ -109,6 +109,10 @@ public:
     // is drawn with: a glow item frame draws what it holds at full brightness (ItemFrameRenderer's 0xF000F0).
     void renderItemFrame(const Matrix4f& viewProj, const std::array<double, 3>& cam, bool glow, const std::array<double, 3>& position, float yaw, const Texture2D* icon, int rotation,
                          const std::array<float, 3>& light, const std::array<float, 3>* itemLight = nullptr);
+    // Food cooking on a campfire (CampfireRenderer): the item's picture lying flat, 0.375 square, in one of the four corners of the block at
+    // `cell`. `facing` is the campfire's own (0 south, 1 west, 2 north, 3 east) and `slot` which of its four places it is.
+    void renderCampfireItem(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<int, 3>& cell, int facing, int slot, const Texture2D& icon,
+                            const std::array<float, 3>& light);
     // A painting: the picture ("kebab": textures/painting/kebab.png) on a square of widthBlocks x heightBlocks, its middle at `position`, facing `yaw` (0 is south).
     void renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position, float yaw,
                         const std::array<float, 3>& light);

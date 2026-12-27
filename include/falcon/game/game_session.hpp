@@ -1152,6 +1152,7 @@ private:
     // A picture that loses its wall, or a block that is put into what it covers, falls down (HangingEntity.tick: !survives()).
     void tickLocalHangings();
     void renderLocalHangings(const std::array<double, 3>& camPos);
+    void renderCampfireFood(const std::array<double, 3>& camPos);  // (game_session_hanging.cpp, with the other pictures of items)
     [[nodiscard]] std::vector<SavedHanging> savedHangings() const;
     void loadHangings(const std::vector<SavedHanging>& hangings);
     // The game's painting variants (data/minecraft/painting_variant), read once; empty when the game's files are missing.

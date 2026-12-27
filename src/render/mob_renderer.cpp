@@ -873,6 +873,40 @@ void MobRenderer::renderItemFrame(const Matrix4f& viewProj, const std::array<dou
 
 // A painting: the picture on a flat square of the painting's size, with the back picture on the other side. `position` is the middle of it (where the entity is), `yaw` the way it
 // faces (0 faces south, a quarter turn at a time as the game turns paintings). Nothing is drawn for a picture the game's files do not have.
+void MobRenderer::renderCampfireItem(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<int, 3>& cell, int facing, int slot, const Texture2D& icon,
+                                     const std::array<float, 3>& light) {
+    // CampfireRenderer: at 0.44921875 up the block, turned to Direction.from2DDataValue(slot + facing), laid down, then 5/16 towards one corner.
+    const double yaw = static_cast<double>((slot + facing) % 4) * 90.0 * static_cast<double>(kDegrees);
+    const double c = std::cos(yaw), s = std::sin(yaw);
+    const double corner[4][2] = {{0.1875, 0.1875}, {-0.1875, 0.1875}, {-0.1875, -0.1875}, {0.1875, -0.1875}};
+    const float us[4] = {1.0f, 0.0f, 0.0f, 1.0f}, vs[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    Vertex v[4];
+    for (std::size_t i = 0; i < 4; ++i) {
+        const double lx = corner[i][0] - 0.3125, lz = corner[i][1] - 0.3125;
+        v[i] = {static_cast<float>(cell[0] + 0.5 + lx * c - lz * s - cam[0]), static_cast<float>(cell[1] + 0.44921875 - cam[1]),
+                static_cast<float>(cell[2] + 0.5 + lx * s + lz * c - cam[2]), us[i], vs[i], 1.0f};
+    }
+    const std::vector<Vertex> list = {v[0], v[1], v[2], v[0], v[2], v[3]};
+    gl::Enable(gl::DEPTH_TEST);
+    gl::Disable(gl::CULL_FACE);
+    gl::Disable(gl::BLEND);
+    shader_.use();
+    gl::UniformMatrix4fv(uProj_, 1, 0, viewProj.m.data());
+    gl::Uniform3f(uLight_, light[0], light[1], light[2]);
+    gl::Uniform1i(uSkin_, 0);
+    gl::Uniform3f(uTint_, 1.0f, 1.0f, 1.0f);
+    gl::Uniform1f(uHurt_, 0.0f);
+    if (uFogColor_ >= 0) gl::Uniform3f(uFogColor_, 0.0f, 0.0f, 0.0f);
+    if (uFogRange_ >= 0) gl::Uniform2f(uFogRange_, 1.0e9f, 1.0e9f);
+    if (uEnvFog_ >= 0) gl::Uniform2f(uEnvFog_, 1.0e9f, 1.0e9f);
+    gl::BindVertexArray(vao_);
+    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    icon.bind(0);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(list.size() * sizeof(Vertex)), list.data(), gl::STREAM_DRAW);
+    gl::DrawArrays(gl::TRIANGLES, 0, static_cast<gl::GLsizei>(list.size()));
+    gl::BindVertexArray(0);
+}
+
 void MobRenderer::renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position,
                                  float yaw, const std::array<float, 3>& light) {
     const auto textureOf = [&](const std::string& file) -> Texture2D* {

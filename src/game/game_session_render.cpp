@@ -355,6 +355,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         renderLocalBoats(camPos);
         renderLocalMinecarts(camPos);
         renderLocalHangings(camPos);
+        renderCampfireFood(camPos);
         renderLecternBooks(camPos);  // the book lying open on each lectern of this world, drawn the way LecternRenderer does
 
         renderFishingRod(cam);
