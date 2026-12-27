@@ -1914,6 +1914,8 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
     const Block atBody = level.block(fl(m.x), fl(m.y + static_cast<double>(m.height) * 0.5), fl(m.z));
     m.inWater = registry.state(atFeet).has(kStateWater);
     m.inLava = registry.state(atFeet).has(kStateLava) || registry.state(atBody).has(kStateLava);
+    // Entity.isInWaterOrRain: rain puts a fire out, keeps the sun off the undead and hurts what water hurts.
+    const bool rained = in.rainsAt && in.rainsAt(fl(m.x), fl(m.y + static_cast<double>(m.height)), fl(m.z));
 
     if (!m.dead()) {
         // Sheep: a shorn one grows its wool back after a while, and eats the grass it stands on to do it (EatBlockGoal and Sheep.eat's turning the grass
@@ -2001,18 +2003,18 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
         }
         if (m.burn > 0) {
             --m.burn;
-            if (m.inWater) m.burn = 0;
+            if (m.inWater || rained) m.burn = 0;
             if (m.burn % 20 == 0 && !fireImmune) {
                 m.invulnerable = 0;
                 hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             }
         }
-        if ((sp.traits & kMobBurnsInDaylight) != 0 && in.daylightBurns && isDay(in.dayTime) && !m.inWater && host_.light) {
+        if ((sp.traits & kMobBurnsInDaylight) != 0 && in.daylightBurns && isDay(in.dayTime) && !m.inWater && !rained && host_.light) {
             int sky = 0, block = 0;
             host_.light(fl(m.x), fl(m.y + static_cast<double>(m.height) - 0.1), fl(m.z), sky, block);
             if (sky >= 15) m.burn = std::max(m.burn, 160);  // (sunlight on its head: Zombie.isSunBurnTick)
         }
-        if ((sp.traits & kMobHurtByWater) != 0 && m.inWater && m.age % 10 == 0) {
+        if ((sp.traits & kMobHurtByWater) != 0 && (m.inWater || rained) && m.age % 10 == 0) {
             hurt(m.id, 1.0f, m.x, m.z, 0.0f, false, /*bypassArmor=*/true);
             if ((sp.traits & kMobTeleports) != 0) {
                 MobBrain brain(*this, m, in);

@@ -381,6 +381,7 @@ void GameSession::tickMobs() {
     }
     in.spawns = spawnTables_.get();
     in.biomeAt = [this](int x, int y, int z, std::string& name) { return modWorld().biomeAt(x, y, z, name); };
+    in.rainsAt = [this](int x, int y, int z) { return rainsAt(x, y, z); };
     in.foods = animalFoods_.get();  // what an animal eats (Animal.isFood, from the game's item tags)
     in.enchantments = loadedEnchantments();  // (the offers that come enchanted are all of a level past the first: no data is read here)
     in.isChunkVisible = [this](int cx, int cz) { return renderer_.isChunkVisible(cx, cz); };

@@ -334,6 +334,7 @@ struct MobTick {
     std::function<bool(int chunkX, int chunkZ)> isChunkRendered;
     const SpawnTables* spawns = nullptr;  // the biomes' spawn lists; null: a short list of the common ones
     std::function<bool(int x, int y, int z, std::string& name)> biomeAt;  // Level.getBiome
+    std::function<bool(int x, int y, int z)> rainsAt;  // Level.isRainingAt
 };
 
 class Mobs {
