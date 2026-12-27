@@ -58,6 +58,16 @@ void GameSession::dispenseFrom(int x, int y, int z) {
     }
     const int face = dispenseFaceOf(registry_->get(blockHere, "facing"));
     if (face < 0) return;  // (a state with no facing at all: not a dispenser this tick could fire)
+    if (dropper) {  // DropperBlock.dispenseFrom: a container in front takes one item instead of it being thrown, and a full one keeps it back
+        const std::string_view facing = registry_->get(blockHere, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dy = facing == "up" ? 1 : facing == "down" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        const auto targets = hopperContainers(x + dx, y + dy, z + dz);
+        if (!targets.empty()) {
+            storage = storages_.find({x, y, z});  // (the targets may have added storages: the pointer is asked for again)
+            if (storage != nullptr && insertOneItem(storage->items.item(slot), targets, facing == "down") && redstone_) redstone_->blockChanged(x, y, z);
+            return;
+        }
+    }
     const DispenseWorld world{
         *registry_,
         [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); },

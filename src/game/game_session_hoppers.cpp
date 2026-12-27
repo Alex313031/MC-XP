@@ -83,44 +83,48 @@ std::vector<std::pair<std::array<int, 3>, BlockStorage*>> GameSession::hopperCon
     return out;
 }
 
-// HopperBlockEntity.ejectItems: the first item of the hopper that the container the spout points at will take. A furnace takes what is to be
-// cooked from above and fuel from the side; a brewing stand its ingredient from above, bottles and blaze powder from the side.
+// HopperBlockEntity.addItem: one item of `stack` into the first of `targets` that will take it, from above or from the side. A furnace takes
+// what is to be cooked from above and fuel from the side; a brewing stand its ingredient from above, bottles and blaze powder from the side.
+bool GameSession::insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove) {
+    for (const auto& [pos, target] : targets) {
+        std::vector<int> slots;
+        if (isFurnaceKind(target->kind)) {
+            if (fromAbove) slots = {0};
+            else if (fuelBurnTicks(stack, target->kind) > 0) slots = {1};
+        } else if (target->kind == StorageKind::BrewingStand) {
+            const std::string& item = stack.type().name;
+            const auto recipes = currentRecipeManager();
+            if (fromAbove) {
+                if (recipes && recipes->isBrewingIngredient(stack.item)) slots = {3};
+            } else if (item == "blaze_powder") {
+                slots = {4};
+            } else if (item == "potion" || item == "splash_potion" || item == "lingering_potion" || item == "glass_bottle") {
+                for (int i = 0; i < 3; ++i) {  // (one bottle to a slot)
+                    if (target->items.item(i).isEmpty()) slots.push_back(i);
+                }
+            }
+        } else if (!(target->kind == StorageKind::Shulker && stack.type().name.ends_with("shulker_box"))) {
+            slots = everySlot(target->items);
+        }
+        const bool wasEmpty = std::all_of(slots.begin(), slots.end(), [&](int i) { return target->items.item(i).isEmpty(); });
+        if (!putOne(stack, target->items, slots)) continue;
+        // HopperBlockEntity.tryMoveInItem: an empty hopper that is fed waits its own eight ticks before it passes the item on.
+        if (target->kind == StorageKind::Hopper && wasEmpty) hopperCooldowns_[pos] = kHopperCooldown;
+        if (redstone_) redstone_->blockChanged(pos[0], pos[1], pos[2]);  // (a comparator reads the new fill)
+        return true;
+    }
+    return false;
+}
+
+// HopperBlockEntity.ejectItems: the first item of the hopper that the container the spout points at will take.
 bool GameSession::hopperPush(int x, int y, int z, BlockStorage& hopper) {
     const std::string_view facing = registry_->get(renderer_.level().block(x, y, z), "facing");
     const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dy = facing == "down" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
     const auto targets = hopperContainers(x + dx, y + dy, z + dz);
     if (targets.empty()) return false;
-    const bool fromAbove = facing == "down";
     for (int slot = 0; slot < hopper.items.size(); ++slot) {
         ItemStack& stack = hopper.items.item(slot);
-        if (stack.isEmpty()) continue;
-        for (const auto& [pos, target] : targets) {
-            std::vector<int> slots;
-            if (isFurnaceKind(target->kind)) {
-                if (fromAbove) slots = {0};
-                else if (fuelBurnTicks(stack, target->kind) > 0) slots = {1};
-            } else if (target->kind == StorageKind::BrewingStand) {
-                const std::string& item = stack.type().name;
-                const auto recipes = currentRecipeManager();
-                if (fromAbove) {
-                    if (recipes && recipes->isBrewingIngredient(stack.item)) slots = {3};
-                } else if (item == "blaze_powder") {
-                    slots = {4};
-                } else if (item == "potion" || item == "splash_potion" || item == "lingering_potion" || item == "glass_bottle") {
-                    for (int i = 0; i < 3; ++i) {  // (one bottle to a slot)
-                        if (target->items.item(i).isEmpty()) slots.push_back(i);
-                    }
-                }
-            } else if (!(target->kind == StorageKind::Shulker && stack.type().name.ends_with("shulker_box"))) {
-                slots = everySlot(target->items);
-            }
-            const bool wasEmpty = std::all_of(slots.begin(), slots.end(), [&](int i) { return target->items.item(i).isEmpty(); });
-            if (!putOne(stack, target->items, slots)) continue;
-            // HopperBlockEntity.tryMoveInItem: an empty hopper that is fed waits its own eight ticks before it passes the item on.
-            if (target->kind == StorageKind::Hopper && wasEmpty) hopperCooldowns_[pos] = kHopperCooldown;
-            if (redstone_) redstone_->blockChanged(pos[0], pos[1], pos[2]);  // (a comparator reads the new fill)
-            return true;
-        }
+        if (!stack.isEmpty() && insertOneItem(stack, targets, facing == "down")) return true;
     }
     return false;
 }

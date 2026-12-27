@@ -594,6 +594,7 @@ private:
     void tickContainers();
     // ---- hoppers (game_session_hoppers.cpp)
     void tickHoppers();
+    bool insertOneItem(ItemStack& stack, const std::vector<std::pair<std::array<int, 3>, BlockStorage*>>& targets, bool fromAbove);
     bool hopperPush(int x, int y, int z, BlockStorage& hopper);
     bool hopperPull(int x, int y, int z, BlockStorage& hopper);
     bool hopperCollect(int x, int y, int z, BlockStorage& hopper);
