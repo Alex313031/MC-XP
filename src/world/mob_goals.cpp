@@ -321,6 +321,11 @@ bool tickGoals(MobActs& a) {
     }
     // Endermite.aiStep: two minutes and it is gone.
     if (id == "endermite" && !m.persistent && m.age > 2400) a.mobs.hurt(m.id, 1000.0f, m.x, m.z, 0.0f, false, true);
+    // Panda.aiStep: a cub sneezes now and then, and once in a long while a slime ball comes of it.
+    if (id == "panda" && m.baby() && a.randomInt(6000) == 0) {
+        a.sound("entity.panda.sneeze", 1.0f, 1.0f);
+        if (a.randomInt(700) == 0) a.drop("slime_ball", 1);
+    }
     return false;
 }
 
