@@ -466,6 +466,7 @@ private:
     int pathBudget_ = 0;  // paths that may still be found this tick
     int kitDifficulty_ = 2;  // the difficulty a mob spawned between ticks is equipped at (the world's, once one has ticked; Normal until then)
     long long tickCount_ = 0;
+    std::array<double, 2> playerAt_{};  // where the player stood at the last tick (a blow from there is one struck by hand)
     bool chargedBlast_ = false;  // a charged creeper's explosion is running: the next creature it kills leaves its head
 };
 

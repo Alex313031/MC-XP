@@ -580,7 +580,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     m->health -= applied;
     const std::string_view kind = m->species->id;
     // Guardian.hurtServer: its spines answer a blow struck by hand (knockback is what tells one from an arrow or the world's own harm).
-    if (byPlayer && knockback > 0.0f && (kind == "guardian" || kind == "elder_guardian") && std::abs(fromX - m->x) < 4.0 && std::abs(fromZ - m->z) < 4.0 && host_.hurtPlayer) {
+    if (byPlayer && knockback > 0.0f && (kind == "guardian" || kind == "elder_guardian") && std::abs(fromX - playerAt_[0]) < 0.6 && std::abs(fromZ - playerAt_[1]) < 0.6 && host_.hurtPlayer) {
         host_.hurtPlayer(2.0f, m->x, m->z, 0.0f);
     }
     knockback *= kind == "ravager" ? 0.25f : kind == "zoglin" ? 0.4f : 1.0f;  // (KNOCKBACK_RESISTANCE)
@@ -2543,6 +2543,7 @@ void Mobs::tick(const MobTick& in) {
     if (kitDifficultyOverride() < 0) kitDifficulty_ = in.difficulty;  // (a mob spawned between ticks is equipped at the world's difficulty)
     ++tickCount_;
     pathBudget_ = 3;
+    playerAt_ = {in.player[0], in.player[2]};
     openTestPack(in);
     for (Mob& m : mobs_) {
         const int mcx = chunkOf(fl(m.x));
