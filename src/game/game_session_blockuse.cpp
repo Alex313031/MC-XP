@@ -85,8 +85,20 @@ void GameSession::explodeBed(int x, int y, int z) {
 // and loses a level for it.
 bool GameSession::washInCauldron(ItemStack& stack, const BlockHit& hit) {
     const Block at = renderer_.level().block(hit.x, hit.y, hit.z);
-    if (stack.isEmpty() || registry_->type(at).name != "water_cauldron") return false;
+    if (stack.isEmpty()) return false;
     const std::string& name = stack.type().name;
+    const std::string& kind = registry_->type(at).name;
+    // ... and a bottle of water poured in fills a level (CauldronInteraction, POTION), into an empty cauldron too.
+    if (name == "potion" && stack.potion.type == "water" && (kind == "cauldron" || kind == "water_cauldron")) {
+        const cauldron::Contents before = cauldron::contentsOf(*registry_, at);
+        if (before.level >= cauldron::kMaxLevel) return false;
+        setBlock(hit.x, hit.y, hit.z, cauldron::stateOf(*registry_, {cauldron::Fill::Water, before.level + 1}));
+        const std::array<double, 3> pour = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
+        playWorldSound("item.bottle.empty", SoundSource::Blocks, 1.0f, 1.0f, &pour);
+        if (const auto bottle = itemRegistry().find("glass_bottle"); bottle && !creative()) stack = ItemStack(*bottle, 1);
+        return true;
+    }
+    if (kind != "water_cauldron") return false;
     ItemStack washed = stack.copyWithCount(1);
     const char* event = nullptr;
     if (name.ends_with("_shulker_box")) {
@@ -132,11 +144,12 @@ bool GameSession::blockTakesFood(const ItemStack& stack) const {
     if (!target_ || player_.sneaking) return false;
     const std::string& block = registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name;
     const std::string& item = stack.type().name;
-    if (item == "potion") return stack.potion.type == "water" && target_->face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt");
+    if (item == "potion" && stack.potion.type == "water" && target_->face != kDown && (block == "dirt" || block == "coarse_dirt" || block == "rooted_dirt")) return true;
     if ((block == "campfire" || block == "soul_campfire") && stack.type().food.has_value()) {
         const auto recipes = currentRecipeManager();
         if (recipes && recipes->findCooking(CookingKind::Campfire, stack) != nullptr) return true;
     }
+    if (item == "potion" && stack.potion.type == "water" && (block == "cauldron" || block == "water_cauldron")) return true;
     if (block != "composter") return false;
     return item == "apple" || item == "beetroot" || item == "carrot" || item == "potato" || item == "baked_potato" || item == "bread" || item == "cookie" ||
            item == "pumpkin_pie" || item == "melon_slice" || item == "dried_kelp" || item == "sweet_berries" || item == "glow_berries";
