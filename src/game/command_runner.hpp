@@ -6,6 +6,7 @@
 #include "falcon/game/command_tree.hpp"
 #include "falcon/game/game_rules.hpp"
 #include "falcon/game/game_session.hpp"
+#include "falcon/game/selector.hpp"
 #include "falcon/util/text_util.hpp"
 #include "falcon/world/mob.hpp"
 
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -133,79 +135,60 @@ struct CommandRunner {
         return v != nullptr ? *v : fallback;
     }
 
-    // ---- selectors ----
-    struct Selector {
-        char kind = 'N';  // s p a r e n, or N for a name
-        std::string name;
-        std::map<std::string, std::string> options;
-        std::string error;
-    };
-    [[nodiscard]] Selector selector(const std::string& text) const {
-        Selector sel;
-        if (text.empty() || text[0] != '@') {
-            sel.name = text;
-            return sel;
-        }
-        sel.kind = text.size() > 1 ? text[1] : 's';
-        if (text.size() > 3 && text[2] == '[') {
-            const std::string inner = text.substr(3, text.size() - 4);
-            std::size_t start = 0;
-            int depth = 0;
-            for (std::size_t i = 0; i <= inner.size(); ++i) {
-                if (i < inner.size() && (inner[i] == '[' || inner[i] == '{')) ++depth;
-                if (i < inner.size() && (inner[i] == ']' || inner[i] == '}')) --depth;
-                if (i == inner.size() || (inner[i] == ',' && depth == 0)) {
-                    std::string pair = inner.substr(start, i - start);
-                    start = i + 1;
-                    while (!pair.empty() && pair.front() == ' ') pair.erase(0, 1);
-                    while (!pair.empty() && pair.back() == ' ') pair.pop_back();
-                    if (pair.empty()) continue;
-                    const std::size_t eq = pair.find('=');
-                    if (eq == std::string::npos) {
-                        sel.error = "Expected value for option '" + pair + "'";
-                        continue;
-                    }
-                    sel.options[pair.substr(0, eq)] = pair.substr(eq + 1);
-                }
-            }
-        }
-        return sel;
+    // ---- selectors ---- (game/selector.hpp reads and tests them)
+    [[nodiscard]] static Selector selector(const std::string& text) { return parseSelector(text); }
+    [[nodiscard]] bool selectorOk(const Selector& sel) {
+        if (sel.failed()) fail(tr(sel.errorKey, {sel.errorArg}));
+        return !sel.failed();
     }
-    // type=... accepts a name or a !name; true if the kind of entity passes.
-    [[nodiscard]] static bool typePasses(const Selector& sel, const std::string& type) {
-        const auto it = sel.options.find("type");
-        if (it == sel.options.end()) return true;
-        std::string wanted = it->second;
-        bool negate = false;
-        if (!wanted.empty() && wanted[0] == '!') {
-            negate = true;
-            wanted.erase(0, 1);
-        }
-        return (stripNamespace(wanted) == type) != negate;
+    [[nodiscard]] bool inTypeTag(const std::string& tag, const std::string& type, int depth = 0) const;  // type=#tag
+    [[nodiscard]] SelectorSubject subject(const std::string& type, double x, double y, double z) const {
+        SelectorSubject out;
+        out.type = type;
+        out.x = x;
+        out.y = y;
+        out.z = z;
+        return out;
     }
-    // distance=..5, 5.., 2..5, 3: of the place the command runs from (the player's feet, or where /execute positioned it); true if the point passes.
-    [[nodiscard]] bool distancePasses(const Selector& sel, double x, double y, double z) const {
-        const auto it = sel.options.find("distance");
-        if (it == sel.options.end()) return true;
-        const double d = std::sqrt((x - origin.x) * (x - origin.x) + (y - origin.y) * (y - origin.y) + (z - origin.z) * (z - origin.z));
-        const std::string& r = it->second;
-        const std::size_t dots = r.find("..");
-        if (dots == std::string::npos) return std::fabs(d - std::atof(r.c_str())) < 0.5;
-        const std::string lo = r.substr(0, dots), hi = r.substr(dots + 2);
-        return (lo.empty() || d >= std::atof(lo.c_str())) && (hi.empty() || d <= std::atof(hi.c_str()));
+    [[nodiscard]] SelectorSubject playerSubject() const {
+        SelectorSubject out = subject("player", s.player_.x, s.player_.y, s.player_.z);
+        out.player = true;
+        out.name = s.services_.playerName;
+        out.yaw = s.player_.yaw;
+        out.pitch = s.player_.pitch;
+        out.tags = &s.tags_;
+        static const char* const kModes[] = {"survival", "creative", "adventure", "spectator"};
+        out.gameMode = kModes[std::clamp(s.info_.gameType, 0, 3)];
+        out.level = s.vitals_.level;
+        out.score = scoreOf(s.services_.playerName);
+        return out;
     }
-    [[nodiscard]] bool selectorOptionsKnown(const Selector& sel) {
-        for (const auto& [key, value] : sel.options) {
-            if (key != "type" && key != "distance" && key != "limit") {
-                fail("Falcon does not know the selector option '" + key + "' yet");
-                return false;
-            }
-        }
-        if (!sel.error.empty()) {
-            fail(sel.error);
-            return false;
-        }
-        return true;
+    [[nodiscard]] SelectorSubject mobSubject(const Mob& m) const {
+        SelectorSubject out = subject(m.species->id, m.x, m.y, m.z);
+        out.name = m.customName.empty() ? tr("entity.minecraft." + std::string(m.species->id)) : m.customName;
+        out.width = static_cast<double>(m.width);
+        out.height = static_cast<double>(m.height);
+        out.yaw = m.yaw;
+        out.pitch = m.headPitch;
+        out.score = scoreOf(mobHolder(m));
+        return out;
+    }
+    // The name a mob's scores are kept under.
+    [[nodiscard]] std::string mobHolder(const Mob& m) const {
+        return (m.customName.empty() ? tr("entity.minecraft." + std::string(m.species->id)) : m.customName) + " #" + std::to_string(m.id);
+    }
+    [[nodiscard]] std::function<std::optional<int>(const std::string&)> scoreOf(const std::string& holder) const {
+        return [this, holder](const std::string& objective) -> std::optional<int> {
+            const auto found = s.objectives_.find(objective);
+            if (found == s.objectives_.end()) return std::nullopt;
+            const auto score = found->second.scores.find(holder);
+            if (score == found->second.scores.end()) return std::nullopt;
+            return score->second;
+        };
+    }
+    [[nodiscard]] bool passes(const Selector& sel, const SelectorSubject& who) const {
+        const SelectorPoint from = selectorOrigin(sel, {origin.x, origin.y, origin.z});
+        return selectorMatches(sel, who, from, [this](const std::string& tag, const std::string& type) { return inTypeTag(tag, type); });
     }
 
     // ---- who a command acts on ----
@@ -220,55 +203,53 @@ struct CommandRunner {
     [[nodiscard]] std::vector<Target> targets(const std::string& text, bool report = true) {
         std::vector<Target> out;
         const Selector sel = selector(text);
-        if (!selectorOptionsKnown(sel)) return out;
-        const std::vector<Mob>* mobs = s.mobSim_ != nullptr ? &s.mobSim_->mobs() : nullptr;
+        if (!selectorOk(sel)) return out;
         const auto playerTarget = [&] { return Target{true, 0, s.player_.x, s.player_.y, s.player_.z, s.player_.yaw, s.player_.pitch, s.services_.playerName}; };
         const auto mobTarget = [&](const Mob& m) {
-            return Target{false, m.id, m.x, m.y, m.z, m.yaw, m.headPitch, tr("entity.minecraft." + std::string(m.species->id))};
+            return Target{false, m.id, m.x, m.y, m.z, m.yaw, m.headPitch, m.customName.empty() ? tr("entity.minecraft." + std::string(m.species->id)) : m.customName};
         };
-        if (sel.kind == 'N') {  // a name: the player's, or nothing (mobs have no names here)
+        if (sel.kind == 'N') {  // a name: the player's, or nothing
             if (lowerCase(sel.name) == lowerCase(s.services_.playerName)) out.push_back(playerTarget());
             else if (report) fail(tr("argument.entity.notfound.player"));
             return out;
         }
         if (sel.kind == 's') {  // this command's own executor (what /execute as left)
             if (selfIsPlayer) {
-                if (typePasses(sel, "player") && distancePasses(sel, s.player_.x, s.player_.y, s.player_.z)) out.push_back(playerTarget());
+                if (passes(sel, playerSubject())) out.push_back(playerTarget());
             } else if (const Mob* m = s.mobSim_ != nullptr ? s.mobSim_->find(selfMob) : nullptr; m != nullptr && !m->dead()) {
-                if (typePasses(sel, m->species->id) && distancePasses(sel, m->x, m->y, m->z)) out.push_back(mobTarget(*m));
+                if (passes(sel, mobSubject(*m))) out.push_back(mobTarget(*m));
             }
             if (out.empty() && report) fail(tr("argument.entity.notfound.entity"));
             return out;
         }
         const bool wantsMobs = sel.kind == 'e' || sel.kind == 'n';
-        // A mob of the world (not the player), with the selector's own filters.
-        const auto collectMobs = [&] {
-            if (mobs == nullptr) return;
-            for (const Mob& m : *mobs) {
-                if (m.dead() || !typePasses(sel, m.species->id) || !distancePasses(sel, m.x, m.y, m.z)) continue;
-                out.push_back(mobTarget(m));
-            }
-        };
-        if (sel.kind == 'p' || sel.kind == 'a' || sel.kind == 'r') {  // the players: there is one
-            if (typePasses(sel, "player") && distancePasses(sel, s.player_.x, s.player_.y, s.player_.z)) out.push_back(playerTarget());
-        } else if (wantsMobs) {
-            if (typePasses(sel, "player") && distancePasses(sel, s.player_.x, s.player_.y, s.player_.z)) out.push_back(playerTarget());
-            collectMobs();
-            if (sel.kind == 'n' && out.size() > 1) {  // the nearest one only
-                std::stable_sort(out.begin(), out.end(), [&](const Target& a, const Target& b) {
-                    const auto d2 = [&](const Target& t) { return (t.x - origin.x) * (t.x - origin.x) + (t.y - origin.y) * (t.y - origin.y) + (t.z - origin.z) * (t.z - origin.z); };
-                    return d2(a) < d2(b);
-                });
-                out.resize(1);
+        if (passes(sel, playerSubject())) out.push_back(playerTarget());
+        if (wantsMobs && s.mobSim_ != nullptr) {
+            for (const Mob& m : s.mobSim_->mobs()) {
+                if (!m.dead() && passes(sel, mobSubject(m))) out.push_back(mobTarget(m));
             }
         }
-        const auto limit = sel.options.find("limit");
-        if (limit != sel.options.end()) {
-            const auto n = static_cast<std::size_t>(std::max(0, std::atoi(limit->second.c_str())));
-            if (out.size() > n) out.resize(n);
-        }
+        arrange(sel, out);
         if (out.empty() && report) fail(tr(wantsMobs ? "argument.entity.notfound.entity" : "argument.entity.notfound.player"));
         return out;
+    }
+    // sort= and limit=, with each selector's own defaults: @p and @n are the nearest one, @r a random one.
+    void arrange(const Selector& sel, std::vector<Target>& out) {
+        std::string order = sel.kind == 'p' || sel.kind == 'n' ? "nearest" : sel.kind == 'r' ? "random" : "arbitrary";
+        if (const std::string* sort = sel.option("sort")) order = *sort;
+        const SelectorPoint from = selectorOrigin(sel, {origin.x, origin.y, origin.z});
+        const auto d2 = [&](const Target& t) { return (t.x - from.x) * (t.x - from.x) + (t.y - from.y) * (t.y - from.y) + (t.z - from.z) * (t.z - from.z); };
+        if (order == "nearest") std::stable_sort(out.begin(), out.end(), [&](const Target& a, const Target& b) { return d2(a) < d2(b); });
+        else if (order == "furthest") std::stable_sort(out.begin(), out.end(), [&](const Target& a, const Target& b) { return d2(a) > d2(b); });
+        else if (order == "random") {
+            for (std::size_t i = out.size(); i > 1; --i) {
+                const std::size_t j = std::min(i - 1, static_cast<std::size_t>(s.randomFloat() * static_cast<float>(i)));
+                std::swap(out[i - 1], out[j]);
+            }
+        }
+        std::size_t limit = sel.kind == 'p' || sel.kind == 'n' || sel.kind == 'r' ? 1 : out.size();
+        if (const std::string* n = sel.option("limit")) limit = static_cast<std::size_t>(std::max(0, std::atoi(n->c_str())));
+        if (out.size() > limit) out.resize(limit);
     }
     // True if the selector picks the player; `report` prints the game's "No player was found" otherwise. When it picks only mobs the game's
     // error is that the command takes players and the selector holds other entities, which is what is said here too.

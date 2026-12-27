@@ -61,11 +61,28 @@ std::vector<std::string> gameRegistry(const std::filesystem::path& dataRoot, con
     return names;
 }
 
-// The game's game rules and their defaults live in game_rules.hpp: /gamerule, the Edit Game Rules screens and the level.dat of a new world all read them there.
-
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------------------------
+
+// data/minecraft/tags/entity_type/<tag>.json: the types it lists, and the tags it takes in.
+bool CommandRunner::inTypeTag(const std::string& tag, const std::string& type, int depth) const {
+    if (depth > 8) return false;
+    std::ifstream in(s.dataRoot_ / "data" / "minecraft" / "tags" / "entity_type" / (stripNamespace(tag) + ".json"), std::ios::binary);
+    if (!in) return false;
+    const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+    if (!doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return false;
+    for (const nlohmann::json& value : doc["values"]) {
+        if (!value.is_string()) continue;
+        const std::string id = value.get<std::string>();
+        if (!id.empty() && id[0] == '#') {
+            if (inTypeTag(id.substr(1), type, depth + 1)) return true;
+        } else if (stripNamespace(id) == type) {
+            return true;
+        }
+    }
+    return false;
+}
 
 void CommandRunner::run() {
     if (command == "give") return give();
@@ -195,11 +212,11 @@ void CommandRunner::clear() {
 void CommandRunner::kill() {
     const std::string text = find("targets") != nullptr ? arg("targets") : "@s";
     const Selector sel = selector(text);
-    if (!selectorOptionsKnown(sel)) return;
+    if (!selectorOk(sel)) return;
     int killed = 0;
     std::string lastName;
     const bool everything = sel.kind == 'e' || sel.kind == 'n';
-    const int limit = sel.options.count("limit") != 0 ? std::atoi(sel.options.at("limit").c_str()) : 1 << 30;
+    const int limit = sel.option("limit") != nullptr ? std::atoi(sel.option("limit")->c_str()) : sel.kind == 'n' ? 1 : 1 << 30;
     if (picksPlayer(text, false) && killed < limit) {
         if (!s.dead_) {
             s.vitals_.health = 0.0f;
@@ -211,26 +228,22 @@ void CommandRunner::kill() {
     }
     if (everything) {
         for (ItemEntity& item : s.itemEntities_.items()) {
-            if (item.stack.isEmpty() || killed >= limit || !typePasses(sel, "item") || !distancePasses(sel, item.x, item.y, item.z)) continue;
+            if (item.stack.isEmpty() || killed >= limit || !passes(sel, subject("item", item.x, item.y, item.z))) continue;
             item.stack = ItemStack();
             ++killed;
             lastName = tr("entity.minecraft.item");
         }
         if (s.physics_) {
-            if (typePasses(sel, "tnt")) {
-                const int n = s.physics_->killTnt([&](const PrimedTnt& e) { return killed < limit && distancePasses(sel, e.x, e.y, e.z); });
-                killed += n;
-                if (n > 0) lastName = tr("entity.minecraft.tnt");
-            }
-            if (typePasses(sel, "falling_block")) {
-                const int n = s.physics_->killFalling([&](const FallingBlock& e) { return killed < limit && distancePasses(sel, e.x, e.y, e.z); });
-                killed += n;
-                if (n > 0) lastName = tr("entity.minecraft.falling_block");
-            }
+            const int tnt = s.physics_->killTnt([&](const PrimedTnt& e) { return killed < limit && passes(sel, subject("tnt", e.x, e.y, e.z)); });
+            killed += tnt;
+            if (tnt > 0) lastName = tr("entity.minecraft.tnt");
+            const int fallen = s.physics_->killFalling([&](const FallingBlock& e) { return killed < limit && passes(sel, subject("falling_block", e.x, e.y, e.z)); });
+            killed += fallen;
+            if (fallen > 0) lastName = tr("entity.minecraft.falling_block");
         }
         if (s.mobSim_) {  // the mobs: each is killed as a blow from nowhere would (drops and all)
             for (Mob& mob : s.mobSim_->mobs()) {
-                if (mob.dead() || killed >= limit || !typePasses(sel, mob.species->id) || !distancePasses(sel, mob.x, mob.y, mob.z)) continue;
+                if (mob.dead() || killed >= limit || !passes(sel, mobSubject(mob))) continue;
                 mob.invulnerable = 0;
                 s.mobSim_->hurt(mob.id, 1.0e6f, mob.x, mob.z, 0.0f, false);
                 ++killed;
@@ -531,7 +544,7 @@ std::vector<std::string> CommandRunner::scoreHolders(const std::string& text) {
         }
         names.assign(all.begin(), all.end());
     } else if (!text.empty() && text[0] == '@') {
-        for (const Target& t : targets(text)) names.push_back(t.player ? t.name : t.name + " #" + std::to_string(t.mobId));
+        for (const Target& t : targets(text)) names.push_back(t.player ? t.name : t.name + " #" + std::to_string(t.mobId));  // (mobHolder's form)
     } else if (!text.empty()) {
         names.push_back(text);
     }
