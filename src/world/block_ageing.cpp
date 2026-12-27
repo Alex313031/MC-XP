@@ -294,6 +294,11 @@ void BlockPhysics::dripstoneRandomTick(int x, int y, int z, Block b) {
     const Block source = block(x, y + 2, z);
     const bool water = registry_.type(source).name == "water" && registry_.state(source).fluidLevel == 0;
     const bool lava = registry_.type(source).name == "lava" && registry_.state(source).fluidLevel == 0;
+    // maybeTransferFluid: mud over the roof drips out its water now and then, and sets to clay.
+    if (registry_.type(source).name == "mud" && host_.setBlock && nextFloat() < 0.17578125f) {
+        if (const auto clay = registry_.find("clay")) host_.setBlock(x, y + 2, z, *clay);
+        return;
+    }
     if (!water && !lava) return;
     int tip = y;
     while (y - tip < 10 && registry_.state(block(x, tip - 1, z)).block == self) --tip;
