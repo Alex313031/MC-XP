@@ -613,10 +613,10 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (m->species->kind == MobKind::Passive) {
         m->panic = 100;
         m->path.clear();
-    } else {
+    } else if (byPlayer || m->species->kind == MobKind::Hostile) {
         m->target = 1;
         if ((m->species->traits & (kMobAngryWhenHurt | kMobAngryWhenLookedAt | kMobNeutralInDaylight)) != 0 && byPlayer && !m->playerCreated) m->angry = 600 + randomInt(400);
-        if ((m->species->traits & kMobAngryWhenHurt) != 0) {  // the others near it join in
+        if ((m->species->traits & kMobAngryWhenHurt) != 0 && byPlayer) {  // the others near it join in
             for (Mob& other : mobs_) {
                 if (&other != m && other.species == m->species && std::abs(other.x - m->x) < 16.0 && std::abs(other.z - m->z) < 16.0 && std::abs(other.y - m->y) < 10.0) {
                     other.angry = 600 + randomInt(400);
