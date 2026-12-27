@@ -1619,6 +1619,24 @@ void CommandRunner::advancementCommand() {
     if (tree == nullptr) return fail("Falcon has not read the game's advancements");
     const bool grant = has("grant");
     if (!grant && !has("revoke")) return unsupported("/advancement with that form");
+    if (find("criterion") != nullptr) {  // only <advancement> <criterion>: that one requirement, and the advancement when it was the last
+        const std::string path = stripNamespace(arg("advancement")), criterion = arg("criterion");
+        const int index = tree->indexOf(path);
+        if (index < 0) return fail(tr("commands.advancement.advancementNotFound", {"minecraft:" + path}));
+        const AdvancementDef& def = tree->all()[static_cast<std::size_t>(index)];
+        const std::string shownAs = "[" + tr(def.titleKey()) + "]";
+        if (def.criteria.count(criterion) == 0) return fail(tr("commands.advancement.criterionNotFound", {shownAs, criterion}));
+        const std::string key = path + "#" + criterion;
+        const bool changes = grant ? s.advancements_.count(path) == 0 && s.advancements_.insert(key).second : s.advancements_.erase(key) != 0;
+        const std::string message = std::string("commands.advancement.") + (grant ? "grant" : "revoke") + ".criterion.to.one.";
+        if (!changes) return fail(tr(message + "failure", {criterion, shownAs, s.services_.playerName}));
+        const bool met = std::all_of(def.requirements.begin(), def.requirements.end(), [&](const std::vector<std::string>& group) {
+            return std::any_of(group.begin(), group.end(), [&](const std::string& name) { return s.advancements_.count(path + "#" + name) != 0; });
+        });
+        if (grant && met) s.advancements_.insert(path);
+        if (!grant && !met) s.advancements_.erase(path);
+        return say(tr(message + "success", {criterion, shownAs, s.services_.playerName}));
+    }
     std::vector<std::string> ids;
     if (has("everything")) {
         for (const AdvancementDef& def : tree->all()) ids.push_back(def.id);
@@ -1648,6 +1666,13 @@ void CommandRunner::advancementCommand() {
             if (s.advancements_.insert(id).second) ++changed;
         } else if (s.advancements_.erase(id) != 0) {
             ++changed;
+        }
+        // Its criteria go with it: a revoked advancement must not be given straight back for what was once met.
+        const int index = tree->indexOf(id);
+        if (index < 0) continue;
+        for (const auto& entry : tree->all()[static_cast<std::size_t>(index)].criteria) {
+            if (grant) s.advancements_.insert(id + "#" + entry.first);
+            else s.advancements_.erase(id + "#" + entry.first);
         }
     }
     if (changed == 0) {
