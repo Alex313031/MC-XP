@@ -172,6 +172,7 @@ bool GameSession::useItemOnBlock(ItemStack& stack, const BlockHit& hit) {
             }
         }
     }
+    lightRedstoneOre(x, y, z);  // (and the click goes on: a block can still be put against it)
     if (handFree && teleportDragonEgg(x, y, z)) return true;
     if (useRespawnAnchor(stack, hit)) return true;
     if (washInCauldron(stack, hit)) return true;

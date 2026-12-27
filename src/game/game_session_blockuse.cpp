@@ -360,10 +360,20 @@ void GameSession::tickBlockHarm() {
             }
         }
     }
+    if (player_.onGround && !player_.sneaking) lightRedstoneOre(cellOf(player_.x), cellOf(player_.y - 0.2), cellOf(player_.z));  // (stepOn)
     if (player_.onGround && !player_.sneaking && !fireproof &&
         registry_->type(renderer_.level().block(cellOf(player_.x), cellOf(player_.y - 0.2), cellOf(player_.z))).name == "magma_block") {
         hurt(1.0f, false, false, DamageKind::Fire, "hotFloor");
     }
+}
+
+// RedStoneOreBlock.interact: it lights, throws red sparks from its faces, and the random tick puts it out again.
+void GameSession::lightRedstoneOre(int x, int y, int z) {
+    const Block ore = renderer_.level().block(x, y, z);
+    const std::string& name = registry_->type(ore).name;
+    if (remote_ || (name != "redstone_ore" && name != "deepslate_redstone_ore") || registry_->get(ore, "lit") == "true") return;
+    setBlock(x, y, z, registry_->with(ore, "lit", "true"));
+    sparkleFaces("dust", x, y, z);
 }
 
 }  // namespace falcon

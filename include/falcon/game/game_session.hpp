@@ -842,6 +842,7 @@ private:
     // out. Runs with the other health ticks.
     void tickFreezing();
     void tickBlockHarm();  // cactus, magma, lit campfires and berry bushes hurt what touches them
+    void lightRedstoneOre(int x, int y, int z);  // a touched or trodden redstone ore glows
     void tickMobs();
     // ---- buckets and what the fluids do to each other (game_session_buckets.cpp)
     bool useBucket(const std::array<double, 3>& eye, const std::array<double, 3>& look, bool offhand = false);
