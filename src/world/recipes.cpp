@@ -1117,6 +1117,16 @@ void installRecipeManager(std::shared_ptr<const RecipeManager> manager) {
     std::lock_guard<std::mutex> lock(g_recipesMutex);
     g_recipes = std::move(manager);
 }
+Item craftingRemainder(Item item) {
+    if (item == Item::Air) return Item::Air;
+    const std::string& name = itemRegistry().item(item).name;
+    const char* left = name == "water_bucket" || name == "lava_bucket" || name == "milk_bucket" ? "bucket"
+                       : name == "honey_bottle" || name == "dragon_breath"                     ? "glass_bottle"
+                                                                                               : nullptr;
+    if (left == nullptr) return Item::Air;
+    return itemRegistry().find(left).value_or(Item::Air);
+}
+
 const RecipeManager* recipeManager() {
     std::lock_guard<std::mutex> lock(g_recipesMutex);
     return g_recipes.get();

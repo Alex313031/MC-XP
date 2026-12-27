@@ -381,7 +381,7 @@ void ContainerMenu::doClick(int slotIndex, int button, ClickType type) {
 // ---------------------------------------------------------------------------------------------------------------
 // The survival inventory
 
-void ResultSlot::onTake(const MenuPlayer&, const ItemStack&) {
+void ResultSlot::onTake(const MenuPlayer& player, const ItemStack&) {
     // Uses up one of each ingredient: the crafted part of the grid (the game's CraftingInput.Positioned).
     std::vector<ItemStack> grid;
     for (int i = 0; i < gridWidth_ * gridHeight_; ++i) grid.push_back(craftSlots_.item(i));
@@ -389,7 +389,17 @@ void ResultSlot::onTake(const MenuPlayer&, const ItemStack&) {
     for (int row = 0; row < input.height; ++row) {
         for (int col = 0; col < input.width; ++col) {
             const int cell = (col + input.left) + (row + input.top) * gridWidth_;
-            if (!craftSlots_.item(cell).isEmpty()) craftSlots_.removeItem(cell, 1);
+            if (craftSlots_.item(cell).isEmpty()) continue;
+            const Item left = craftingRemainder(craftSlots_.item(cell).item);
+            craftSlots_.removeItem(cell, 1);
+            if (left == Item::Air) continue;
+            // ResultSlot.onTake: the empty bucket goes where the full one was, else to the inventory, else to the floor.
+            ItemStack back(left, 1);
+            if (craftSlots_.item(cell).isEmpty()) {
+                craftSlots_.setItem(cell, std::move(back));
+            } else if (player.inventory == nullptr || !player.inventory->add(back)) {
+                player.drop(back);
+            }
         }
     }
 }

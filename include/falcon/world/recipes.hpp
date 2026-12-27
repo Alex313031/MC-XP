@@ -243,6 +243,10 @@ private:
     std::vector<BrewingRecipe> brewing_;
 };
 
+// Item.getCraftingRemainder (Items' craftRemainder): what a crafting grid or a furnace leaves where one of this item was used up -- the
+// bucket of a water, lava or milk bucket, the bottle of honey or dragon's breath. Air for everything else.
+[[nodiscard]] Item craftingRemainder(Item item);
+
 // The installed recipes (null until installed; the session loads them on a background thread).
 [[nodiscard]] const RecipeManager* recipeManager();
 void installRecipeManager(std::shared_ptr<const RecipeManager> manager);
