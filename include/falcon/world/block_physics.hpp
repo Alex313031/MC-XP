@@ -188,6 +188,7 @@ private:
     bool placeDouble(int x, int y, int z, const char* name);
     void boneMealGrass(int x, int y, int z);
     void boneMealMoss(int x, int y, int z);
+    void growHugeMushroom(int x, int y, int z);
     [[nodiscard]] float cropGrowthSpeed(int x, int y, int z, int blockIndex) const;
     bool spreadVines_ = true;
     // SaplingBlock.growTree: the tree of that species, four to six logs and their leaves, if there is room (random_ticks.cpp).

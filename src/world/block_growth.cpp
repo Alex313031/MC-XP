@@ -84,11 +84,58 @@ void BlockPhysics::boneMealMoss(int x, int y, int z) {
     }
 }
 
+// MushroomBlock.growMushroom (AbstractHugeMushroomFeature): a stem four to six high, twice that one time in twelve, under a red dome or a flat brown cap.
+void BlockPhysics::growHugeMushroom(int x, int y, int z) {
+    const Block small = block(x, y, z);
+    const bool red = registry_.type(small).name == "red_mushroom";
+    const auto cap = registry_.find(red ? "red_mushroom_block" : "brown_mushroom_block"), stem = registry_.find("mushroom_stem");
+    if (!cap || !stem || !host_.setBlock) return;
+    static constexpr const char* kSoil[] = {"dirt", "grass_block", "coarse_dirt", "podzol", "mycelium", "rooted_dirt", "moss_block", "mud", "crimson_nylium", "warped_nylium"};
+    const std::string& floor = registry_.type(block(x, y - 1, z)).name;
+    if (std::none_of(std::begin(kSoil), std::end(kSoil), [&](const char* n) { return floor == n; })) return;
+    int height = 4 + nextInt(3);
+    if (nextInt(12) == 0) height *= 2;
+    const auto room = [&](Block at) { return registry_.isAir(at) || registry_.type(at).name.find("_leaves") != std::string::npos; };
+    for (int dy = 1; dy <= height; ++dy) {
+        const int r = dy < height - 3 ? 0 : red ? 2 : 3;
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dz = -r; dz <= r; ++dz) {
+                if (!room(block(x + dx, y + dy, z + dz))) return;
+            }
+        }
+    }
+    const auto faces = [this](Block at, bool up, bool north, bool south, bool west, bool east) {
+        at = registry_.with(at, "up", up ? "true" : "false");
+        at = registry_.with(at, "down", "false");
+        at = registry_.with(at, "north", north ? "true" : "false");
+        at = registry_.with(at, "south", south ? "true" : "false");
+        at = registry_.with(at, "west", west ? "true" : "false");
+        return registry_.with(at, "east", east ? "true" : "false");
+    };
+    for (int dy = red ? height - 3 : height; dy <= height; ++dy) {
+        const int r = !red ? 3 : dy < height ? 2 : 1;
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dz = -r; dz <= r; ++dz) {
+                const bool edgeX = std::abs(dx) == r, edgeZ = std::abs(dz) == r;
+                if (red ? (dy < height && edgeX == edgeZ) : (edgeX && edgeZ)) continue;
+                const bool west = red ? dx < 0 : dx == -r || (edgeZ && dx == 1 - r);
+                const bool east = red ? dx > 0 : dx == r || (edgeZ && dx == r - 1);
+                const bool north = red ? dz < 0 : dz == -r || (edgeX && dz == 1 - r);
+                const bool south = red ? dz > 0 : dz == r || (edgeX && dz == r - 1);
+                if (room(block(x + dx, y + dy, z + dz))) host_.setBlock(x + dx, y + dy, z + dz, faces(*cap, !red || dy >= height - 1, north, south, west, east));
+            }
+        }
+    }
+    const Block trunk = faces(*stem, false, true, true, true, true);
+    for (int dy = 0; dy < height; ++dy) host_.setBlock(x, y + dy, z, trunk);
+}
+
 bool BlockPhysics::canBoneMealOther(int x, int y, int z) const {
     const Block b = block(x, y, z);
     const std::string& name = registry_.type(b).name;
     const bool clear = registry_.isAir(block(x, y + 1, z));
     if (name == "grass_block" || name == "moss_block" || name == "pale_moss_block") return clear;
+    if (name == "brown_mushroom" || name == "red_mushroom") return true;
     return false;
 }
 
@@ -101,6 +148,10 @@ bool BlockPhysics::boneMealOther(int x, int y, int z) {
     }
     if (name == "moss_block" || name == "pale_moss_block") {
         boneMealMoss(x, y, z);
+        return true;
+    }
+    if (name == "brown_mushroom" || name == "red_mushroom") {  // isBonemealSuccess: two times in five
+        if (nextInt(5) < 2) growHugeMushroom(x, y, z);
         return true;
     }
     return false;
