@@ -235,6 +235,9 @@ std::shared_ptr<const BlockSupport> BlockSupport::loadFromGameData(const fs::pat
         if (blockName == "grass_block" || blockName == "podzol" || blockName == "mycelium") out->joins_[i] = Join::Snowy;
         if (blockName == "bell") out->joins_[i] = Join::Bell;
         if (blockName == "scaffolding") out->joins_[i] = Join::Scaffolding;
+        for (const char* grows : {"kelp", "kelp_plant", "twisting_vines", "twisting_vines_plant", "weeping_vines", "weeping_vines_plant", "cave_vines", "cave_vines_plant"}) {
+            if (blockName == grows) out->joins_[i] = Join::Growing;
+        }
         if (blockName == "vine" || blockName == "glow_lichen" || blockName == "sculk_vein" || blockName == "resin_clump") out->joins_[i] = Join::Clinging;
         if (blockName == "water" || blockName == "bubble_column") out->joins_[i] = Join::Water;
         if (blockName == "campfire" || blockName == "soul_campfire") out->joins_[i] = Join::Campfire;
@@ -420,6 +423,24 @@ Block BlockSupport::afterNeighborChange(Block block, int x, int y, int z, const 
     if (joins_[index] == Join::Bars || joins_[index] == Join::Fence) return connectedState(block, x, y, z, at);  // the arms follow what is beside them now
     if (joins_[index] == Join::Stairs) return stairsShaped(block, x, y, z, at);
     if (joins_[index] == Join::Wall) return wallShaped(block, x, y, z, at);
+    // GrowingPlantHeadBlock and GrowingPlantBodyBlock.updateShape: only the end of a kelp or hanging vine is its head.
+    if (joins_[index] == Join::Growing) {
+        std::string name = registry_->type(static_cast<int>(index)).name;
+        const bool body = name.ends_with("_plant");
+        if (body) name.resize(name.size() - 6);
+        const int way = name == "kelp" || name == "twisting_vines" ? 1 : -1;
+        const std::string& next = registry_->type(static_cast<int>(registry_->state(at(x, y + way, z)).block)).name;
+        const bool goesOn = next == name || next == name + "_plant";
+        if (goesOn != body) {
+            if (const auto other = registry_->find(goesOn ? name + "_plant" : name)) {
+                Block turned = *other;
+                if (!registry_->get(block, "berries").empty()) turned = registry_->with(turned, "berries", registry_->get(block, "berries"));
+                block = turned;
+            }
+        }
+        const std::size_t now = static_cast<std::size_t>(registry_->state(block).block);
+        return rule_[now] != Rule::None && !canSurvive(block, x, y, z, at, light) ? commonBlocks().air : block;
+    }
     // VineBlock and MultifaceBlock.updateShape: a face with nothing behind it goes (a vine's side may hang from the same side of the vine
     // above), and with no face left so does the block.
     if (joins_[index] == Join::Clinging) {
