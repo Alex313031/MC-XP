@@ -74,8 +74,8 @@ void BlockPhysics::runScheduled(int x, int y, int z) {
         tryFall(x, y, z);
     } else if (behaviours_->isSpreadingFire(index)) {
         fireTick(x, y, z);
-    } else if (const Block b = block(x, y, z); registry_.type(index).name == "frosted_ice") {
-        frostedIceTick(x, y, z, b);
+    } else {
+        specialTick(x, y, z, block(x, y, z));
     }
 }
 
@@ -406,8 +406,8 @@ void BlockPhysics::blockPlaced(int x, int y, int z) {
         }
     } else if (behaviours_->isSpreadingFire(index)) {
         schedule(x, y, z, 30 + nextInt(10));
-    } else if (registry_.type(index).name == "frosted_ice") {
-        schedule(x, y, z, 60 + nextInt(61));
+    } else {
+        scheduleSpecial(x, y, z, b, [this](int a, int c, int d) { return block(a, c, d); });
     }
 }
 
@@ -435,6 +435,8 @@ Block BlockPhysics::afterNeighborChange(Block b, int x, int y, int z, const Read
             const std::string_view age = registry_.get(b, "age");
             return fireWithAge(x, y, z, std::atoi(std::string(age).c_str()), at);  // the flames on its sides follow what burns round it
         }
+    } else if (registry_.type(index).name != "frosted_ice") {
+        scheduleSpecial(x, y, z, b, at);
     }
     return b;
 }

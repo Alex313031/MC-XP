@@ -185,6 +185,10 @@ private:
     bool weatherCopper(int x, int y, int z, Block b);
     void meltIce(int x, int y, int z);
     void frostedIceTick(int x, int y, int z, Block b);
+    // The blocks that answer a change around them a moment later (coral out of water, a sponge by it): block_ageing.cpp.
+    void scheduleSpecial(int x, int y, int z, Block b, const Reader& at);
+    void specialTick(int x, int y, int z, Block b);
+    [[nodiscard]] bool wetAround(int x, int y, int z, Block b, const Reader& at) const;
     void vineRandomTick(int x, int y, int z, Block b);
     void growBambooShoot(int x, int y, int z);
     void growBamboo(int x, int y, int z, Block b, int height);

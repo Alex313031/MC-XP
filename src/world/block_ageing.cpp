@@ -20,6 +20,12 @@ int copperStage(const std::string& name) {
     return 0;
 }
 
+// A living coral of any of the five kinds: block, plant, fan or wall fan.
+bool livingCoral(const std::string& name) {
+    static constexpr const char* kKinds[] = {"tube_coral", "brain_coral", "bubble_coral", "fire_coral", "horn_coral"};
+    return std::any_of(std::begin(kKinds), std::end(kKinds), [&](const char* kind) { return name.starts_with(kind); });
+}
+
 std::string nextCopper(const std::string& name) {
     if (name == "copper_block") return "exposed_copper";
     if (name == "exposed_copper") return "weathered_copper";
@@ -82,6 +88,35 @@ void BlockPhysics::frostedIceTick(int x, int y, int z, Block b) {
         return;
     }
     schedule(x, y, z, 20 + nextInt(21));
+}
+
+// CoralBlock.scanForWater for a block of it; the plants and fans hold their own water or have none.
+bool BlockPhysics::wetAround(int x, int y, int z, Block b, const Reader& at) const {
+    if (registry_.get(b, "waterlogged") == "true") return true;
+    if (!registry_.type(b).name.ends_with("_block")) return false;
+    static constexpr int kDir[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    return std::any_of(std::begin(kDir), std::end(kDir), [&](const int(&d)[3]) { return registry_.state(at(x + d[0], y + d[1], z + d[2])).has(kStateWater); });
+}
+
+void BlockPhysics::scheduleSpecial(int x, int y, int z, Block b, const Reader& at) {
+    const std::string& name = registry_.type(b).name;
+    if (name == "frosted_ice") schedule(x, y, z, 60 + nextInt(61));
+    else if (livingCoral(name) && !wetAround(x, y, z, b, at)) schedule(x, y, z, 60 + nextInt(40));
+}
+
+void BlockPhysics::specialTick(int x, int y, int z, Block b) {
+    const std::string& name = registry_.type(b).name;
+    if (name == "frosted_ice") {
+        frostedIceTick(x, y, z, b);
+        return;
+    }
+    const Reader at = [this](int bx, int by, int bz) { return block(bx, by, bz); };
+    if (!livingCoral(name) || wetAround(x, y, z, b, at)) return;
+    const auto dead = registry_.find("dead_" + name);
+    if (!dead || !host_.setBlock) return;
+    Block out = *dead;
+    for (const BlockProperty& property : registry_.type(b).properties) out = registry_.with(out, property.name, registry_.get(b, property.name));
+    host_.setBlock(x, y, z, out);
 }
 
 bool BlockPhysics::ageingRandomTick(int x, int y, int z, Block b) {
