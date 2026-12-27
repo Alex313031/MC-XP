@@ -1,6 +1,7 @@
 #include "falcon/game/game_session.hpp"
 #include "game_session_internal.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -21,16 +22,20 @@ void GameSession::tickContact() {
     // Entity.checkInsideBlocks: every cell the body overlaps (a hair inside its faces) gets a say.
     const Aabb box = player_.boundingBox().deflated(1.0E-5);
     bool cactus = false;
+    float campfire = 0.0f;
     for (int y = static_cast<int>(std::floor(box.minY)); y <= static_cast<int>(std::floor(box.maxY)); ++y) {
         for (int x = static_cast<int>(std::floor(box.minX)); x <= static_cast<int>(std::floor(box.maxX)); ++x) {
             for (int z = static_cast<int>(std::floor(box.minZ)); z <= static_cast<int>(std::floor(box.maxZ)); ++z) {
                 const Block cell = renderer_.level().block(x, y, z);
                 const std::string& name = registry_->type(cell).name;
                 if (name == "cactus") cactus = true;
+                // CampfireBlock.entityInside: a lit one burns, a soul campfire twice as hard.
+                if (name.ends_with("campfire") && registry_->get(cell, "lit") == "true") campfire = std::max(campfire, name == "soul_campfire" ? 2.0f : 1.0f);
             }
         }
     }
     if (cactus) hurt(1.0f, false, false, DamageKind::Generic, "cactus");  // CactusBlock.entityInside
+    if (campfire > 0.0f && fireHurts) hurt(campfire, false, false, DamageKind::Fire, "inFire");  // (campfire damage says "went up in flames")
 }
 
 }  // namespace falcon
