@@ -46,6 +46,13 @@ bool tickGoals(MobActs& a) {
             return true;
         }
     }
+    // AbstractSkeleton.registerGoals: the skeleton family keeps away from wolves.
+    if (id == "skeleton" || id == "stray" || id == "bogged" || id == "wither_skeleton") {
+        if (const Mob* wolf = nearest(a, 6.0, [](const Mob& o) { return std::string_view(o.species->id) == "wolf"; })) {
+            fleeFrom(a, wolf->x, wolf->z, 1.2f);
+            return true;
+        }
+    }
     return false;
 }
 
