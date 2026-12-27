@@ -64,8 +64,8 @@ GameSession::ArrowHooks GameSession::arrowHooks(const ItemStack& weapon) {
 // (EnchantmentHelper.processAmmoUse): a tipped or spectral one is used up.
 bool GameSession::takeArrow(bool freeShot, ItemStack& taken) {
     taken = ItemStack();
-    for (int slot = 0; slot < Inventory::kMainSize; ++slot) {
-        ItemStack& stack = inventory_.item(slot);
+    for (int i = -1; i < Inventory::kMainSize; ++i) {
+        ItemStack& stack = i < 0 ? inventory_.offhand() : inventory_.item(i);  // (ProjectileWeaponItem.getHeldProjectile: the off hand first)
         if (stack.isEmpty()) continue;
         const std::string& name = stack.type().name;
         if (name != "arrow" && name != "spectral_arrow" && name != "tipped_arrow") continue;
