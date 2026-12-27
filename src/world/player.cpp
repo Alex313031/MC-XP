@@ -404,6 +404,16 @@ void Player::applyEffectsFromBlocks() {
                     resetFallDistance();
                     stuck_ = {0.8999999761581421, 1.5, 0.8999999761581421};
                 }
+                if ((t & kBubbleColumn) != 0) {
+                    // Entity.onInsideBubbleColumn / onAboveBubbleColumn: soul sand pushes up, magma (drag) pulls down, harder at the surface.
+                    const bool drag = registry.get(blockAt(bx, by, bz), "drag") == "true";
+                    if (registry.isAir(blockAt(bx, by + 1, bz))) {
+                        vy = drag ? std::max(-0.9, vy - 0.03) : std::min(1.8, vy + 0.1);
+                    } else {
+                        vy = drag ? std::max(-0.3, vy - 0.03) : std::min(0.7, vy + 0.06);
+                        resetFallDistance();
+                    }
+                }
                 if ((t & kHoney) != 0 && !onGround && y <= static_cast<double>(by) + 0.9375 - 1.0E-7) {
                     // HoneyBlock.isSlidingDown / doSlideMovement: against the side of honey, a fall is slowed to a crawl and forgotten.
                     const double fell = vy / 0.9800000190734863 + 0.08;
