@@ -126,7 +126,10 @@ struct CommandRunner {
     GameSession::CommandOrigin origin;
 
     // ---- output ----
-    void say(const std::string& text) { s.addChatMessage(text); }
+    // A command's answer (sendSuccess): not shown while the game rule send_command_feedback is off. Failures always are.
+    void say(const std::string& text) {
+        if (s.gameRuleOn("send_command_feedback")) s.addChatMessage(text);
+    }
     void fail(const std::string& text) { s.addChatMessage(std::string(kSection) + "c" + text); }
     [[nodiscard]] std::string tr(const std::string& key, const std::vector<std::string>& values = {}) const { return fill(s.services_.language.get(key), values); }
     // A command Falcon does not carry out. The game part it would need is named rather than said to be missing: a player reading the chat learns which
@@ -921,15 +924,16 @@ void CommandRunner::itemReplace() {
     say(tr("commands.item.entity.set.success.single", {s.services_.playerName, "[" + itemDisplayName(stack, s.services_.language) + "]"}));
 }
 
+// (chat, not feedback: send_command_feedback does not silence these)
 void CommandRunner::messageCommands() {
     // What the line is signed with: the player, or the mob /execute as made it say it.
     const std::string name = selfName.empty() ? s.services_.playerName : selfName;
-    if (command == "say") return say(tr("chat.type.announcement", {name, arg("message")}));
-    if (command == "me") return say(tr("chat.type.emote", {name, arg("action")}));
+    if (command == "say") return s.addChatMessage(tr("chat.type.announcement", {name, arg("message")}));
+    if (command == "me") return s.addChatMessage(tr("chat.type.emote", {name, arg("action")}));
     if (command == "msg") {
         if (!picksPlayer(arg("targets"))) return;
-        say(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.outgoing", {name, arg("message")}));
-        say(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.incoming", {name, arg("message")}));
+        s.addChatMessage(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.outgoing", {name, arg("message")}));
+        s.addChatMessage(std::string(kSection) + "7" + kSection + "o" + tr("commands.message.display.incoming", {name, arg("message")}));
         return;
     }
     if (command == "tellraw") {
@@ -962,7 +966,7 @@ void CommandRunner::messageCommands() {
             if (span.strikethrough) line += std::string(kSection) + "m";
             line += span.text;
         }
-        return say(line);
+        return s.addChatMessage(line);
     }
     unsupported("/" + command);
 }
