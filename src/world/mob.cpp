@@ -1917,7 +1917,12 @@ void Mobs::tickMob(Mob& m, const MobTick& in) {
                 sound = id == "hoglin" ? "entity.hoglin.converted_to_zombified" : "entity.piglin.converted_to_zombified";
                 need = 300;
             }
-            if (into == nullptr) {
+            if (id == "zombie_villager") {  // ZombieVillager.tick: the cure that was begun runs out, and it is a villager again
+                if (m.conversion > 0 && --m.conversion == 0) {
+                    if (host_.sound) host_.sound("entity.zombie_villager.converted", m.x, m.y + 0.5, m.z, 2.0f, 1.0f, false);
+                    convert(m, "villager");
+                }
+            } else if (into == nullptr) {
                 m.conversion = 0;
             } else if (++m.conversion >= need) {
                 m.conversion = 0;

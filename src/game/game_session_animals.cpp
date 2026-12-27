@@ -28,6 +28,19 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         if (held.isEmpty()) held = ItemStack();
         return true;
     }
+    // ZombieVillager.mobInteract: a golden apple given to a weakened one starts the cure, which takes three to five minutes.
+    if (std::string_view(mob->species->id) == "zombie_villager" && !held.isEmpty() && held.type().name == "golden_apple") {
+        const bool weak = std::any_of(mob->effects.begin(), mob->effects.end(), [](const Mob::Effect& e) { return e.id == "weakness"; });
+        if (!weak || mob->conversion > 0) return false;
+        mob->conversion = 3600 + static_cast<int>(randomFloat() * 2401.0f);
+        mob->persistent = true;
+        std::erase_if(mob->effects, [](const Mob::Effect& e) { return e.id == "weakness"; });
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        playWorldSound("entity.zombie_villager.cure", SoundSource::Hostile, 1.0f, 1.0f, &at);
+        return true;
+    }
     // IronGolem.mobInteract: an iron ingot mends a quarter of its health.
     if (std::string_view(mob->species->id) == "iron_golem" && !held.isEmpty() && held.type().name == "iron_ingot") {
         if (mob->health >= mob->healthValue()) return false;
