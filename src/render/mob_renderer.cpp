@@ -65,6 +65,8 @@ constexpr MobSpec kMobs[] = {
     {"sheep", "sheep", "sheep/sheep", 'q', 1.0f, 0.9f, 1.3f},
     {"wolf", "wolf", "wolf/wolf", 'q', 1.0f, 0.6f, 0.85f},
     {"horse", "horse", "horse/horse_brown", 'q', 1.0f, 1.3964844f, 1.6f},
+    {"skeleton_horse", "skeleton_horse", "horse/horse_skeleton", 'q', 1.0f, 1.3964844f, 1.6f},
+    {"zombie_horse", "zombie_horse", "horse/horse_zombie", 'q', 1.0f, 1.3964844f, 1.6f},
     {"donkey", "donkey", "horse/donkey", 'q', 1.0f, 1.3964844f, 1.5f},
     {"mule", "mule", "horse/mule", 'q', 1.0f, 1.3964844f, 1.6f},
     {"goat", "goat", "goat/goat", 'q', 1.0f, 0.9f, 1.3f},
