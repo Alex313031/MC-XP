@@ -99,6 +99,17 @@ void addPotionLines(std::vector<TooltipLine>& lines, const std::vector<MobEffect
     }
 }
 
+// SmithingTemplateItem.appendHoverText: what a template is for and what it takes.
+void addTemplateLines(std::vector<TooltipLine>& lines, const std::string& kind, const Language& language) {
+    const std::string key = "item.minecraft.smithing_template.";
+    lines.push_back({language.get("item.minecraft.smithing_template"), kTooltipGray});
+    lines.push_back({"", kTooltipGray});
+    lines.push_back({language.get(key + "applies_to"), kTooltipGray});
+    lines.push_back({" " + language.get(key + kind + ".applies_to"), kTooltipBlue});
+    lines.push_back({language.get(key + "ingredients"), kTooltipGray});
+    lines.push_back({" " + language.get(key + kind + ".ingredients"), kTooltipBlue});
+}
+
 }  // namespace
 
 std::string formatTickDuration(int ticks) {
@@ -121,6 +132,11 @@ void appendComponentTooltip(std::vector<TooltipLine>& lines, const ItemStack& st
         // (a tipped arrow is no bottle: its potion is on the stack, or written in its components)
         if (potion.isEmpty() && name == "tipped_arrow") potion = stack.potion.isEmpty() ? makePotionContents(potionFromComponents(stack.components)) : stack.potion;
         if (!potion.isEmpty()) addPotionLines(lines, potion.effects, scale, language);
+    }
+    if (name == "netherite_upgrade_smithing_template") {
+        addTemplateLines(lines, "netherite_upgrade", language);
+    } else if (name.ends_with("_armor_trim_smithing_template")) {
+        addTemplateLines(lines, "armor_trim", language);
     }
     // JukeboxPlayable.addToTooltip: the song of a disc ("C418 - cat"); DiscFragmentItem: which disc the piece is of.
     if (name.starts_with("music_disc_")) lines.push_back({language.get("jukebox_song.minecraft." + name.substr(11)), kTooltipGray});
