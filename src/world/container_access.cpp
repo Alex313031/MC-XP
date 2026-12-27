@@ -26,7 +26,8 @@ bool holdsPlainItems(StorageKind kind) {
         case StorageKind::Lectern:
         case StorageKind::Crafter:
         case StorageKind::Spawner:
-        case StorageKind::ChiseledBookshelf: return false;
+        case StorageKind::ChiseledBookshelf:
+        case StorageKind::DecoratedPot: return false;
     }
     return false;
 }

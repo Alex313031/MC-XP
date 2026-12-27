@@ -333,6 +333,7 @@ bool GameSession::useBlockContainer(int x, int y, int z) {
         case StorageKind::Crafter:  // (and the crafter's: its grid is the block's and its switches are the window's)
         case StorageKind::Spawner:  // (a spawner opens no window)
         case StorageKind::ChiseledBookshelf:  // (books go in and out by hand: GameSession::useShelf)
+        case StorageKind::DecoratedPot:       // (and a pot's one stack: GameSession::usePot)
             break;
         case StorageKind::None: break;
     }

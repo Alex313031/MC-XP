@@ -8,6 +8,7 @@
 
 #include "falcon/world/block_physics.hpp"
 #include "falcon/world/cauldron.hpp"
+#include "falcon/world/redstone.hpp"
 
 #include <array>
 #include <cmath>
@@ -183,6 +184,27 @@ bool GameSession::useShelf(ItemStack& stack, const BlockHit& hit) {
     const std::string event = std::string("block.chiseled_bookshelf.") + (full ? "pickup" : "insert") + (name == "enchanted_book" ? ".enchanted" : "");
     playWorldSound(event, SoundSource::Blocks, 1.0f, 1.0f, &where);
     setBlock(hit.x, hit.y, hit.z, registry_->with(shelf, occupied, full ? "false" : "true"));
+    return true;
+}
+
+// DecoratedPotBlock.useItemOn: a pot takes one item at a time of one kind, up to a stack of it; anything else only makes it wobble.
+bool GameSession::usePot(ItemStack& stack, const BlockHit& hit) {
+    if (registry_->type(renderer_.level().block(hit.x, hit.y, hit.z)).name != "decorated_pot") return false;
+    BlockStorage& storage = storages_.ensure({hit.x, hit.y, hit.z}, StorageKind::DecoratedPot);
+    ItemStack& inside = storage.items.item(0);
+    const std::array<double, 3> where = {hit.x + 0.5, hit.y + 0.5, hit.z + 0.5};
+    const bool fits = !stack.isEmpty() && (inside.isEmpty() || (isSameItemSameComponents(inside, stack) && inside.count < inside.maxStackSize()));
+    if (!fits) {
+        playWorldSound("block.decorated_pot.insert_fail", SoundSource::Blocks, 1.0f, 1.0f, &where);
+        return true;
+    }
+    if (inside.isEmpty()) inside = stack.copyWithCount(1);
+    else inside.grow(1);
+    useUpOne(stack);
+    const float fill = static_cast<float>(inside.count) / static_cast<float>(inside.maxStackSize());
+    playWorldSound("block.decorated_pot.insert", SoundSource::Blocks, 1.0f, 0.7f + 0.5f * fill, &where);
+    particles_.spawnNamed("dust_plume", hit.x + 0.5, hit.y + 1.2, hit.z + 0.5, 0.0, 0.0, 0.0);
+    if (redstone_) redstone_->blockChanged(hit.x, hit.y, hit.z);  // (a comparator reads how full it is)
     return true;
 }
 

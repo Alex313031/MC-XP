@@ -522,6 +522,7 @@ private:
     bool useItemOnBlock(ItemStack& stack, const BlockHit& hit);
     bool useRespawnAnchor(ItemStack& stack, const BlockHit& hit);
     bool useShelf(ItemStack& stack, const BlockHit& hit);  // a chiseled bookshelf's six places
+    bool usePot(ItemStack& stack, const BlockHit& hit);    // one item of the hand into a decorated pot
     [[nodiscard]] std::array<double, 3> hitPoint(const BlockHit& hit) const;  // where in the world the aim met the block
     void takeInHand(ItemStack& hand, ItemStack got);                          // (an empty hand holds it, else the inventory)
     [[nodiscard]] bool blockTakesFood(const ItemStack& stack) const;  // the aimed block answers before the item is eaten or drunk
