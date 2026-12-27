@@ -199,7 +199,14 @@ bool GameSession::useBucket(const std::array<double, 3>& eye, const std::array<d
     }
     if (replaceable && !registry_->isAir(atPut)) breakBlockAt(put[0], put[1], put[2], !creative());  // (a plant washed away drops what it gives)
     if (waterloggable) {
-        setBlock(put[0], put[1], put[2], registry_->with(atPut, "waterlogged", "true"));
+        Block soaked = registry_->with(atPut, "waterlogged", "true");
+        // CampfireBlock and CandleBlock.placeLiquid: the water puts a lit one out.
+        const std::string& soakedName = registry_->type(atPut).name;
+        if ((soakedName.ends_with("campfire") || soakedName.ends_with("candle")) && registry_->get(atPut, "lit") == "true") {
+            soaked = registry_->with(soaked, "lit", "false");
+            playWorldSound("entity.generic.extinguish_fire", SoundSource::Blocks, 1.0f, 1.0f, &at);
+        }
+        setBlock(put[0], put[1], put[2], soaked);
     } else {
         const Block fluid = registry_->with(lavaBucket ? commonBlocks().lava : commonBlocks().water, "level", "0");
         setBlock(put[0], put[1], put[2], fluid);
