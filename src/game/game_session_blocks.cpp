@@ -963,7 +963,9 @@ void GameSession::interact(double dt, bool active) {
         const std::string& bucketName = useStack.type().name;
         const bool bucketItem = bucketName == "bucket" || bucketName == "water_bucket" || bucketName == "lava_bucket" || bucketName == "powder_snow_bucket" ||
                                 !fishSpeciesOfBucket(bucketName).empty();
-        if (bucketItem && useBucket(eye, look, useOffHand)) {
+        // (a dyed item or a coloured shulker box is washed in a water cauldron)
+        const bool washable = bucketName.ends_with("_shulker_box") || useStack.components.find("dyed_color") != std::string::npos;
+        if ((bucketItem && useBucket(eye, look, useOffHand)) || (washable && useCauldron(eye, look, useOffHand))) {
             placeCooldown_ = kPlaceDelay;
             return;
         }
