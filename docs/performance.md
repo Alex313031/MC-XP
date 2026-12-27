@@ -223,10 +223,6 @@ now merges along the other, and the shade and light at every cell corner are the
 terrain): rolling hills 14 227 to 13 089 (-8 %), walls and overhangs 6 760 to 2 800 (-59 %), random noise 213 934 to 212 015 (-1 %). Blocks drawn as models
 (among them those with several random variants) do not take part.
 
-**Merge Block Variants** (Video Settings, off by default and set by no preset; `mergeVariants:true` in `falcon_options.txt`): experimental. The sides of a block with
-random variants that are one full picture, the same in every variant but for its turn, are drawn unturned and merged. The sides of a grass block are merged too: the
-green edge lying on them is a second quad with the very corners of the dirt side under it (split further only where the biome colour changes). Not yet measured in the game.
-
 ## Mesher CPU (2026-12-21)
 
 The greedy mask is no longer cleared before every slice (the merge leaves it empty), vertex rounding is inline, and the face loop walks the section by strides.

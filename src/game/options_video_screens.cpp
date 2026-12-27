@@ -334,10 +334,6 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
     b.intRange(1, 3, tr("options.mipmapLevels"), "How far textures shrink into smaller copies of themselves with distance: smoother far away, a little blurrier.", Impact::Low, 0, 4,
                &GameOptions::mipmapLevels, offOr, true);
     b.toggle(1, 3, tr("options.cutoutLeaves"), "Allows you to see through gaps in leaves. Disabling improves performance.", Impact::Medium, &GameOptions::cutoutLeaves, true);
-    b.toggle(1, 3, "Merge Block Variants",
-             "Experimental. Stone, dirt, sand, grass tops and other blocks with random variants are drawn unturned, so that their faces merge: fewer triangles, "
-             "but the pattern repeats visibly. No preset changes this.",
-             Impact::Medium, &GameOptions::mergeVariants, false);
     b.toggle(1, 3, "Limit Plant Distance", "Draws grass, ferns, flowers and ground foliage only near you, out to the Plant Distance. Fewer triangles; they appear as you walk up.",
              Impact::Medium, &GameOptions::limitPlantDistance, false);
     {

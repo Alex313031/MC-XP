@@ -1273,7 +1273,6 @@ void GameSession::update(double dt, bool active, int framebufferWidth, int frame
     renderer_.setGpuTiming(showDebug_ || benchmark_.running || gpuLog);
     renderer_.setSmoothLighting(services_.options.ambientOcclusion);
     renderer_.setCutoutLeaves(services_.options.cutoutLeaves);
-    renderer_.setMergeVariants(services_.options.mergeVariants);
     // (at the render distance there is nothing to limit: the chunks just past it, the corners of the view, keep their plants)
     renderer_.setPlantDistance(services_.options.limitPlantDistance && services_.options.plantDistance < renderDistance() ? services_.options.plantDistance : 0);
     renderer_.setGraphicsApi(services_.graphicsApi);  // (which shader variants exist: the Vulkan twins are precompiled)

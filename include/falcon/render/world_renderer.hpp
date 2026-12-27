@@ -257,7 +257,6 @@ public:
     void reloadChunks() { remeshAll(); }  // F3 + A: every section is built again
     // The Leaves video option: true draws leaves see-through (Cutout), false solid (Opaque). Re-meshes the world on a change.
     void setCutoutLeaves(bool on);
-    void setMergeVariants(bool on);
     // Ground plants are drawn out to this many chunks only; 0: as far as everything else.
     void setPlantDistance(int chunks) { plantDistance_ = chunks; }
     // Which graphics API this renderer draws with: the variants of the world shader (the opaque pass without a discard, for early-Z; the
@@ -676,7 +675,6 @@ private:
     float brightness_ = 0.5f;
     bool smoothLighting_ = true;
     bool cutoutLeaves_ = true;
-    bool mergeVariants_ = false;
     gl::GLuint heldVao_ = 0, heldVbo_ = 0;
     int lastChunkX_ = 1 << 30;
     int lastChunkZ_ = 1 << 30;

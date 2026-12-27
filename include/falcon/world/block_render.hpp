@@ -104,20 +104,8 @@ struct StateRender {
     bool plant = false;
     // Leaves: drawn see-through (Cutout) under Fancy graphics, or solid (Opaque) under Fast, per the "Leaves" video option.
     bool leaves = false;
-    // Model with random variants, for the "Merge Block Variants" option: the faces (bit = Face) that are one full picture, the same in every variant but for how
-    // it is turned or mirrored. With the option on they are drawn unturned and merged like a cube's. Filled by findMergeableFaces.
-    std::uint8_t mergeFaces = 0;
-    std::array<std::uint16_t, kFaceCount> mergeLayer{};
-    std::array<std::int8_t, kFaceCount> mergeTint{};
-    std::array<RenderType, kFaceCount> mergeType{};
-    // The merged faces that have a second, see-through picture lying on them (the green edge of a grass block's sides): drawn as a
-    // second quad with the very corners of the first, so that the two merge alike.
-    std::uint8_t overlayFaces = 0;
-    std::array<std::uint16_t, kFaceCount> overlayLayer{};
-    std::array<std::int8_t, kFaceCount> overlayTint{};
 };
 
-void findMergeableFaces(StateRender& state);
 // Grass, ferns, flowers and the other small growth that lies on the ground, by block name (with or without "minecraft:"). Not crops, saplings or mushrooms.
 [[nodiscard]] bool isGroundPlant(std::string_view name);
 
