@@ -739,10 +739,10 @@ void witch(MobActs& a) {
     if (m.stateTicks > 0 || m.shootCooldown > 0 || a.distSq > 100.0) return;
     m.shootCooldown = 60;
     const double horizontal = std::sqrt(a.dx * a.dx + a.dz * a.dz);
-    const MobEffectSpec effect = horizontal >= 8.0 ? MobEffectSpec{"slowness", 1800, 0}
-                                 : horizontal <= 3.0 && a.randomInt(4) == 0 ? MobEffectSpec{"weakness", 1800, 0}
-                                 : a.randomInt(2) == 0 ? MobEffectSpec{"poison", 900, 0}
-                                                       : MobEffectSpec{"instant_damage", 1, 0};
+    const MobEffectSpec effect = horizontal >= 8.0 ? MobEffectSpec{"slowness", 1800, 0, true, 1.0f}
+                                 : horizontal <= 3.0 && a.randomInt(4) == 0 ? MobEffectSpec{"weakness", 1800, 0, true, 1.0f}
+                                 : a.randomInt(2) == 0 ? MobEffectSpec{"poison", 900, 0, true, 1.0f}
+                                                       : MobEffectSpec{"instant_damage", 1, 0, true, 1.0f};
     const double y = a.in.playerEyeY - 1.1 - m.eyeY() + horizontal * 0.2;
     const double length = std::max(1.0e-6, std::sqrt(a.dx * a.dx + y * y + a.dz * a.dz));
     a.mobs.shoot(Projectile::Kind::Potion, m.x, m.eyeY() - 0.1, m.z, a.dx / length * 0.75, y / length * 0.75, a.dz / length * 0.75, 0.0f, m.id);

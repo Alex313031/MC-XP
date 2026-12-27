@@ -54,7 +54,7 @@ void strike(MobActs& a, Mob& victim, float damage) {
 }  // namespace
 
 // SnowGolem.aiStep: it melts where the biome is too warm for it, and leaves a layer of snow under each of its four corners.
-void snowGolem(MobActs& a) {
+static void snowGolem(MobActs& a) {
     Mob& m = a.m;
     const int y = static_cast<int>(std::floor(m.y));
     std::string biome;
@@ -79,7 +79,7 @@ void snowGolem(MobActs& a) {
 
 // EndermanTakeBlockGoal and EndermanLeaveBlockGoal: now and then it picks a block of #enderman_holdable off the ground near it, and much
 // later puts it down again somewhere else.
-void endermanBlocks(MobActs& a) {
+static void endermanBlocks(MobActs& a) {
     Mob& m = a.m;
     if (!a.in.mobGriefing) return;
     const BlockRegistry& registry = blockRegistry();
@@ -104,7 +104,7 @@ void endermanBlocks(MobActs& a) {
 
 // VillagerMakeLove's neighbour in the schedule, SleepInBed: from 12000 to the morning a villager makes for a bed within sixteen blocks that no
 // other has taken, and stays on it.
-bool villagerRest(MobActs& a) {
+static bool villagerRest(MobActs& a) {
     Mob& m = a.m;
     const long long time = ((a.in.dayTime % 24000) + 24000) % 24000;
     if (a.in.dimension != 0 || time < 12000 || time >= 23460) {
