@@ -2105,6 +2105,34 @@ std::optional<int> GameSession::runCommandAs(const std::string& text, bool selfI
             i += 2;
             continue;
         }
+        if (word == "on") {  // "on vehicle|passengers|controller|owner|target": from the entity to the one related to it
+            const std::string relation = wordAt(i + 1);
+            if (relation != "vehicle" && relation != "passengers" && relation != "controller" && relation != "owner" && relation != "target") {
+                unsupportedModifier("on " + relation);
+                return std::nullopt;
+            }
+            std::vector<Frame> next;
+            for (const Frame& f : frames) {
+                const Mob* mob = !f.player && mobSim_ != nullptr ? mobSim_->find(f.mobId) : nullptr;
+                Frame made = f;
+                if (relation == "vehicle") {
+                    if (!f.player || ridingMobId_ < 0) continue;
+                    made.player = false;
+                    made.mobId = ridingMobId_;
+                } else {
+                    // The only other entity a mob can be tied to is the player: ridden by them, tamed by them or after them.
+                    const bool tied = mob != nullptr && (relation == "owner" ? mob->tamed : relation == "target" ? mob->target == 1 : ridingMobId_ == mob->id);
+                    if (!tied) continue;
+                    made.player = true;
+                    made.mobId = -1;
+                }
+                next.push_back(made);
+            }
+            if (next.empty()) return std::nullopt;
+            frames = std::move(next);
+            i += 2;
+            continue;
+        }
         if (word == "positioned") {
             // "positioned <pos>" (the argument is the place), or "positioned as|over <targets|heightmap>" (a literal, then its argument).
             const bool direct = i + 1 < terms.size() && terms[i + 1].argument;
