@@ -206,30 +206,32 @@ struct KitRule {
     int pickUp = 0;
 };
 
-// The four tiers a mob's armour set comes in, [material][head, chest, legs, feet], in the game's own order (a zombie's getArmorItemForSlot: leather,
-// chainmail, iron, diamond). The whole set is one material: a mob wears a matching set, never a mix.
-constexpr const char* kArmorSets[4][4] = {
+// The six tiers a mob's armour set comes in, [material][head, chest, legs, feet] (Mob.getEquipmentForSlot). The whole set is one material.
+constexpr const char* kArmorSets[6][4] = {
     {"leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots"},
+    {"copper_helmet", "copper_chestplate", "copper_leggings", "copper_boots"},
+    {"golden_helmet", "golden_chestplate", "golden_leggings", "golden_boots"},
     {"chainmail_helmet", "chainmail_chestplate", "chainmail_leggings", "chainmail_boots"},
     {"iron_helmet", "iron_chestplate", "iron_leggings", "iron_boots"},
     {"diamond_helmet", "diamond_chestplate", "diamond_leggings", "diamond_boots"},
 };
 
-// The kits of the species Falcon has. The armour roll and the 0.55 pick-up roll are the zombie's and the skeleton's (the game gives both the same
-// numbers); a zombie's iron sword is set to a drop chance of 2.0, which the game reads as "always drops", and that is where its iron comes from.
+// The kits of the species Falcon has. The weapons that are rolled (the zombie's family, the piglins, the drowned) are in rollMobKit itself.
 const KitRule kKits[] = {
-    {"zombie", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
-    {"husk", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
-    {"drowned", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
-    {"zombie_villager", "iron_sword", nullptr, 0.05f, 2.0f, true, -1},
+    {"zombie", nullptr, nullptr, 1.0f, 0.085f, true, -1},
+    {"husk", nullptr, nullptr, 1.0f, 0.085f, true, -1},
+    {"drowned", nullptr, nullptr, 1.0f, 0.085f, false, -1},
+    {"zombie_villager", nullptr, nullptr, 1.0f, 0.085f, true, -1},
     {"skeleton", "bow", nullptr, 1.0f, 0.085f, true, -1},  // (an archer carries its bow: it shoots through the archer brain, not this)
     {"stray", "bow", nullptr, 1.0f, 0.085f, true, -1},
     {"bogged", "bow", nullptr, 1.0f, 0.085f, true, -1},
     {"wither_skeleton", "stone_sword", nullptr, 1.0f, 0.085f, false, 0},
-    {"piglin", "golden_sword", "crossbow", 1.0f, 0.085f, false, 1},
+    {"piglin", nullptr, nullptr, 1.0f, 0.085f, false, 1},
+    {"zombified_piglin", nullptr, nullptr, 1.0f, 0.085f, false, 0},
     {"piglin_brute", "golden_axe", nullptr, 1.0f, 0.085f, false, 1},
     {"pillager", "crossbow", nullptr, 1.0f, 0.085f, false, 0},
     {"vindicator", "iron_axe", nullptr, 1.0f, 0.085f, false, 0},
+    {"vex", "iron_sword", nullptr, 1.0f, 0.0f, false, 0},
 };
 
 const KitRule* kitRuleOf(const std::string& type) {
@@ -301,20 +303,33 @@ MobKit rollMobKit(const std::string& type, int difficulty, const std::function<f
     // time a chunk has been inhabited and the phase of the moon; Falcon keeps neither, so the difficulty is the whole of it here.)
     const float special = difficulty <= 0 ? 0.0f : difficulty == 1 ? 0.75f : difficulty == 2 ? 1.0f : 1.5f;
     if (rule->pickUp != 0) kit.canPickUpLoot = rule->pickUp > 0 || random() < 0.55f * special;
-    if (rule->hand2 != nullptr) {
-        kit.hand = random() < 0.5f ? rule->hand : rule->hand2;
-    } else if (rule->hand != nullptr && (rule->handChance >= 1.0f || random() < rule->handChance * special)) {
+    const auto roll = [&](int bound) { return std::min(bound - 1, static_cast<int>(random() * static_cast<float>(bound))); };
+    if (type == "zombie" || type == "husk" || type == "zombie_villager") {  // Zombie: a sword one time in six, a spear one, a shovel the other four
+        if (special > 0.0f && random() < (difficulty >= 3 ? 0.05f : 0.01f)) {
+            const int which = roll(6);
+            kit.hand = which == 0 ? "iron_sword" : which == 1 ? "iron_spear" : "iron_shovel";
+        }
+    } else if (type == "drowned") {  // Drowned: one in ten holds something, a trident ten times in sixteen
+        if (random() > 0.9f) kit.hand = roll(16) < 10 ? "trident" : "fishing_rod";
+    } else if (type == "piglin") {  // Piglin.createSpawnWeapon, and each piece of gold armour on its own one in ten
+        kit.hand = random() < 0.5f ? "crossbow" : roll(10) == 0 ? "golden_spear" : "golden_sword";
+        for (int piece = 0; piece < 4; ++piece) {
+            if (random() < 0.1f) kit.armor[static_cast<std::size_t>(piece)] = kArmorSets[2][piece];
+        }
+    } else if (type == "zombified_piglin") {
+        kit.hand = roll(20) == 0 ? "golden_spear" : "golden_sword";
+    } else if (rule->hand != nullptr) {
         kit.hand = rule->hand;
     }
     if (kit.hand != nullptr) kit.handDropChance = rule->handDrop;
     if (!rule->armor || special <= 0.0f || random() >= 0.15f * special) return kit;
-    // The armour itself: a tier to start in (leather or chainmail), three rolls of 9.5 % that move the set up a tier each, and then the pieces
-    // from the head down, a side chance (a quarter of the set on Easy and Normal, a tenth on Hard) of stopping at each one.
-    int tier = random() < 0.5f ? 0 : 1;
-    if (random() < 0.095f) ++tier;
-    if (random() < 0.095f) ++tier;
-    if (random() < 0.095f) ++tier;
-    tier = std::min(tier, 3);
+    // Mob.populateDefaultEquipmentSlots: a tier to start in, three rolls that move the set up a tier each, and then the pieces from the head
+    // down, with a chance before each one after the first (a quarter on Easy and Normal, a tenth on Hard) of stopping there.
+    int tier = roll(3);
+    for (int i = 0; i < 3; ++i) {
+        if (random() < 0.1087f) ++tier;
+    }
+    tier = std::min(tier, 5);
     const float stop = difficulty >= 3 ? 0.1f : 0.25f;
     for (int piece = 0; piece < 4; ++piece) {
         if (piece > 0 && random() < stop) break;
