@@ -1188,6 +1188,10 @@ void GameSession::tickRiding(const PlayerInput& input) {
     player_.yawO = player_.yaw;
     player_.pitchO = player_.pitch;
     player_.vx = player_.vy = player_.vz = 0.0;
+    // Entity.rideTick: a rider falls a tick from a standstill before it is put back on its seat, which is well off the ground: what the server
+    // is told with every look round. (Left as it was before getting on, Grim takes it for a fall being cancelled and throws the rider off.)
+    player_.onGround = false;
+    player_.horizontalCollision = false;
     BoatBody seatBody;  // where the vehicle is: the rider's seat is worked out from it
     if (steering) {
         if (!boat_ || boatEntity_ != id) {
