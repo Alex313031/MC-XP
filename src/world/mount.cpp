@@ -52,6 +52,13 @@ bool canSaddle(const Mob& m) {
     return m.species != nullptr && takesSaddle(m.species->id) && !m.mount.saddled && !m.baby() && !m.dead() && (!isHorseKind(m.species->id) || m.tamed);
 }
 
+std::string horseArmorMaterial(std::string_view item) {
+    constexpr std::string_view kSuffix = "_horse_armor";
+    if (item.size() <= kSuffix.size() || item.substr(item.size() - kSuffix.size()) != kSuffix) return {};
+    const std::string_view material = item.substr(0, item.size() - kSuffix.size());
+    return material == "golden" ? std::string("gold") : std::string(material);
+}
+
 std::string_view steeringItem(std::string_view species) {
     if (species == "pig") return "carrot_on_a_stick";
     if (species == "strider") return "warped_fungus_on_a_stick";

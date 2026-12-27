@@ -72,6 +72,25 @@ bool GameSession::saddleMob(int mobId, bool offhand) {
         playWorldSound(species == "pig" || species == "strider" ? "entity." + species + ".saddle" : std::string("entity.horse.saddle"), SoundSource::Neutral, 0.5f, 1.0f, &where);
         return true;
     }
+    // Equippable's body slot: armour on a tamed, grown horse that wears none.
+    if (std::string_view(mob->species->id) == "horse" && mob->tamed && !mob->baby() && mob->mount.bodyArmor.isEmpty() && !horseArmorMaterial(item).empty()) {
+        mob->mount.bodyArmor = held;
+        mob->mount.bodyArmor.count = 1;
+        mob->persistent = true;
+        if (!creative()) {
+            held.shrink(1);
+            if (held.isEmpty()) held = ItemStack();
+        }
+        playWorldSound("entity.horse.armor", SoundSource::Neutral, 0.5f, 1.0f, &where);
+        return true;
+    }
+    if (item == "shears" && !mob->mount.bodyArmor.isEmpty()) {  // (the armour comes off before the saddle)
+        itemEntities_.spawn(mob->mount.bodyArmor, mob->x, mob->y + 0.5, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        mob->mount.bodyArmor = ItemStack();
+        playWorldSound("item.shears.snip", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        if (!creative()) damageHeldTool(1);
+        return true;
+    }
     if (item == "shears" && mob->mount.saddled) {
         mob->mount.saddled = false;
         if (const auto saddle = itemRegistry().find("saddle")) {

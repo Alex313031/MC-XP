@@ -141,6 +141,7 @@ void GameSession::renderLocalMobs(const std::array<double, 3>& camPos) {
         pose.sheared = m.sheared;
         pose.saddled = m.mount.saddled;
         pose.ridden = m.mount.ridden;
+        pose.bodyArmor = m.mount.bodyArmor.isEmpty() ? std::string() : horseArmorMaterial(m.mount.bodyArmor.type().name);
         pose.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.woolColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
         pose.collarColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(m.collarColor, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
         // What it wears: the item's name per armour slot, head first (the renderer draws them as the mob model's own armour layers).

@@ -46,6 +46,7 @@ struct MobPose {
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
     bool saddled = false;               // a horse, a donkey, a mule, a pig or a strider with a saddle on
     bool ridden = false;                // with a rider: a saddled horse's reins show
+    std::string bodyArmor;              // a horse armour's material (entity/equipment/horse_body/<material>), "" for none
     bool sheared = false;               // a shorn sheep has no fleece to draw
     std::uint32_t woolColor = 0xF9FFFE;  // the dye a sheep's fleece is tinted with (DyeColor's white until it is dyed)
     std::uint32_t collarColor = 0xB02E26;  // a tamed wolf's or cat's collar (red until it is dyed)
@@ -135,6 +136,8 @@ private:
         std::optional<EntityPart> small;  // an armor stand's small model
         std::optional<EntityPart> saddle;  // the saddle's own model, over the body
         std::unique_ptr<Texture2D> saddleTexture;
+        std::optional<EntityPart> bodyArmor;  // a horse's armour layer
+        bool bodyArmorTried = false;
         std::array<std::optional<EntityPart>, 4> armorLayers;  // head, chest, legs, feet: the model's own armour layers, read when first worn
         std::array<bool, 4> armorTried{};
         std::unique_ptr<Texture2D> texture, woolTexture, collarTexture;

@@ -498,7 +498,12 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
     if (dragon && m->dragonPhase == 9) return false;  // (EnderDragon.hurt: a dying dragon takes no more blows)
     // What it wears takes its share first (CombatRules.getDamageAfterAbsorb, in LivingEntity.actuallyHurt before the half second of invulnerability
     // is looked at), so a blow of the same strength does the same to an armoured mob as to an armoured player.
-    float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, mobArmorOf(m->equipment));
+    MobArmor worn = mobArmorOf(m->equipment);
+    if (!m->mount.bodyArmor.isEmpty()) {  // (a horse's armour is in the body slot, outside the four a humanoid fills)
+        worn.points += m->mount.bodyArmor.type().armor;
+        worn.toughness += m->mount.bodyArmor.type().armorToughness;
+    }
+    float applied = bypassArmor ? amount : mobDamageThroughArmor(amount, worn);
     if (applied <= 0.0f) return false;
     if (m->invulnerable > 10) {  // In the half second after a hit only a stronger one counts, for the difference
         if (applied <= m->lastHurt) return false;
@@ -584,6 +589,7 @@ void Mobs::die(Mob& m) {
     if (m.mount.saddled && host_.dropItem) {  // (a saddle is the player's own: it is always given back)
         if (const auto saddle = itemRegistry().find("saddle")) host_.dropItem(ItemStack(*saddle, 1), m.x, m.y + 0.3, m.z);
     }
+    if (!m.mount.bodyArmor.isEmpty() && host_.dropItem) host_.dropItem(m.mount.bodyArmor, m.x, m.y + 0.3, m.z);
     // A baby leaves nothing behind: an animal that has not grown up drops no loot and pays no experience (the game's baby mobs drop neither).
     if (m.baby()) return;
     if (host_.dropItem) {
@@ -2250,6 +2256,7 @@ NbtTag Mobs::toNbt() const {
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
         t.put("Sheared", NbtTag::ofBool(m.sheared));
         if (m.mount.saddled) t.put("Saddle", NbtTag::ofBool(true));
+        if (!m.mount.bodyArmor.isEmpty()) t.put("body_armor", stackToNbt(m.mount.bodyArmor));
         if (m.mount.temper > 0) t.put("Temper", NbtTag::ofInteger(NbtTag::Type::Int, m.mount.temper));
         if (m.baseSpeed > 0.0f) t.put("SpeedAttr", flt(static_cast<double>(m.baseSpeed)));
         if (m.baseHealth > 0.0f) t.put("HealthAttr", flt(static_cast<double>(m.baseHealth)));
@@ -2331,6 +2338,8 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->sheared = t.getBool("Sheared");
             m->mount.saddled = t.getBool("Saddle");
+            m->mount.bodyArmor = ItemStack();
+            if (const NbtTag* armor = t.get("body_armor"); armor != nullptr) m->mount.bodyArmor = stackFromNbt(*armor);
             m->mount.temper = std::clamp(static_cast<int>(t.getInt("Temper")), 0, 100);
             if (m->sheared) m->woolTimer = kSheepRegrowTicks / 2;
             m->baseSpeed = static_cast<float>(t.getDouble("SpeedAttr"));

@@ -600,6 +600,25 @@ void MobRenderer::render(const Matrix4f& viewProj, const std::array<double, 3>& 
             if (const Texture2D* overlay = armorTexture(picture, "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
         }
     }
+    if (!pose.bodyArmor.empty() && type == "horse" && !pose.baby) {  // HorseArmorModel, drawn like any armour layer
+        if (!loaded.bodyArmorTried) {
+            loaded.bodyArmorTried = true;
+            std::string error;
+            if (auto layer = loadEntityModel(dataDir_, "minecraft:horse_armor#main", error)) loaded.bodyArmor = std::move(*layer);
+        }
+        const Texture2D* texture = armorTexture("horse_body", pose.bodyArmor);
+        if (loaded.bodyArmor && texture != nullptr) {
+            EntityPart worn = *loaded.bodyArmor;
+            copyPose(worn, model);
+            std::vector<Vertex> list;
+            collect(worn, Xf{}, entity, all, list);
+            const bool leather = pose.bodyArmor == "leather";
+            draw(list, *texture, leather ? 0.627f : 1.0f, leather ? 0.396f : 1.0f, leather ? 0.251f : 1.0f);
+            if (leather) {
+                if (const Texture2D* overlay = armorTexture("horse_body", "leather_overlay")) draw(list, *overlay, 1.0f, 1.0f, 1.0f);
+            }
+        }
+    }
     if (pose.saddled && loaded.saddle && loaded.saddleTexture) {
         EntityPart saddle = *loaded.saddle;
         copyPose(saddle, model);

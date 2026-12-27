@@ -3,7 +3,10 @@
 // The animals a player can sit on (AbstractHorse and its kin): what one of them is born with, what it remembers, and what it does under a rider.
 // The state lives in Mob::mount; the rules are here so that they can be read and tested without a world.
 
+#include "falcon/world/item_stack.hpp"
+
 #include <functional>
+#include <string>
 #include <string_view>
 
 namespace falcon {
@@ -23,6 +26,7 @@ struct MountState {
     float jumpPending = 0.0f;   // AbstractHorse.playerJumpPendingScale: the jump asked for and not yet made, 0..1
     bool cold = false;          // Strider.isSuffocating: out of its lava it shivers and slows
     int boostTime = 0, boostTotal = 0;  // ItemBasedSteering: a pig's or a strider's burst of speed; no boost while the total is 0
+    ItemStack bodyArmor;        // a horse's armour (the body equipment slot)
     float landedFall = 0.0f;    // how far the fall that has just ended was, for the rider to take their share of; 0 when none
 };
 
@@ -46,6 +50,8 @@ struct MountState {
 bool startBoost(MountState& mount, float draw);
 // ItemBasedSteering.boostFactor: the burst rises and falls as a half wave, up to 2.15 times the speed.
 [[nodiscard]] float boostFactor(const MountState& mount);
+// The folder name of a horse armour's picture (entity/equipment/horse_body): "gold" for golden_horse_armor, "" for anything that is no horse armour.
+[[nodiscard]] std::string horseArmorMaterial(std::string_view item);
 // Strider.floatStrider and canStandOnFluid: whether it stands on a lava surface this tick (so it walks there as on ground), and after it has
 // moved, keeping it on top of the lava (or rising through it).
 [[nodiscard]] bool striderStands(const Level& level, const Mob& m);
