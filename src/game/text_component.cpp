@@ -103,7 +103,12 @@ json describedHover(const json& event, const ComponentContext& context) {
         if (const auto name = event.find("name"); name != event.end()) shown = plain(*name, context) + "\n";
         shown += translated(context.translate ? context.translate("gui.entity_tooltip.type") : std::string("Type: %s"), {type});
     } else {
-        return event;
+        // show_text: what it shows may name selectors and scores of its own.
+        json out = event;
+        for (const char* key : {"value", "contents"}) {
+            if (const auto found = out.find(key); found != out.end()) *found = resolveComponent(*found, context);
+        }
+        return out;
     }
     return json{{"action", "show_text"}, {"value", shown}};
 }

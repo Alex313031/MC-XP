@@ -38,8 +38,6 @@ std::string biomeNameKey(const std::string& id) {
     return "biome." + (colon == std::string::npos ? "minecraft." + id : id.substr(0, colon) + "." + id.substr(colon + 1));
 }
 
-// The ids in one registry of the game's own data (registries.json: mob effects, particles, sound events, attributes ...), fully qualified and sorted.
-// Empty when that registry is not in the file (the biomes, enchantments and dimensions are not: their data is a folder each).
 // Every data/<namespace>/<folder>/**<extension> under `dataRoot`, as the id it is known by (with `prefix` in front: "#" for tags).
 void listData(const std::filesystem::path& dataRoot, const std::string& folder, const char* extension, const char* prefix, std::vector<std::string>& into) {
     std::error_code error;
@@ -55,6 +53,8 @@ void listData(const std::filesystem::path& dataRoot, const std::string& folder, 
     }
 }
 
+// The ids in one registry of the game's own data (registries.json: mob effects, particles, sound events, attributes ...), fully qualified and sorted.
+// Empty when that registry is not in the file (the biomes, enchantments and dimensions are not: their data is a folder each).
 std::vector<std::string> gameRegistry(const std::filesystem::path& dataRoot, const std::string& registry) {
     std::vector<std::string> names;
     std::ifstream in(dataRoot / "registries.json", std::ios::binary);
