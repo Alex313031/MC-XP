@@ -41,4 +41,30 @@ bool findWitherPattern(const Level& level, int x, int y, int z, WitherPattern& o
     return false;
 }
 
+bool findGolemPattern(const Level& level, int x, int y, int z, GolemPattern& out) {
+    const BlockRegistry& registry = blockRegistry();
+    const auto is = [&](int bx, int by, int bz, std::string_view name) { return std::string_view(registry.type(level.block(bx, by, bz)).name) == name; };
+    const auto air = [&](int bx, int by, int bz) { return registry.isAir(level.block(bx, by, bz)); };
+    out.x = x + 0.5;
+    out.y = y - 2 + 0.05;
+    out.z = z + 0.5;
+    if (is(x, y - 1, z, "snow_block") && is(x, y - 2, z, "snow_block")) {
+        out.species = "snow_golem";
+        out.cells = {{{x, y, z}, {x, y - 1, z}, {x, y - 2, z}}};
+        out.count = 3;
+        return true;
+    }
+    if (!is(x, y - 1, z, "iron_block") || !is(x, y - 2, z, "iron_block")) return false;
+    for (int axis = 0; axis < 2; ++axis) {
+        const int ax = axis == 0 ? 1 : 0, az = axis == 0 ? 0 : 1;
+        if (!is(x - ax, y - 1, z - az, "iron_block") || !is(x + ax, y - 1, z + az, "iron_block")) continue;
+        if (!air(x - ax, y, z - az) || !air(x + ax, y, z + az) || !air(x - ax, y - 2, z - az) || !air(x + ax, y - 2, z + az)) continue;
+        out.species = "iron_golem";
+        out.cells = {{{x, y, z}, {x, y - 1, z}, {x, y - 2, z}, {x - ax, y - 1, z - az}, {x + ax, y - 1, z + az}}};
+        out.count = 5;
+        return true;
+    }
+    return false;
+}
+
 }  // namespace falcon

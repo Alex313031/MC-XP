@@ -169,7 +169,6 @@ void GameSession::strikeLightning(int x, int y, int z) {
         const std::string type = mob.species != nullptr ? mob.species->id : std::string();
         if (type == "pig") changes.push_back({mob.id, "zombified_piglin", mob.x, mob.y, mob.z});
         else if (type == "villager") changes.push_back({mob.id, "witch", mob.x, mob.y, mob.z});
-        else if (type == "mooshroom") changes.push_back({mob.id, "cow", mob.x, mob.y, mob.z});
     }
     for (const Changed& change : changes) {  // (after the sweep: a mob put in the world while it is walked over would move the list)
         mobSim_->remove([&change](const Mob& mob) { return mob.id == change.id; });

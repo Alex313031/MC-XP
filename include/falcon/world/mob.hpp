@@ -104,6 +104,7 @@ struct MobKit {
     std::array<const char*, 4> armor{{nullptr, nullptr, nullptr, nullptr}};  // head, chest, legs, feet
     const char* hand = nullptr;
     float handDropChance = 0.085f;  // Mob's DEFAULT_EQUIPMENT_DROP_CHANCE for most weapons; a zombie's iron sword is the game's 2.0 (always drops)
+    bool playerCreated = false;  // a golem the player built (IronGolem.isPlayerCreated): it never turns on them
     bool canPickUpLoot = false;
 };
 [[nodiscard]] MobKit rollMobKit(const std::string& type, int difficulty, const std::function<float()>& random);

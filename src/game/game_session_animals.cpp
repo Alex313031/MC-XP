@@ -75,6 +75,30 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         playWorldSound("item.dye.use", SoundSource::Neutral, 1.0f, 1.0f, &where);
         return true;
     }
+    // MushroomCow.mobInteract: a bowl is filled with stew, and shears take the mushrooms off, which leaves a cow. Grown ones only.
+    if (species == "mooshroom" && !mob->baby() && itemName == "bowl") {
+        if (const auto stew = itemRegistry().find("mushroom_stew")) {
+            if (!creative()) held.shrink(1);
+            if (held.isEmpty()) held = ItemStack(*stew, 1);
+            else {
+                ItemStack filled(*stew, 1);
+                if (!inventory_.add(filled)) itemEntities_.spawn(filled, player_.x, player_.y + 1.0, player_.z, 0.0, 0.2, 0.0, 10, 0.0f);
+            }
+            playWorldSound("entity.mooshroom.milk", SoundSource::Neutral, 1.0f, 1.0f, &where);
+            return true;
+        }
+    }
+    if (species == "mooshroom" && !mob->baby() && itemName == "shears") {
+        const double x = mob->x, y = mob->y, z = mob->z;
+        if (const auto mushroom = itemRegistry().find("red_mushroom")) {
+            itemEntities_.spawn(ItemStack(*mushroom, 5), x, y + 1.0, z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        playWorldSound("entity.mooshroom.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        if (!creative()) damageHeldTool(1);
+        mobSim_->remove([mobId](const Mob& other) { return other.id == mobId; });
+        mobSim_->spawn("cow", x, y, z);
+        return true;
+    }
     // Cow.mobInteract's bucket is the bucket's own: left to useBucket, which fills one with milk.
     if ((species == "cow" || species == "mooshroom") && itemName == "bucket") return false;
 

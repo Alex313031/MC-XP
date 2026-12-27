@@ -16,4 +16,16 @@ struct WitherPattern {
 // Whether the skull just put at (x, y, z) completes the pattern.
 [[nodiscard]] bool findWitherPattern(const Level& level, int x, int y, int z, WitherPattern& out);
 
+// CarvedPumpkinBlock.trySpawnGolem: a pumpkin head over two blocks of snow, or over a T of iron blocks with air either side of its
+// head and its foot.
+struct GolemPattern {
+    const char* species = nullptr;              // "snow_golem" or "iron_golem"
+    std::array<std::array<int, 3>, 5> cells{};  // the blocks it is made of
+    int count = 0;
+    double x = 0.0, y = 0.0, z = 0.0;  // where it stands
+};
+
+// Whether the pumpkin just put at (x, y, z) completes one.
+[[nodiscard]] bool findGolemPattern(const Level& level, int x, int y, int z, GolemPattern& out);
+
 }  // namespace falcon

@@ -1191,6 +1191,16 @@ void GameSession::interact(double dt, bool active) {
                     }
                 }
             }
+            if (const std::string& head = registry_->type(placed).name; !remote_ && mobSim_ && (head == "carved_pumpkin" || head == "jack_o_lantern")) {
+                GolemPattern golem;
+                if (findGolemPattern(renderer_.level(), place[0], place[1], place[2], golem)) {
+                    for (int i = 0; i < golem.count; ++i) {
+                        const std::array<int, 3>& cell = golem.cells[static_cast<std::size_t>(i)];
+                        setBlock(cell[0], cell[1], cell[2], Block::Air);
+                    }
+                    if (Mob* made = mobSim_->spawn(golem.species, golem.x, golem.y, golem.z, true); made != nullptr) made->playerCreated = true;
+                }
+            }
             if (!remote_ && isRail(*registry_, placed)) {
                 connectRail(*registry_, place[0], place[1], place[2], at, [this](int bx, int by, int bz, Block b) { setBlock(bx, by, bz, b); },
                             redstone_ && redstone_->hasNeighborSignal(place[0], place[1], place[2]), true);

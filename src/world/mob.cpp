@@ -594,7 +594,7 @@ bool Mobs::hurt(int id, float amount, double fromX, double fromZ, float knockbac
         m->path.clear();
     } else {
         m->target = 1;
-        if ((m->species->traits & (kMobAngryWhenHurt | kMobAngryWhenLookedAt | kMobNeutralInDaylight)) != 0 && byPlayer) m->angry = 600 + randomInt(400);
+        if ((m->species->traits & (kMobAngryWhenHurt | kMobAngryWhenLookedAt | kMobNeutralInDaylight)) != 0 && byPlayer && !m->playerCreated) m->angry = 600 + randomInt(400);
         if ((m->species->traits & kMobAngryWhenHurt) != 0) {  // the others near it join in
             for (Mob& other : mobs_) {
                 if (&other != m && other.species == m->species && std::abs(other.x - m->x) < 16.0 && std::abs(other.z - m->z) < 16.0 && std::abs(other.y - m->y) < 10.0) {
@@ -2479,6 +2479,7 @@ NbtTag Mobs::toNbt() const {
         t.put("Age", NbtTag::ofInteger(NbtTag::Type::Int, m.growingAge));
         t.put("InLove", NbtTag::ofInteger(NbtTag::Type::Int, m.love));
         t.put("Tame", NbtTag::ofBool(m.tamed));
+        t.put("PlayerCreated", NbtTag::ofBool(m.playerCreated));
         t.put("Sitting", NbtTag::ofBool(m.sitting));
         t.put("CollarColor", NbtTag::ofInteger(NbtTag::Type::Int, m.collarColor));
         t.put("Color", NbtTag::ofInteger(NbtTag::Type::Int, m.woolColor));
@@ -2578,6 +2579,7 @@ void Mobs::fromNbt(const NbtTag& tag) {
             m->growingAge = std::clamp(static_cast<int>(t.getInt("Age")), kAnimalBabyAge, kAnimalBreedCooldown);
             m->love = std::max(0, static_cast<int>(t.getInt("InLove")));
             m->tamed = t.getBool("Tame");
+            m->playerCreated = t.getBool("PlayerCreated");
             m->sitting = t.getBool("Sitting");
             m->collarColor = std::clamp(static_cast<int>(t.getInt("CollarColor", kWolfCollarRed)), 0, static_cast<int>(kAnimalDyes.size()) - 1);
             m->woolColor = std::clamp(static_cast<int>(t.getInt("Color")), 0, static_cast<int>(kAnimalDyes.size()) - 1);
