@@ -2296,6 +2296,26 @@ void Mobs::tickShots(const MobTick& in) {
             }
             continue;
         }
+        if (p.kind == Projectile::Kind::Snowball) {
+            // Snowball.onHitEntity: a push for any monster, three damage for a blaze, and it breaks on what it meets.
+            bool met = false;
+            for (const Mob& m : mobs_) {
+                if (m.dead() || m.species->kind != MobKind::Hostile || !m.box().intersects({p.x - 0.25, p.y - 0.25, p.z - 0.25, p.x + 0.25, p.y + 0.25, p.z + 0.25})) continue;
+                const int id = m.id;
+                if (std::string_view(m.species->id) == "blaze") hurt(id, p.damage, p.x - p.vx, p.z - p.vz, 0.4f, false);
+                else push(id, 0.4f, -p.vx, -p.vz);
+                met = true;
+                break;
+            }
+            if (met || hitBlock || p.age > 100) {
+                if (host_.particle) host_.particle("item_snowball", p.x, p.y, p.z, 0.0, 0.0, 0.0);
+                p.age = 100000;
+            }
+            p.vx *= 0.99;
+            p.vy = p.vy * 0.99 - 0.03;
+            p.vz *= 0.99;
+            continue;
+        }
         if (p.kind == Projectile::Kind::WitherSkull) {
             // WitherSkull.onHit: eight damage and Wither II, and a small blast where it lands.
             const double hw = static_cast<double>(in.playerWidth) / 2.0 + 0.3;
