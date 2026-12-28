@@ -268,6 +268,8 @@ GameSession::GameSession(ScreenServices& services, const ResourceManager& resour
       // The pool holds every core the Highest FPS Test may activate; setActiveWorkers() decides how many
       // take jobs: all but one while loading, all but two while playing, and every core for the test.
       renderer_(models_, info.seed, info.style, std::clamp(everyCore(), 3u, 32u), overworld_, dataRoot_) {
+    // Before any block's storage is destroyed (a broken or replaced block, a command moving one), a menu showing it lets go.
+    storages_.beforeRemove = [this](const BlockStorages::Pos&, const BlockStorage& storage) { onBlockStorageRemoved(storage); };
     falcon::log::line("chunk workers: %u of %u logical processors (%u while loading, %u for LODs)\n", workerCount(), logicalCores(), loadWorkerCount(), lodWorkerCount());
     // The particles of this world: their pictures come out of the game's own assets (particles/<name>.json and textures/particle/), and the light of the block a
     // particle is in is the world's own, a torch in the hand included - the same one the entities round it are drawn with.
