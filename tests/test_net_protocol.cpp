@@ -1648,6 +1648,86 @@ void test_server_world_state() {
     }
 }
 
+void test_nbt_text_components() {
+    auto nbtStr = [](std::string s) {
+        NbtTag t;
+        t.type = NbtTag::Type::String;
+        t.text = std::move(s);
+        return t;
+    };
+    auto nbtByte = [](int v) {
+        NbtTag t;
+        t.type = NbtTag::Type::Byte;
+        t.integer = v;
+        return t;
+    };
+    auto nbtList = [](std::vector<NbtTag> items) {
+        NbtTag t;
+        t.type = NbtTag::Type::List;
+        t.items = std::move(items);
+        return t;
+    };
+    auto nbtComp = [](std::vector<std::pair<std::string, NbtTag>> fields) {
+        NbtTag t;
+        t.type = NbtTag::Type::Compound;
+        t.fields = std::move(fields);
+        return t;
+    };
+
+    // Legacy § codes and Bungee/Spigot §x§R§R§G§G§B§B hex inside NBT text are parsed without stripping literal <tags>.
+    {
+        const NbtTag tag = nbtStr("\xC2\xA7" "a\xC2\xA7" "lHeader \xC2\xA7" "x\xC2\xA7" "1\xC2\xA7" "2\xC2\xA7" "a\xC2\xA7" "b\xC2\xA7" "e\xC2\xA7" "f<red>");
+        const StyledText styled = componentToStyled(tag);
+        CHECK(styled.size() == 2);
+        if (styled.size() == 2) {
+            CHECK(styled[0].hasColor && styled[0].rgb == 0x55FF55 && styled[0].bold && styled[0].text == "Header ");
+            CHECK(styled[1].hasColor && styled[1].rgb == 0x12ABEF && !styled[1].bold && styled[1].text == "<red>");
+        }
+    }
+    // Heterogeneous NBT list wrappers ({ "": "..." }) inside extra are preserved.
+    {
+        const NbtTag comp = nbtComp({
+            {"text", nbtStr("Hi ")},
+            {"color", nbtStr("gold")},
+            {"extra", nbtList({
+                          nbtComp({{"", nbtStr("<Steve>")}}),
+                          nbtComp({{"text", nbtStr("!")}, {"color", nbtStr("#336699")}, {"italic", nbtByte(1)}}),
+                      })},
+        });
+        const StyledText styled = componentToStyled(comp);
+        CHECK(plainText(styled) == "Hi <Steve>!");
+        CHECK(styled.size() == 2);
+        if (styled.size() == 2) {
+            CHECK(styled[0].rgb == 0xFFAA00 && styled[0].text == "Hi <Steve>");
+            CHECK(styled[1].rgb == 0x336699 && styled[1].italic && styled[1].text == "!");
+        }
+    }
+    // Translated components preserve styled `with` arguments and inherit parent colour on plain args.
+    {
+        setComponentTranslator([](const std::string& key) {
+            if (key == "chat.type.text") return std::string("<%s> %s");
+            return key;
+        });
+        const NbtTag comp = nbtComp({
+            {"translate", nbtStr("chat.type.text")},
+            {"color", nbtStr("gray")},
+            {"with", nbtList({
+                         nbtComp({{"text", nbtStr("Alex")}, {"color", nbtStr("#ff8800")}, {"bold", nbtByte(1)}}),
+                         nbtStr("hello"),
+                     })},
+        });
+        const StyledText styled = componentToStyled(comp);
+        CHECK(plainText(styled) == "<Alex> hello");
+        CHECK(styled.size() == 3);
+        if (styled.size() == 3) {
+            CHECK(styled[0].rgb == 0xAAAAAA && styled[0].text == "<");
+            CHECK(styled[1].rgb == 0xFF8800 && styled[1].bold && styled[1].text == "Alex");
+            CHECK(styled[2].rgb == 0xAAAAAA && !styled[2].bold && styled[2].text == "> hello");
+        }
+        setComponentTranslator({});
+    }
+}
+
 int main() {
     test_varints();
     test_reader_runs_out();
@@ -1673,6 +1753,7 @@ int main() {
     test_teleport_resolution();
     test_explode_knockback();
     test_server_world_state();
+    test_nbt_text_components();
 #ifdef _WIN32
     test_encrypted_connection();
 #endif
