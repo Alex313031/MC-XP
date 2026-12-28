@@ -684,7 +684,9 @@ QuadList BlockModels::bakeModel(const std::string& rawName, int xRot, int yRot, 
                 const json& f = fi.value();
                 if (dir < 0 || !f.is_object()) continue;
                 ModelQuad quad;
-                std::string texture = resolve(f.value("texture", std::string("#missing")));
+                std::string ref = f.value("texture", std::string("#missing"));
+                if (model->textures.count(ref) != 0) ref.insert(0, 1, '#');  // (a face may name its picture without the '#', as the heavy core's do)
+                std::string texture = resolve(ref);
                 const bool forceTranslucent = !texture.empty() && texture[0] == '~';
                 if (forceTranslucent) texture.erase(0, 1);
                 quad.layer = layerFor(texture);
