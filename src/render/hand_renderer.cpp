@@ -1355,13 +1355,6 @@ void HandRenderer::rescanSpecialChunk(ChunkPos pos, const Chunk& chunk, SpecialC
             }
         }
         if (!candidate) continue;
-        if (section->isUniform()) {
-            const Block b = section->uniform;
-            const int lx = 0, lz = 0;
-            (void)lx;
-            (void)lz;
-            // A uniform section holds 4096 copies: record each one below with the same loop so the coordinates stay exact.
-        }
         for (int i = 0; i < kSectionVolume; ++i) {
             const Block b = section->atIndex(i);
             const std::size_t id = stateId(b);
