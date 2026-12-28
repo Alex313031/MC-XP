@@ -1,4 +1,9 @@
 // The multiplayer protocol's data: the byte reader and writer and the item stacks as the network writes them (no game data is needed).
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX  // keep std::max/std::min usable when a Windows header is pulled in below
+#endif
+#endif
 #include "test_net_vectors.hpp"
 
 #include "falcon/game/overlays.hpp"

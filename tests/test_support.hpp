@@ -10,6 +10,15 @@
 #include <ws2tcpip.h>
 #undef near  // <windef.h> defines these two as empty macros; the helper below is called near()
 #undef far
+#undef small  // <rpcndr.h> defines small as char; local variables use that name
+#ifdef FAR  // keep Winsock's FD_* macros well-formed after removing the lowercase macros
+#undef FAR
+#define FAR
+#endif
+#ifdef NEAR
+#undef NEAR
+#define NEAR
+#endif
 #endif
 
 #include "falcon/assets/nbt.hpp"
