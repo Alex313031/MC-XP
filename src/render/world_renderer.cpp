@@ -978,6 +978,14 @@ std::uint32_t WorldRenderer::stampOf(ChunkPos pos) const {
     return it == editStamps_.end() ? 0 : it->second;
 }
 
+std::uint64_t WorldRenderer::chunkIdentity(ChunkPos pos) const {
+    if (level_.chunk(pos) == nullptr) return 0;
+    const auto it = chunkIds_.find(pos);
+    return it == chunkIds_.end() ? 0 : it->second;
+}
+
+std::uint32_t WorldRenderer::chunkEditStamp(ChunkPos pos) const { return stampOf(pos); }
+
 bool WorldRenderer::neighborsLoaded(ChunkPos pos) const {
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
@@ -1239,6 +1247,7 @@ void WorldRenderer::acceptChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk, std:
     const bool litByServer = chunk->light != nullptr;
     const bool replaced = level_.chunk(pos) != nullptr;
     if (replaced) dropSections(pos);  // clear stale section meshes and meshRequested_ so a resent chunk remeshes cleanly
+    chunkIds_[pos] = nextChunkId_++;
     level_.putChunk(pos, std::move(chunk));
     if (summary) publishRealSummary(pos, std::move(summary));
     // This chunk may complete the surroundings of itself and of its eight neighbours: they can be lit now, and a chunk that already has its light can be meshed.
@@ -1363,6 +1372,7 @@ void WorldRenderer::dropSections(ChunkPos pos) {
         }
     }
     editStamps_.erase(pos);
+    chunkIds_.erase(pos);
     lightStamps_.erase(pos);
     lightRequested_.erase(pos);
 }
@@ -2050,6 +2060,7 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
     lightRequested_.clear();
     lightStamps_.clear();
     editStamps_.clear();
+    chunkIds_.clear();
     meshRequested_.clear();
     meshPending_.clear();
     meshGen_.clear();
