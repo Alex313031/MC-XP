@@ -1553,6 +1553,17 @@ void test_server_world_state() {
         CHECK(sound.calls == 1);
     }
 
+    // set_chunk_cache_center (96): tracks the chunk coordinates the server centres its chunk window on, and resets on a new login.
+    {
+        Writer w;
+        w.varint(64);
+        w.varint(-3);
+        client.injectPlayPacket(96, w.data, h);
+        CHECK(client.chunkCenter().x == 64 && client.chunkCenter().z == -3);
+        client.injectPlayPacket(50, join_game(7, "minecraft:overworld"), h);
+        CHECK(client.chunkCenter().x == 0 && client.chunkCenter().z == 0);
+    }
+
     // command_suggestions (15): the number of the question, the range in the command text, and the suggestions (each with an optional tooltip).
     {
         struct Seen {
