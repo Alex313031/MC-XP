@@ -96,8 +96,12 @@ for the generator alone, on one thread or many, with no window.
 The frame thread does about 2 ms of work a frame on both; the Vulkan layer costs about 0.3 ms a frame more than the OpenGL driver. Pipelines are not the cost (six were made in
 a world run, 0.14 to 0.7 ms each: the driver keeps its own cache). What was: the upload arena gave back every chunk bigger than a normal one after each frame, so when meshes
 streamed in each big upload was a `vkAllocateMemory` and a map a few frames later, again and again; p99 CPU per frame was 16 to 39 ms against OpenGL's 4 to 6. Chunks are
-now kept until they have been unused for about ten seconds: p99 5.2 ms. A thread for submitting and presenting was not added: with 2 ms of CPU against 4 ms of GPU per frame there
-is little to overlap, and presenting cannot be measured with a window that is never shown.
+now kept until they have been unused for about ten seconds: p99 5.2 ms. Presenting has a thread of its own since 2026-12-28 (acquire, copy, submit, present: about 0.45 ms a frame on the
+frame thread before; `FALCON_VK_NO_PRESENT_THREAD=1` puts it back there), and only the copy onto the window waits for the window's image, not the whole frame.
+Render distance 24 with LODs at 1920 x 1080 on the RX 580: 7.3 to 8.0 ms a frame threaded, 8.2 without, OpenGL 7.3; p99 19 to 23 ms against 26 (noisy: the card changes its clocks).
+To measure this, `FALCON_PRESENT_HIDDEN=1` makes a hidden window present as a shown one does (without it a hidden Vulkan run shows nothing at all), with
+`FALCON_NO_PACING=1` and `FALCON_FRAME_AHEAD=2` for both APIs. A shown window was not measured.
+
 ## The LODs: making the distant world
 
 `--lod-bench <chunks>` times making every tile the quadtree wants for a radius, with no frame, no queue and no GPU (the columns read are the noise and the biome,
