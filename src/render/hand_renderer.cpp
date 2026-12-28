@@ -355,10 +355,7 @@ float HandRenderer::equipProgress(double partialTick, bool offhand) const {
 HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, const ItemModelProperties& properties, const std::string& context) {
     DisplayModel model;
     const ResolvedItemModel& resolved = icons_.resolved(stack.type().itemModel, context, properties);
-    // A shield is drawn by code in the game (ShieldSpecialRenderer and ShieldModel): its item model carries no geometry, so its
-    // plate and handle are built here from the shield's own picture, exactly as ShieldModel.createLayer makes them.
-    const bool shield = stack.type().name == "shield";
-    if (!shield && (resolved.empty || resolved.parts.empty())) return model;
+    if (resolved.empty || resolved.parts.empty()) return model;
     const auto transform = [&](const ItemModelInfo& info) {
         DisplayTransform t = info.transform(context);
         if (!t.present && context == "firstperson_lefthand") t = info.transform("firstperson_righthand");
@@ -382,32 +379,6 @@ HandRenderer::DisplayModel HandRenderer::buildHeldModel(const ItemStack& stack, 
             out.push_back(v);
         }
     };
-    if (shield) {
-        const int layer = models_.layerFor("entity/shield/shield_base");
-        const auto shadeOf = [](const std::array<double, 3>& n) {
-            constexpr double kL0[3] = {0.161696, 0.808479, -0.565936};
-            constexpr double kL1[3] = {-0.161696, 0.808479, 0.565936};
-            const double lit = std::max(0.0, n[0] * kL0[0] + n[1] * kL0[1] + n[2] * kL0[2]) + std::max(0.0, n[0] * kL1[0] + n[1] * kL1[1] + n[2] * kL1[2]);
-            return static_cast<float>(std::min(1.0, lit * 0.6 + 0.4));
-        };
-        const auto addBox = [&](double tu, double tv, double x, double y, double z, double w, double h, double d) {
-            for (const BoxFace& face : boxFaces(tu, tv, x, y, z, w, h, d, 0.0)) {
-                const auto pt = [](const std::array<double, 3>& p) {
-                    return std::array<float, 3>{static_cast<float>((p[0] + 8.0) / 16.0), static_cast<float>((p[1] + 8.0) / 16.0), static_cast<float>((p[2] + 8.0) / 16.0)};
-                };
-                const std::array<std::array<float, 3>, 4> pos = {{pt(face.tl), pt(face.tr), pt(face.bl), pt(face.br)}};
-                const std::array<std::array<float, 2>, 4> uv = {{{static_cast<float>(face.u0 / 64.0), static_cast<float>(face.v0 / 64.0)},
-                                                                 {static_cast<float>(face.u1 / 64.0), static_cast<float>(face.v0 / 64.0)},
-                                                                 {static_cast<float>(face.u0 / 64.0), static_cast<float>(face.v1 / 64.0)},
-                                                                 {static_cast<float>(face.u1 / 64.0), static_cast<float>(face.v1 / 64.0)}}};
-                push(model.vertices, pos, uv, layer, 0xFFFFFFu, shadeOf(face.normal));
-            }
-        };
-        addBox(0.0, 0.0, -6.0, -11.0, -2.0, 12.0, 22.0, 1.0);
-        addBox(26.0, 0.0, -1.0, -3.0, -1.0, 2.0, 6.0, 6.0);
-        model.empty = model.vertices.empty();
-        return model;
-    }
     for (const IconPart& part : resolved.parts) {
         const auto info = models_.itemModelInfo(part.model);
         if (!info) continue;
@@ -890,8 +861,7 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         const double power = 1.0 - std::pow(fraction, 27.0);
         pose = sway * translate(power * 0.6 * s, bob - power * 0.5, 0.0) * rotY(s * power * 90.0) * rotX(power * 10.0) * rotZ(s * power * 30.0) * arm;
     } else if (name == "shield") {
-        // The BLOCK use animation: the shield comes up in front of the player, face-on towards them.
-        pose = sway * translate(0.0, -0.28 + static_cast<double>(equip) * -0.6, -0.6) * scaleBy(0.9, 0.9, 0.9);
+        // ItemUseAnimation.BLOCK uses the base arm transform; shield_blocking.json provides the raised display transform.
     } else if (name == "bow" || name == "crossbow" || name == "trident") {
         const double elapsed = properties.useDuration;
         double pull = elapsed / 20.0;
@@ -908,8 +878,7 @@ void HandRenderer::drawHand(WorldRenderer& world, const HandFrame& frame, bool o
         const double wobble = std::sin((elapsed - 0.1) * 1.3) * std::max(0.0, pull - 0.1) * 0.004;
         pose = pose * rotZ(s * -9.785) * translate(0.0, wobble, pull * (name == "trident" ? 0.2 : 0.04)) * scaleBy(1.0, 1.0, 1.0 + pull * 0.2) * rotY(s * -45.0);
     }
-    const M4 modelTurn = name == "shield" ? rotY(180.0) : translate(0.0, 0.0, 0.0);
-    pose = pose * applyTransform(model.transform, leftHand) * modelTurn * translate(-0.5, -0.5, -0.5);
+    pose = pose * applyTransform(model.transform, leftHand) * translate(-0.5, -0.5, -0.5);
 
     const float aspect = static_cast<float>(frame.width) / static_cast<float>(std::max(1, frame.height));
     // ItemInHandRenderer.renderArmWithItem takes a stack that carries a map_id (a filled map) out of the item's own model and draws
