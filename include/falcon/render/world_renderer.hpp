@@ -427,6 +427,7 @@ private:
         std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};
         std::uint64_t visibility = kVisibilityOpen;  // how the faces of the section connect (occlusion culling)
         std::vector<std::uint16_t> entityIds;        // the pack's mc_Entity id per vertex, in the same order as vertices
+        bool skipped = false;                        // worker skipped meshing because the section moved out of range
     };
     struct ChunkResult {
         ChunkPos pos;
@@ -640,11 +641,16 @@ private:
     std::unordered_map<ChunkPos, std::uint32_t, ChunkPosHash> editStamps_;
     int batchDepth_ = 0;
     std::unordered_map<SectionKey, int, SectionKeyHash> editRemesh_;  // sections whose remesh after a batch is with a worker, and how many times it came back stale
+    struct RemoteEvent {
+        enum class Kind : std::uint8_t { Chunk, Forget, ForgetAll, Light };
+        Kind kind = Kind::Chunk;
+        ChunkPos pos{};
+        std::shared_ptr<Chunk> chunk;
+        ChunkLightPatch light;
+    };
     bool remote_ = false;
     std::mutex remoteMutex_;
-    std::vector<std::pair<ChunkPos, std::shared_ptr<Chunk>>> remoteChunks_;
-    std::vector<std::pair<ChunkPos, ChunkLightPatch>> remoteLights_;
-    std::vector<ChunkPos> remoteForgets_;
+    std::vector<RemoteEvent> remoteEvents_;
     std::vector<SectionKey> batchTouched_;
     std::unordered_set<ChunkPos, ChunkPosHash> batchLight_;
 
