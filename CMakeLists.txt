@@ -873,14 +873,15 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
     {
         BLOCK \"040904B0\"
         {
-            VALUE \"FileDescription\", \"Falcon\"
+            VALUE \"FileDescription\", \"Falcon Minecraft Clone\"
             VALUE \"ProductName\", \"Falcon\"
             VALUE \"InternalName\", \"Falcon\"
             VALUE \"OriginalFilename\", \"Falcon.exe\"
             VALUE \"FileVersion\", \"${PROJECT_VERSION}\"
             VALUE \"ProductVersion\", \"${PROJECT_VERSION}\"
             VALUE \"CompanyName\", \"Falcon project\"
-            VALUE \"LegalCopyright\", \"Copyright (c) 2026 Falcon contributors. Apache License 2.0.\"
+            VALUE \"LegalCopyright\", \"Copyright (c) 2026 Falcon contributors.\"
+            VALUE \"LegalTrademarks\", \"Apache License 2.0\"
             VALUE \"Comments\", \"https://github.com/itarqos5/Falcon\"
         }
     }

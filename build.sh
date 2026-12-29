@@ -136,6 +136,18 @@ run_cmake() {
   BUILD_DIR="${BUILD_ROOT}/${label}"
   DIST_DIR="${DIST_ROOT}/${label}"
 
+  # The dependencies' sources are shared by every target, and so is the place
+  # their libraries are built in (build/_deps/<name>-build). A library built
+  # for another target would be linked as it is (it looks up to date), so the
+  # built libraries are thrown away when the target changes; the downloaded
+  # sources stay.
+  local last_target_file="${DEPS_DIR}/.last_target"
+  if [ -d "$DEPS_DIR" ] && [ "$(cat "$last_target_file" 2>/dev/null || true)" != "$label" ]; then
+    rm -rf "${DEPS_DIR}"/*-build
+  fi
+  mkdir -p "$DEPS_DIR"
+  echo "$label" > "$last_target_file"
+
   # CMAKE_ARGS is split on spaces on purpose (it is a list of -D arguments).
   # shellcheck disable=SC2086
   try cmake -S "$HERE" -B "$BUILD_DIR" -G Ninja \

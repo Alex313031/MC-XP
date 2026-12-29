@@ -64,8 +64,31 @@ AssetSearchResult locateAssets(const std::optional<fs::path>& explicitDir) {
         return result;
     }
 
+    // A portable copy: the game's files beside the program, in game/<version>/ (assets/, data/ and the data tables, as
+    // tools/export_data_tables.sh writes them). 26.4 first, then whatever version is there.
+    const auto findIn = [&](const fs::path& game, const std::string& where) {
+        const fs::path own = normalizeRoot(game / "26.4" / "assets");
+        if (isValidAssetRoot(own)) {
+            result.location = AssetLocation{own, where + " 26.4 game assets"};
+            return true;
+        }
+        std::error_code ec;
+        for (fs::directory_iterator version(game, ec), end; !ec && version != end; version.increment(ec)) {
+            std::error_code dirEc;
+            if (!version->is_directory(dirEc)) continue;
+            const fs::path assets = normalizeRoot(version->path() / "assets");
+            if (!isValidAssetRoot(assets)) continue;
+            result.location = AssetLocation{assets, where + " " + version->path().filename().string() + " game assets"};
+            return true;
+        }
+        return false;
+    };
+    if (const auto beside = executableDir()) {
+        if (findIn(*beside / "game", "the game folder beside the program:")) return result;
+    }
+
 #ifndef _WIN32
-    result.notes.push_back("no assets folder was given (--assets <folder>, or FALCON_ASSETS_DIR; the Falcon launcher passes it)");
+    result.notes.push_back("no assets folder was given (--assets <folder>, or FALCON_ASSETS_DIR; the Falcon launcher passes it) and there is no game/<version>/assets beside the program");
     return result;
 #else
     // 1. The Falcon launcher's own install: %LOCALAPPDATA%\Falcon\game\26.4\assets. The launcher downloads and
@@ -73,20 +96,7 @@ AssetSearchResult locateAssets(const std::optional<fs::path>& explicitDir) {
     //    is also where the client's default --data looks. This is the normal fallback when Falcon.exe is started
     //    directly rather than through the launcher (which passes --assets itself).
     if (const auto falcon = falconDataDir()) {
-        const fs::path game = *falcon / "game";
-        const fs::path own = game / "26.4" / "assets";
-        if (isValidAssetRoot(normalizeRoot(own))) {
-            result.location = AssetLocation{normalizeRoot(own), "the Falcon launcher's 26.4 game assets"};
-            return result;
-        }
-        std::error_code ec;
-        for (fs::directory_iterator version(game, ec), end; !ec && version != end; version.increment(ec)) {
-            if (!version->is_directory()) continue;
-            const fs::path assets = normalizeRoot(version->path() / "assets");
-            if (!isValidAssetRoot(assets)) continue;
-            result.location = AssetLocation{assets, "the Falcon launcher's " + version->path().filename().string() + " game assets"};
-            return result;
-        }
+        if (findIn(*falcon / "game", "the Falcon launcher's")) return result;
     }
 
     // 2. A launcher that unpacks a version keeps its files inside its own build folders, in a layout that is the same for all of them:

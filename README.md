@@ -69,11 +69,33 @@ On startup it looks for assets in this order:
 
 1. `--assets <dir>`
 2. the `FALCON_ASSETS_DIR` environment variable
-3. the Falcon launcher's own install, `%LOCALAPPDATA%\Falcon\game\26.4\assets` (it downloads and
+3. a portable copy beside the program: `game\<version>\assets` in the folder `Falcon.exe` is in
+   (`game\26.4` first, then any other version folder there)
+4. the Falcon launcher's own install, `%LOCALAPPDATA%\Falcon\game\26.4\assets` (it downloads and
    unpacks the game there; the data tables sit next to it), so running `Falcon.exe` directly works
-   after the launcher has installed the game
-4. on Windows, the newest `26.4\assets` tree that another launcher has already unpacked under
+   after the launcher has installed the game. Windows XP has no `%LOCALAPPDATA%`: there the folder is
+   `C:\Documents and Settings\<you>\Local Settings\Application Data\Falcon\game\<version>\assets`
+5. on Windows, the newest `26.4\assets` tree that another launcher has already unpacked under
    `%APPDATA%` (a fallback for development)
+
+The folder that holds `assets` must also hold the game's `data` folder and Falcon's data tables
+(`registries.json`, `model-states.json`, `gameplay-facts.json` ...): a world cannot open without them.
+
+### Making the game folder from your own copy of the game
+
+The launcher does not run on every system Falcon does (Windows XP), and the published data tables are
+26.3's. `tools/export_data_tables.sh` makes the whole folder from a copy of Minecraft that the official
+launcher has installed on a Linux PC (it needs the game to have been started once, so that its files and
+its Java runtime are there):
+
+```sh
+tools/export_data_tables.sh            # -> assets/<version>/  (git-ignored): assets/, data/ and the 12 data tables
+```
+
+It runs the game's own data generator and `tools/data_exporter/FalconExport.java` against your jar, with
+the Java runtime the launcher downloaded; nothing is downloaded and nothing of the game is in the
+repository. Copy the resulting folder to the other PC as `game\<version>\` beside `Falcon.exe` (or to the
+launcher's place above) and start `Falcon.exe` with no options.
 
 A plain `.minecraft` folder is not enough: the title screen needs the button sprites, logo, font
 sheets and `en_us.json`, which the launcher keeps inside the client jar rather than in

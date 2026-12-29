@@ -1,6 +1,18 @@
 #include "falcon/platform/dirs.hpp"
 
 #include <cstdlib>
+#include <system_error>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#endif
 
 namespace falcon {
 
@@ -32,6 +44,12 @@ std::optional<std::filesystem::path> minecraftDir() {
 std::optional<std::filesystem::path> falconDataDir() {
 #ifdef _WIN32
     if (const auto local = environmentPath("LOCALAPPDATA")) return *local / "Falcon";
+    // Windows XP has the folder ("Local Settings\Application Data" of the profile, under a name that follows the system's language) but
+    // not the variable, which came with Vista: the shell is asked for it.
+    wchar_t folder[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, folder)) && folder[0] != L'\0') {
+        return std::filesystem::path(folder) / "Falcon";
+    }
     return std::nullopt;
 #elif defined(__APPLE__)
     // A Mac's own place for a program's data, as the game itself uses it.
@@ -41,6 +59,22 @@ std::optional<std::filesystem::path> falconDataDir() {
     // The XDG rule: $XDG_DATA_HOME when it is an absolute path, else ~/.local/share.
     if (const auto data = environmentPath("XDG_DATA_HOME"); data && data->is_absolute()) return *data / "Falcon";
     if (const auto home = environmentPath("HOME")) return *home / ".local" / "share" / "Falcon";
+    return std::nullopt;
+#endif
+}
+
+std::optional<std::filesystem::path> executableDir() {
+#ifdef _WIN32
+    wchar_t file[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, file, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return std::nullopt;
+    return std::filesystem::path(file).parent_path();
+#elif defined(__linux__)
+    std::error_code ec;
+    const std::filesystem::path file = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (ec || file.empty()) return std::nullopt;
+    return file.parent_path();
+#else
     return std::nullopt;
 #endif
 }
