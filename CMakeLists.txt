@@ -844,6 +844,21 @@ add_custom_command(
 )
 target_sources(falcon_core PRIVATE "${FALCON_MARK_CPP}")
 
+# Where no icon is linked into the program as a resource (everything but Windows), the window's icon is the same
+# resources/falcon_icon.png packed into the program, scaled to the sizes a window manager asks for when the window opens.
+if(NOT WIN32)
+    set(FALCON_APP_ICON_CPP "${CMAKE_CURRENT_BINARY_DIR}/falcon_app_icon_data.cpp")
+    add_custom_command(
+        OUTPUT "${FALCON_APP_ICON_CPP}"
+        COMMAND "${falcon_make_blob_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_icon.png" "${FALCON_APP_ICON_CPP}"
+                "falcon/platform/app_icon.hpp" "falcon::kFalconIconPng" "falcon::kFalconIconPngSize"
+        DEPENDS "${falcon_make_blob_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/resources/falcon_icon.png"
+        COMMENT "Packing the Falcon icon into the client"
+        VERBATIM
+    )
+    target_sources(falcon_base PRIVATE "${FALCON_APP_ICON_CPP}")
+endif()
+
 # The exe's own icon (Explorer, the pinned taskbar shortcut) and the window's title-bar / taskbar icon are
 # the Falcon logo: resources/falcon_icon.png is scaled to the standard icon sizes at build time and packed
 # into an .ico that is linked into the exe as a resource, together with the file's version information

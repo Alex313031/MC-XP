@@ -19,7 +19,13 @@
 #include <GLFW/glfw3native.h>
 #endif
 
+#ifndef _WIN32
+#include "falcon/assets/image.hpp"
+#include "falcon/platform/app_icon.hpp"
+#endif
+
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -393,6 +399,49 @@ void Window::setIconFromExecutable() {
     if (HICON smallIcon = load(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON))) {
         SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallIcon));
     }
+#else
+    // No icon resource here: the picture packed into the program, in the sizes a title bar, a task list and a window
+    // switcher show (the window manager takes the nearest). Wayland has no window icons at all (GLFW says so and does nothing).
+    if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) return;
+    const auto master = decodePng(std::vector<unsigned char>(kFalconIconPng, kFalconIconPng + kFalconIconPngSize));
+    if (!master || master->empty() || master->width != master->height) return;
+    std::vector<Image> images;
+    for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
+        if (size > master->width) break;
+        // (averaging the pixels each new one covers, the colours weighted by alpha so the transparent surround does not tint the edge)
+        Image out;
+        out.width = out.height = size;
+        out.rgba.assign(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
+        const double ratio = static_cast<double>(master->width) / size;
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                const double x0 = x * ratio, x1 = (x + 1) * ratio, y0 = y * ratio, y1 = (y + 1) * ratio;
+                double r = 0.0, g = 0.0, b = 0.0, a = 0.0, weight = 0.0;
+                for (int sy = static_cast<int>(y0); sy < std::min(master->height, static_cast<int>(std::ceil(y1))); ++sy) {
+                    const double wy = std::min(y1, sy + 1.0) - std::max(y0, static_cast<double>(sy));
+                    for (int sx = static_cast<int>(x0); sx < std::min(master->width, static_cast<int>(std::ceil(x1))); ++sx) {
+                        const double w = wy * (std::min(x1, sx + 1.0) - std::max(x0, static_cast<double>(sx)));
+                        const unsigned char* p = master->rgba.data() + (static_cast<std::size_t>(sy) * static_cast<std::size_t>(master->width) + static_cast<std::size_t>(sx)) * 4;
+                        const double alpha = p[3] / 255.0;
+                        r += p[0] * alpha * w;
+                        g += p[1] * alpha * w;
+                        b += p[2] * alpha * w;
+                        a += alpha * w;
+                        weight += w;
+                    }
+                }
+                unsigned char* d = out.rgba.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
+                if (a > 0.0) {
+                    d[0] = static_cast<unsigned char>(std::lround(std::clamp(r / a, 0.0, 255.0)));
+                    d[1] = static_cast<unsigned char>(std::lround(std::clamp(g / a, 0.0, 255.0)));
+                    d[2] = static_cast<unsigned char>(std::lround(std::clamp(b / a, 0.0, 255.0)));
+                }
+                if (weight > 0.0) d[3] = static_cast<unsigned char>(std::lround(std::clamp(a / weight, 0.0, 1.0) * 255.0));
+            }
+        }
+        images.push_back(std::move(out));
+    }
+    setIcon(images);
 #endif
 }
 

@@ -1,6 +1,9 @@
 // Build-time helper: makes a Windows .ico from one square master PNG. The master is scaled down to the
-// sizes Windows asks for (16 to 256) and each size is stored as a PNG-compressed entry, which Windows
-// Vista and later understand. Used to give Falcon.exe and its window the Falcon icon.
+// sizes Windows asks for (16 to 256). Every size below 256 is stored the classic way, as an uncompressed
+// 32-bit bitmap (a BITMAPINFOHEADER, the BGRA pixels bottom-up, then the 1-bit transparency mask): that is
+// the only kind Windows XP reads, and the only kind many other icon readers (file managers, Wine) show.
+// Only the 256 px entry is a PNG, as Windows Vista and later expect; XP skips it.
+// Used to give Falcon.exe and its window the Falcon icon.
 //
 //   make_ico <out.ico> <master.png>
 
@@ -73,6 +76,46 @@ void appendBytes(void* context, void* data, int size) {
     bytes->insert(bytes->end(), p, p + size);
 }
 
+// One icon image as a device-independent bitmap, the way an .ico holds it: the header says twice the height (the
+// colour picture and the mask stacked), the rows run bottom-up, and each mask row is padded to 32 bits. A mask bit
+// is set where the pixel is fully transparent (what systems that ignore the alpha channel go by).
+Bytes encodeDib(const Bytes& rgba, int size) {
+    const std::uint32_t colourBytes = static_cast<std::uint32_t>(size) * static_cast<std::uint32_t>(size) * 4;
+    const std::uint32_t maskRow = ((static_cast<std::uint32_t>(size) + 31) / 32) * 4;
+    const std::uint32_t maskBytes = maskRow * static_cast<std::uint32_t>(size);
+    Bytes out;
+    out.reserve(40 + colourBytes + maskBytes);
+    put32(out, 40);                                       // biSize
+    put32(out, static_cast<std::uint32_t>(size));         // biWidth
+    put32(out, static_cast<std::uint32_t>(size) * 2);     // biHeight: picture + mask
+    put16(out, 1);                                        // biPlanes
+    put16(out, 32);                                       // biBitCount
+    put32(out, 0);                                        // biCompression: BI_RGB
+    put32(out, colourBytes + maskBytes);                  // biSizeImage
+    put32(out, 0);                                        // biXPelsPerMeter
+    put32(out, 0);                                        // biYPelsPerMeter
+    put32(out, 0);                                        // biClrUsed
+    put32(out, 0);                                        // biClrImportant
+    for (int y = size - 1; y >= 0; --y) {
+        for (int x = 0; x < size; ++x) {
+            const std::uint8_t* p = rgba.data() + (static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
+            out.push_back(p[2]);
+            out.push_back(p[1]);
+            out.push_back(p[0]);
+            out.push_back(p[3]);
+        }
+    }
+    for (int y = size - 1; y >= 0; --y) {
+        Bytes row(maskRow, 0);
+        for (int x = 0; x < size; ++x) {
+            const std::uint8_t alpha = rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4 + 3];
+            if (alpha == 0) row[static_cast<std::size_t>(x) / 8] |= static_cast<std::uint8_t>(0x80 >> (x % 8));
+        }
+        out.insert(out.end(), row.begin(), row.end());
+    }
+    return out;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -96,26 +139,28 @@ int main(int argc, char** argv) {
     }
 
     static constexpr int kSizes[] = {16, 24, 32, 48, 64, 128, 256};
-    std::vector<Bytes> pngs;
+    std::vector<Bytes> entries;
     for (const int size : kSizes) {
         const Bytes pixels = scaleDown(master, width, size);
-        Bytes png;
-        if (stbi_write_png_to_func(appendBytes, &png, size, size, 4, pixels.data(), size * 4) == 0) {
+        Bytes entry;
+        if (size < 256) {
+            entry = encodeDib(pixels, size);  // (a bitmap, not a PNG: see the top of the file)
+        } else if (stbi_write_png_to_func(appendBytes, &entry, size, size, 4, pixels.data(), size * 4) == 0) {
             std::fprintf(stderr, "make_ico: cannot encode the %dpx icon\n", size);
             stbi_image_free(master);
             return 1;
         }
-        pngs.push_back(std::move(png));
+        entries.push_back(std::move(entry));
     }
     stbi_image_free(master);
 
     Bytes out;
     put16(out, 0);  // reserved
     put16(out, 1);  // type: icon
-    put16(out, static_cast<std::uint16_t>(pngs.size()));
+    put16(out, static_cast<std::uint16_t>(entries.size()));
 
-    std::uint32_t offset = 6 + 16 * static_cast<std::uint32_t>(pngs.size());
-    for (std::size_t i = 0; i < pngs.size(); ++i) {
+    std::uint32_t offset = 6 + 16 * static_cast<std::uint32_t>(entries.size());
+    for (std::size_t i = 0; i < entries.size(); ++i) {
         const auto dim = static_cast<std::uint8_t>(kSizes[i] == 256 ? 0 : kSizes[i]);
         out.push_back(dim);  // width  (0 means 256)
         out.push_back(dim);  // height
@@ -123,11 +168,11 @@ int main(int argc, char** argv) {
         out.push_back(0);    // reserved
         put16(out, 1);       // colour planes
         put16(out, 32);      // bits per pixel
-        put32(out, static_cast<std::uint32_t>(pngs[i].size()));
+        put32(out, static_cast<std::uint32_t>(entries[i].size()));
         put32(out, offset);
-        offset += static_cast<std::uint32_t>(pngs[i].size());
+        offset += static_cast<std::uint32_t>(entries[i].size());
     }
-    for (const Bytes& png : pngs) out.insert(out.end(), png.begin(), png.end());
+    for (const Bytes& entry : entries) out.insert(out.end(), entry.begin(), entry.end());
 
     std::ofstream file(argv[1], std::ios::binary);
     file.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
