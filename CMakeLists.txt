@@ -260,6 +260,12 @@ function(falcon_windows_link_options target)
     if(FALCON_REPRODUCIBLE)
         target_link_options(${target} PRIVATE -Wl,--no-insert-timestamp)
     endif()
+    # A 32 bit program is given 2 GB of address space unless its header says it copes with addresses above that. With the mark it
+    # gets 3 GB on a 32 bit Windows started with /3GB (Windows XP: the boot.ini switch) and 4 GB on any 64 bit Windows; without the
+    # switch nothing changes. A large world is what runs a 32 bit Falcon out of address space.
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        target_link_options(${target} PRIVATE -Wl,--large-address-aware)
+    endif()
 endfunction()
 
 # ---------------------------------------------------------------------------
