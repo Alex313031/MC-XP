@@ -7,6 +7,8 @@
 #include "falcon/worldgen/lod_real.hpp"
 #include "falcon/worldgen/overworld_generator.hpp"
 
+#include <utility>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -33,11 +35,13 @@ struct LodTrees {
 };
 
 // What the top of the ground is made of, which says what lies under it: the side of a cliff shows the grass, then the dirt, then the stone (render/lod_renderer.cpp).
-enum class LodGround : std::uint8_t { Grass, Sand, Terracotta, Snow, Stone, Mycelium, Gravel, Water };
+enum class LodGround : std::uint8_t { Grass, Sand, Terracotta, Snow, Stone, Mycelium, Gravel, Water, Netherrack, SoulSand, Basalt, CrimsonNylium, WarpedNylium, EndStone };
 
 // The game's colour maps (the grass and the foliage picture of the resource pack), asked by temperature and downfall for 0xRRGGBB; empty: the corners of the maps, interpolated.
 struct LodColourMaps {
     std::function<std::uint32_t(float, float)> grass, foliage;
+    // The pictures of a block's top and side (layers of the block texture array), for the ground a data pack's rules name.
+    std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers;
 };
 
 // The runs of material a column keeps, from its surface down, so that the wall of a cliff is built from the column's
@@ -55,6 +59,7 @@ struct LodBand {
 struct LodColumn {
     std::int16_t height = 0;  // the top of the column: the tree tops, the ground, or the sea surface over water
     std::int16_t floor = 0;   // the ground (under water: the sea floor)
+    std::int16_t bottom = 0;  // the underside (the End's floating islands; nothing else reads it)
     std::uint8_t r = 0, g = 0, b = 0;  // the tint of the top: what the texture of the top is multiplied by (the biome's grass, foliage or water colour; white where nothing tints it)
     bool water = false;
     bool ice = false;         // the sea is frozen over
@@ -62,12 +67,22 @@ struct LodColumn {
     LodGround ground = LodGround::Grass;
     bool bareSnow = false;    // snow over rock (a mountain top) rather than over earth (a cold plain)
     std::uint8_t shade = 255; // how the cell sits in the light: the top of a cliff the trees shade, a pit between two hills (the chunks' smooth lighting, 255 = open sky)
+    // The real chunk light at the top of the column (0..15): the light map is sampled per vertex with these, exactly as the
+    // chunks' shader does. Predicted columns have open sky (15) and no block light.
+    std::uint8_t sky = 15;
+    std::uint8_t block = 0;
     std::uint8_t canopy = 0;  // how many blocks of leaves stand on the ground in this column (height - canopy is the ground)
+    std::uint8_t canopyCover = 0;  // 0..255: how much of a coarse cell's ground the canopy covers (surface stays in floor/height)
+    std::int16_t canopyLow = 0;  // lowest leaf block of the crown above the ground (3D canopy: air below it, trunk only at the trunk column)
+    bool trunk = false;          // this column stands on the tree's trunk
+    bool structure = false;      // a building put on the predicted ground (a chunk made of its structure alone); `canopy` is its height above it
+    std::uint8_t bamboo = 0;     // predicted bamboo stalk above the ground (blocks), 0 none
     // The hybrid real-chunk columns (worldgen/lod_real.hpp). `topBlock` and `topLayer` are 0 for a predicted column,
     // which then uses `ground`/`tree` and LodTextures as before; `real` also says that a sea uses its own height
     // instead of the flat sea level, and that `shade` is the column's real light.
     bool real = false;
     bool lava = false;  // a real fluid that is lava: the orange picture, not the sea's
+    bool empty = false; // no ground at all (the End's void between its islands): no top and no wall is drawn for this column
     std::uint16_t topBlock = 0;
     std::uint16_t topLayer = 0;
     std::uint16_t sideLayer = 0;
@@ -109,6 +124,11 @@ public:
     // One column of a real chunk summary as the renderer's LodColumn (worldgen/lod_real.hpp): the same fields the
     // predicted columns have, with the real block, height, water/ice/snow/tree, biome tint and light. False for an
     // all-air column, which the caller leaves predicted.
+    // A column of a floating island (the features make it, not the noise): `top` is its highest block, `bottom` its lowest.
+    [[nodiscard]] LodColumn islandColumn(int x, int z, int top, int bottom) const;
+    [[nodiscard]] int endHeight(int x, int z, int* bottom = nullptr) const;  // the End's top (and underside), from cached columns of its noise grid
+    // The End's chorus plants over a grid just made (the nearer cells only): each cell takes the tallest plant standing in it, as the runs of its column.
+    void addChorus(LodGrid& grid, int originX, int originZ, int cell, int cells, std::uint16_t plantLayer, std::uint16_t flowerLayer) const;
     [[nodiscard]] bool realColumn(const LodChunkSummary& summary, int worldX, int worldZ, LodColumn& out) const;
 
     // A band of those columns: rows `firstRow` .. `firstRow + rows - 1` of the grid (row 0 is the first row of the ring, so the rows of the square itself are 1 ..
@@ -122,6 +142,8 @@ public:
 
 private:
     using Kind = LodGround;
+    void packGround(LodColumn& out, int x, int z, int floor, BiomeId biome) const;
+    std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers_;
     struct Look {
         Kind kind = Kind::Grass;
         float temperature = 0.5f;
@@ -129,6 +151,7 @@ private:
         std::uint8_t waterR = 0, waterG = 0, waterB = 0;
         std::uint8_t leafR = 0, leafG = 0, leafB = 0;  // oak, acacia, jungle and dark oak leaves: the biome's foliage tint (not its grass tint)
         bool frozen = false;                        // its water is ice
+        bool bamboo = false;                        // a bamboo jungle: the far LODs draw bamboo stalks
     };
     // The biome of a column is a 3D noise lookup; many columns of a tile share its four-block cell,
     // and the far cells cover a wider stretch, so the paint caches it per coarse place. The cache is an
@@ -143,14 +166,25 @@ private:
         };
         std::vector<Entry> slots;
         std::uint32_t generation = 0;
+        // The tree hash of each column a tile's forest test reads: the same few columns are asked about by every cell within a crown's reach, so a tile keeps them per call.
+        struct TreeEntry {
+            std::uint64_t key = 0;
+            std::uint64_t hash = 0;
+            std::uint32_t stamp = 0;
+        };
+        std::vector<TreeEntry> treeSlots;
+        std::uint32_t treeGeneration = 0;
         // A new call painting `columns` columns: a stamp per slot, so nothing is cleared, and the table is grown when
         // the columns outnumber it (a test grid of 44 000 columns has more than one place a slot).
         void begin(std::size_t columns);
         [[nodiscard]] BiomeId at(const OverworldGenerator& generator, int x, int y, int z, int stride);
+        [[nodiscard]] std::uint64_t treeHash(std::int64_t seed, int x, int z);
     };
     // The colour and the sea of a column whose ground is at `floor`; `varied`: trees and shades.
     // `cell`: how wide the column is drawn (a cell of a far LOD is wider than a tree, and only some of its columns read: see the trees below).
     [[nodiscard]] LodColumn paint(int x, int z, int floor, bool varied, int cell = 1, BiomeCache* biomes = nullptr, int biomeStride = 1) const;
+    // The ground's top at a column of the Nether or the End (there is no aquifer surface to stand in for it): scanned down from below the Nether's roof (or the End's sky).
+    [[nodiscard]] int surfaceHeight(int x, int z) const;
     // Per-thread scratch for one tile: the heights, the node rows, the interpolation tables and the biome cache, kept
     // and reused so that a tile allocates nothing (a worker makes thousands of tiles, each of which used to build and
     // throw away a handful of vectors and a hash map, the allocator lock included).
@@ -160,6 +194,9 @@ private:
     // neighbours stand higher; a cell that is the highest of its neighbours is open to the sky. 255 is fully lit, as the game counts 0..3 of occlusion over four corners.
     [[nodiscard]] static std::uint8_t shadeOf(int top, int north, int south, int west, int east);
     std::shared_ptr<const OverworldGenerator> generator_;
+    int dimension_ = 0;   // 0 Overworld, 1 Nether, 2 End (from the generator's noise settings)
+    int seaLevel_ = 63;
+    int minY_ = 0;
     std::vector<Look> looks_;  // by biome id
     std::vector<LodTrees> trees_;
     std::int64_t seed_ = 0;

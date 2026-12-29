@@ -374,9 +374,23 @@ bool archive(const std::string& suffix) {
 // Everything a crash does after the stack is known: the report, a line in the log, a word to the console, and a window if one was asked for.
 void finishCrash(const std::string& what, const std::string& where, const std::vector<std::string>& stack, const std::string& extra) {
     const std::filesystem::path report = writeReport(what, where, stack, extra);
-    emit(Level::Error, "crash", "CRASH: " + what + (where.empty() ? "" : " at " + where) + (report.empty() ? "; the report could not be written" : "; report: " + report.string()),
-         "crash: " + what + (where.empty() ? "" : " at " + where) + (report.empty() ? "" : " (report: " + report.string() + ")"));
+    const std::string text = "CRASH: " + what + (where.empty() ? "" : " at " + where) + (report.empty() ? "; the report could not be written" : "; report: " + report.string());
+    // The crash may have happened while this or another thread held the log lock (a worker logging a structure, say).
+    // Never block here: the report above is already on disk, and a deadlocked crash handler leaves no report at all.
     State& s = state();
+    if (s.mutex.try_lock()) {
+        const std::string fileLine = nowText("%Y-%m-%d %H:%M:%S", true) + " ERROR [crash] " + text;
+        s.recent.push_back(fileLine);
+        if (s.recent.size() > kRecentLines) s.recent.pop_front();
+        if (s.file != nullptr) {
+            std::fputs(fileLine.c_str(), s.file);
+            std::fputc('\n', s.file);
+            std::fflush(s.file);
+        }
+        const bool echo = s.echo;
+        s.mutex.unlock();
+        if (echo) std::printf("[falcon] crash: %s\n", text.c_str());
+    }
     archive("-crash");  // (the log of the run that crashed is kept under its start time, marked)
     if (s.notify && !report.empty()) {
         try {
@@ -503,8 +517,15 @@ std::vector<std::string> stackFromContext(CONTEXT* original) {
 }
 
 std::vector<std::string> stackHere() {
+    // Loaded by hand: the Windows XP headers (the _WIN32_WINNT this build uses for TLS 1.2) leave the declaration
+    // out even though kernel32 has exported it since XP, and the Microsoft headers reject the direct call.
+    using CaptureStackBackTraceFn = WORD(NTAPI*)(DWORD, DWORD, PVOID*, PDWORD);
+    static const CaptureStackBackTraceFn capture = [] {
+        const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+        return kernel == nullptr ? nullptr : reinterpret_cast<CaptureStackBackTraceFn>(reinterpret_cast<void*>(GetProcAddress(kernel, "RtlCaptureStackBackTrace")));
+    }();
     void* frames[48];
-    const USHORT n = CaptureStackBackTrace(1, 48, frames, nullptr);
+    const USHORT n = capture != nullptr ? capture(1, 48, frames, nullptr) : 0;
     std::vector<std::string> out;
     for (USHORT i = 0; i < n; ++i) out.push_back(describeAddress(reinterpret_cast<std::uintptr_t>(frames[i])));
     return out;

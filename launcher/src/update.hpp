@@ -15,9 +15,11 @@ namespace launcher {
 // The launcher's own copy: one installation, updated from GitHub
 //
 // A release build of the launcher keeps one copy of itself, <dataRoot>\FalconLauncher.exe (%LOCALAPPDATA%\Falcon on Windows,
-// the folder that already holds the game's files). A launcher started from anywhere else puts itself there, starts that copy
-// and hands it the removal of the file it was started from; the installed copy then checks the project's latest release on
-// GitHub at every start and, when that release is newer than the version this build carries, downloads its
+// the folder that already holds the game's files). A launcher started from anywhere else compares itself with the installed
+// copy: when the installed copy is a newer version it starts that one and leaves the launched file alone; it writes the
+// installed copy only when there is none or it is an older version, and carries on from the copy that was started -- the
+// file being run is never renamed or deleted, and the same version is neither installed again nor handed over to. The installed copy checks the project's
+// latest release on GitHub at every start and, when that release is newer than the version this build carries, downloads its
 // FalconLauncher.exe, checks its SHA-256 (the digest GitHub publishes for the asset, or a "<name>.sha256" next to it), swaps
 // itself for it and starts it.
 //
@@ -125,6 +127,8 @@ enum class SelfAction {
 // that one. Linux only updates the user-owned portable release in place, for the next launch.
 // `beforeHandOver` runs just before another copy is started, so the caller can let go of the single-instance mutex (the copy
 // that starts next makes its own). Never throws: everything that goes wrong is logged and the current copy carries on.
-[[nodiscard]] SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver);
+// With `later`, installing this copy (Windows: the file and its Start menu entry) is not done here but left in *later for the
+// caller to run once its window is up, on any thread: a virus scanner can hold that copy for half a minute.
+[[nodiscard]] SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver, std::function<void()>* later = nullptr);
 
 }  // namespace launcher

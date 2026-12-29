@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 
 namespace falcon {
 namespace {
@@ -155,9 +156,14 @@ void walkComponent(const nlohmann::json& node, Extra style, int depth, Extras& o
     }
     if (!node.is_object()) return;
     if (const nlohmann::json* flag = fieldOf(node, "obfuscated"); flag != nullptr && flag->is_boolean()) style.obfuscated = flag->get<bool>();
-    if (const nlohmann::json* click = fieldOf(node, "clickEvent"); click != nullptr && click->is_object()) {
+    // "click_event" with a field named for its action (1.21.5 on), or the older "clickEvent" with "value".
+    const nlohmann::json* click = fieldOf(node, "click_event");
+    if (click == nullptr) click = fieldOf(node, "clickEvent");
+    if (click != nullptr && click->is_object()) {
         const nlohmann::json* action = fieldOf(*click, "action");
         const nlohmann::json* value = fieldOf(*click, "value");
+        if (value == nullptr) value = fieldOf(*click, "command");
+        if (value == nullptr) value = fieldOf(*click, "url");
         if (action != nullptr && action->is_string() && value != nullptr && value->is_string()) {
             const std::string& name = action->get_ref<const std::string&>();
             ChatClick event;
@@ -173,7 +179,9 @@ void walkComponent(const nlohmann::json& node, Extra style, int depth, Extras& o
             }
         }
     }
-    if (const nlohmann::json* hover = fieldOf(node, "hoverEvent"); hover != nullptr && hover->is_object()) {
+    const nlohmann::json* hover = fieldOf(node, "hover_event");
+    if (hover == nullptr) hover = fieldOf(node, "hoverEvent");
+    if (hover != nullptr && hover->is_object()) {
         StyledText shown = hoverOf(*hover);
         if (!shown.empty()) {
             out.hovers.push_back(std::move(shown));
@@ -320,6 +328,19 @@ void ChatComponent::addMessage(const std::string& text, const TextMeasure& measu
     scanCodes(extras, text, kNoExtra);
     const StyledText styled = parseLegacyFormatting(text);
     addParsed(styled, withExtras(styled, extras), measure, options);
+}
+
+void ChatComponent::addMessage(const StyledText& styled, const Font& font, const GameOptions& options) {
+    addMessage(styled, TextMeasure([&font](std::string_view t, bool bold) { return font.width(t, bold); }), options);
+}
+
+void ChatComponent::addMessage(const StyledText& styled, const TextMeasure& measure, const GameOptions& options) {
+    std::vector<ChatSpan> flagged;
+    flagged.reserve(styled.size());
+    for (const TextSpan& span : styled) {
+        if (!span.text.empty()) flagged.push_back(ChatSpan{span, false, {}, {}});
+    }
+    addParsed(styled, std::move(flagged), measure, options);
 }
 
 void ChatComponent::addMessageJson(std::string_view json, const Font& font, const GameOptions& options) {
@@ -605,6 +626,24 @@ void ChatComponent::remember(const std::string& sent) {
     if (!sentHistory_.empty() && sentHistory_.back() == sent) return;
     sentHistory_.push_back(sent);
     if (sentHistory_.size() > kMaxSentHistory) sentHistory_.erase(sentHistory_.begin());
+    if (historyFile_.empty() || sent[0] != '/' || sent.find('\n') != std::string::npos) return;
+    commands_.push_back(sent);
+    if (commands_.size() > kMaxSavedCommands) commands_.erase(commands_.begin());
+    std::ofstream out(historyFile_, std::ios::binary | std::ios::trunc);
+    for (const std::string& command : commands_) out << command << '\n';
+}
+
+void ChatComponent::useHistoryFile(const std::filesystem::path& file) {
+    historyFile_ = file;
+    commands_.clear();
+    std::ifstream in(file, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] != '/') continue;
+        commands_.push_back(line);
+        if (commands_.size() > kMaxSavedCommands) commands_.erase(commands_.begin());
+    }
+    sentHistory_.insert(sentHistory_.begin(), commands_.begin(), commands_.end());
 }
 
 }  // namespace falcon

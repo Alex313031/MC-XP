@@ -114,8 +114,11 @@ Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& clie
     using R = Result<fs::path>;
     if (client.empty()) return R::fail("no_client", "This launcher was built without the game client inside it.");
     fs::path exe;
-    if (bundledClientInstalled(dataRoot, client, &exe)) return R::success(exe);
     const std::string identity = clientIdentity(client);
+    if (bundledClientInstalled(dataRoot, client, &exe)) {
+        logLine("bundled client " + identity.substr(0, kClientIdLength) + " already installed at " + narrow(exe.wstring()) + ".");
+        return R::success(exe);
+    }
     const fs::path folder = clientFolder(dataRoot, identity);
     std::error_code ec;
     fs::create_directories(folder, ec);
@@ -128,6 +131,7 @@ Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& clie
     fs::permissions(file, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read | fs::perms::others_exec, ec);  // (a program that can be run)
 #endif
     if (!bundledClientInstalled(dataRoot, client, &exe)) return R::fail("corrupt", "The game client was written but did not read back correctly.");
+    logLine("installed bundled client " + identity.substr(0, kClientIdLength) + " at " + narrow(exe.wstring()) + ".");
     // An older launcher's client is not needed any more (only the folders of earlier builds: nothing else in here is touched).
     for (const auto& entry : fs::directory_iterator(dataRoot / "client", ec)) {
         if (entry.is_directory() && entry.path() != folder && isClientFolderName(narrow(entry.path().filename().wstring()))) fs::remove_all(entry.path(), ec);
@@ -139,51 +143,114 @@ Result<fs::path> installBundledClient(const fs::path& dataRoot, const Blob& clie
 
 namespace {
 
+// A user or shared folder. (XP has only the older call.)
+fs::path knownFolder(const KNOWNFOLDERID& id, int older) {
+    using Fn = HRESULT(WINAPI*)(REFKNOWNFOLDERID, DWORD, HANDLE, PWSTR*);
+    static const auto fn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"shell32.dll"), "SHGetKnownFolderPath")));
+    if (fn != nullptr) {
+        PWSTR path = nullptr;
+        const HRESULT result = fn(id, 0, nullptr, &path);
+        const fs::path out = SUCCEEDED(result) && path != nullptr ? fs::path(path) : fs::path();
+        CoTaskMemFree(path);
+        return out;
+    }
+    wchar_t path[MAX_PATH];
+    return SUCCEEDED(SHGetFolderPathW(nullptr, older, nullptr, 0, path)) ? fs::path(path) : fs::path();
+}
+
 // Where a "Falcon Launcher" shortcut can be: the two Start menus (and a folder of its own in them, as some installers
 // make), the user's desktop and the public one. Nothing else is looked at.
 std::vector<fs::path> shortcutFolders() {
     std::vector<fs::path> folders;
-    for (const KNOWNFOLDERID* id : {&FOLDERID_Programs, &FOLDERID_CommonPrograms}) {
-        PWSTR path = nullptr;
-        if (FAILED(SHGetKnownFolderPath(*id, 0, nullptr, &path))) continue;
-        const fs::path menu(path);
-        CoTaskMemFree(path);
+    for (const fs::path& menu : {knownFolder(FOLDERID_Programs, CSIDL_PROGRAMS), knownFolder(FOLDERID_CommonPrograms, CSIDL_COMMON_PROGRAMS)}) {
+        if (menu.empty()) continue;
         folders.push_back(menu);
         std::error_code ec;
         for (fs::directory_iterator it(menu, ec), end; !ec && it != end; it.increment(ec)) {
             if (it->is_directory(ec)) folders.push_back(it->path());
         }
     }
-    for (const KNOWNFOLDERID* id : {&FOLDERID_Desktop, &FOLDERID_PublicDesktop}) {
-        PWSTR path = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(*id, 0, nullptr, &path))) {
-            folders.emplace_back(path);
-            CoTaskMemFree(path);
-        }
+    for (const fs::path& desktop : {knownFolder(FOLDERID_Desktop, CSIDL_DESKTOPDIRECTORY), knownFolder(FOLDERID_PublicDesktop, CSIDL_COMMON_DESKTOPDIRECTORY)}) {
+        if (!desktop.empty()) folders.push_back(desktop);
     }
     return folders;
 }
 
-// Where a shortcut points, as it was written (no resolving through the environment: this launcher writes plain paths).
+// Where a shortcut points, read from the .lnk file itself: its LinkInfo holds the target path as plain characters.
+// (Loading a shortcut through IShellLinkW goes through shell extensions, which can block a start on a busy shell; reading
+// the bytes cannot.) Both the ANSI LocalBasePath and the UTF-16 copy are looked for: a drive path ending in FalconLauncher.exe.
 fs::path shortcutTarget(const fs::path& link) {
-    fs::path target;
-    IShellLinkW* shell = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&shell)))) return target;
-    IPersistFile* file = nullptr;
-    if (SUCCEEDED(shell->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)))) {
-        if (SUCCEEDED(file->Load(link.c_str(), STGM_READ))) {
-            wchar_t buffer[MAX_PATH * 2] = {};
-            WIN32_FIND_DATAW data{};
-            if (SUCCEEDED(shell->GetPath(buffer, static_cast<int>(std::size(buffer)), &data, SLGP_RAWPATH)) && buffer[0] != L'\0') target = buffer;
+    std::ifstream in(link, std::ios::binary);
+    if (!in) return {};
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto isLauncherName = [](const auto& run) {
+        // (run is std::string for ANSI, std::wstring for UTF-16)
+        using Char = typename std::remove_reference_t<decltype(run)>::value_type;
+        const Char suffix[] = {'f', 'a', 'l', 'c', 'o', 'n', 'l', 'a', 'u', 'n', 'c', 'h', 'e', 'r', '.', 'e', 'x', 'e'};
+        if (run.size() < std::size(suffix)) return false;
+        const std::size_t base = run.size() - std::size(suffix);
+        for (std::size_t i = 0; i < std::size(suffix); ++i) {
+            Char c = run[base + i];
+            if (c >= static_cast<Char>('A') && c <= static_cast<Char>('Z')) c = static_cast<Char>(c - static_cast<Char>('A') + static_cast<Char>('a'));
+            if (c != suffix[i]) return false;
         }
-        file->Release();
+        return base == 0 || run[base - 1] == static_cast<Char>('\\') || run[base - 1] == static_cast<Char>('/');
+    };
+    const auto drivePath = [](const auto& run) {
+        // The path starts at the last drive letter ("C:\") in the run (the bytes before it are the LinkInfo header).
+        for (std::size_t i = run.size(); i-- > 2;) {
+            if (run[i] == static_cast<typename std::remove_reference_t<decltype(run)>::value_type>(':') && run[i - 1] >= static_cast<typename std::remove_reference_t<decltype(run)>::value_type>('A') &&
+                run[i - 1] <= static_cast<typename std::remove_reference_t<decltype(run)>::value_type>('Z') && (i + 1 < run.size() && (run[i + 1] == static_cast<typename std::remove_reference_t<decltype(run)>::value_type>('\\') || run[i + 1] == static_cast<typename std::remove_reference_t<decltype(run)>::value_type>('/')))) {
+                return run.substr(i - 1);
+            }
+        }
+        return run.substr(0, 0);
+    };
+    {
+        std::string run;
+        const auto check = [&]() {
+            if (isLauncherName(run)) {
+                const std::string path = drivePath(run);
+                if (!path.empty()) return fs::path(widen(path));
+            }
+            return fs::path();
+        };
+        for (const unsigned char c : bytes) {
+            if (c >= 0x20 && c < 0x7f) {
+                run.push_back(static_cast<char>(c));
+            } else {
+                if (fs::path found = check(); !found.empty()) return found;
+                run.clear();
+            }
+        }
+        if (fs::path found = check(); !found.empty()) return found;
     }
-    shell->Release();
-    return target;
+    for (const std::size_t offset : {std::size_t{0}, std::size_t{1}}) {
+        std::wstring run;
+        const auto check = [&]() {
+            if (isLauncherName(run)) {
+                const std::wstring path = drivePath(run);
+                if (!path.empty()) return fs::path(path);
+            }
+            return fs::path();
+        };
+        for (std::size_t i = offset; i + 1 < bytes.size(); i += 2) {
+            const wchar_t c = static_cast<wchar_t>(bytes[i] | (static_cast<unsigned>(bytes[i + 1]) << 8));
+            if (c >= 0x20 && c < 0xD800) {
+                run.push_back(c);
+            } else {
+                if (fs::path found = check(); !found.empty()) return found;
+                run.clear();
+            }
+        }
+        if (fs::path found = check(); !found.empty()) return found;
+    }
+    return {};
 }
 
 bool writeShortcut(const fs::path& link, const fs::path& exe) {
     bool ok = false;
+    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IShellLinkW* shell = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&shell)))) {
         shell->SetPath(exe.c_str());
@@ -197,6 +264,7 @@ bool writeShortcut(const fs::path& link, const fs::path& exe) {
         }
         shell->Release();
     }
+    if (initialized == S_OK) CoUninitialize();  // (S_FALSE: COM belonged to the caller: leaving it alone)
     return ok;
 }
 
@@ -205,30 +273,22 @@ bool writeShortcut(const fs::path& link, const fs::path& exe) {
 bool ensureStartMenuShortcut(const fs::path& exe) {
     std::error_code ec;
     if (exe.empty() || !fs::is_regular_file(exe, ec)) return false;  // (nothing to point at)
-    const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    // Every shortcut of that name on this machine: one of them is the launcher's, the rest are copies of copies.
+    const fs::path programs = knownFolder(FOLDERID_Programs, CSIDL_PROGRAMS);
+    if (programs.empty()) return false;
+    const fs::path link = programs / L"Falcon Launcher.lnk";
+    // The Start menu entry is written once. An existing one is left alone: loading and saving shell links goes through
+    // shell extensions and COM, which can block a start for good on a busy shell.
+    if (fs::is_regular_file(link, ec)) return true;
     std::vector<LauncherShortcut> found;
     for (const fs::path& folder : shortcutFolders()) {
-        const fs::path link = folder / L"Falcon Launcher.lnk";
-        if (fs::is_regular_file(link, ec)) found.push_back({link, shortcutTarget(link)});
+        const fs::path other = folder / L"Falcon Launcher.lnk";
+        if (fs::is_regular_file(other, ec)) found.push_back({other, shortcutTarget(other)});
     }
-    for (const fs::path& link : staleLauncherShortcuts(found, exe)) {
+    for (const fs::path& stale : staleLauncherShortcuts(found, exe)) {
         std::error_code removeError;
-        if (fs::remove(link, removeError)) logLine("removed the shortcut " + narrow(link.wstring()) + ": it points at another copy of the launcher");
-        else logLine("could not remove the shortcut " + narrow(link.wstring()) + ": " + removeError.message());
+        if (fs::remove(stale, removeError)) logLine("removed the shortcut " + narrow(stale.wstring()) + ": it points at another copy of the launcher");
     }
-    bool ok = true;
-    PWSTR programs = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &programs))) {
-        ok = false;
-    } else {
-        const fs::path link = fs::path(programs) / L"Falcon Launcher.lnk";
-        CoTaskMemFree(programs);
-        // (only written when it is missing or points elsewhere: a start does not rewrite the Start menu for nothing)
-        if (!fs::is_regular_file(link, ec) || !sameLauncherPath(shortcutTarget(link), exe)) ok = writeShortcut(link, exe);
-    }
-    if (SUCCEEDED(initialized)) CoUninitialize();
-    return ok;
+    return writeShortcut(link, exe);
 }
 
 bool createStartMenuShortcut() { return ensureStartMenuShortcut(canonicalLauncherPath()); }
@@ -244,7 +304,14 @@ bool webView2RuntimeInstalled() {
     for (const auto& p : places) {
         wchar_t version[64] = {};
         DWORD size = sizeof(version);
-        if (RegGetValueW(p.root, p.key, L"pv", RRF_RT_REG_SZ, nullptr, version, &size) == ERROR_SUCCESS && version[0] != L'\0' && std::wstring(version) != L"0.0.0.0") return true;
+        // (RegGetValueW is newer than Windows 2000)
+        HKEY key = nullptr;
+        if (RegOpenKeyExW(p.root, p.key, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) continue;
+        DWORD type = 0;
+        size -= sizeof(wchar_t);  // (a stored string need not be terminated: the last character stays 0)
+        const LSTATUS status = RegQueryValueExW(key, L"pv", nullptr, &type, reinterpret_cast<BYTE*>(version), &size);
+        RegCloseKey(key);
+        if (status == ERROR_SUCCESS && type == REG_SZ && version[0] != L'\0' && std::wstring(version) != L"0.0.0.0") return true;
     }
     return false;
 }
@@ -348,7 +415,10 @@ Result<bool> installWebView2Runtime(HttpClient& http) {
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
     std::wstring command = L"\"" + installer.wstring() + L"\" /silent /install";
-    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    const UINT previousErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    const BOOL installerStarted = CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    SetErrorMode(previousErrorMode);
+    if (!installerStarted) {
         fs::remove(installer, ec);
         return R::fail("install", "Could not start the WebView2 installer.");
     }

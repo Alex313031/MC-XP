@@ -29,6 +29,7 @@ int main() {
     test_zip_archive();
     test_glsl_preprocessor();
     test_shader_pack_layouts();
+    test_shader_pack_profiles();
     test_iris_computed_values();
     test_iris_program_flags();
     test_iris_block_ids();
@@ -41,6 +42,7 @@ int main() {
     test_mods_layout();
     test_nbt();
     test_options_file();
+    test_modest_pc();
     test_game_options_round_trip();
     test_graphics_api_setting();
     test_gamemode_switcher_logic();
@@ -64,6 +66,8 @@ int main() {
     test_world_storage();
     test_terrain();
     test_mesher();
+    test_distance_sort();
+    test_facing_runs();
     test_survival_hud();
     test_system_info();
     test_world_sounds();

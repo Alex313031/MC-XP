@@ -75,3 +75,7 @@ launcher/ui/dist/
 
 # The release package tools/release_windows.ps1 makes
 /release/
+/Testing/
+
+# (other build folders, such as a 32-bit tree)
+/build-*/

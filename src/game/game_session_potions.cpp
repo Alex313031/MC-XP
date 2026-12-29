@@ -21,7 +21,12 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kPotionHalf = 0.125;  // the bottle's own box (ThrownPotion is a quarter of a block across)
-constexpr double kPotionGravity = 0.03;  // Projectile.getGravity, which a thrown bottle does not change (a snowball falls the same)
+// getDefaultGravity: ThrowableProjectile 0.03 (snowball, egg, pearl), AbstractThrownPotion 0.05, ThrownExperienceBottle 0.07; a wind charge flies level.
+double gravityOf(const std::string& throwable) {
+    if (throwable.empty()) return 0.05;
+    if (throwable == "experience_bottle") return 0.07;
+    return throwable == "wind_charge" ? 0.0 : 0.03;
+}
 constexpr double kPotionDrag = 0.99;      // Projectile.tick: 1% of the flight is lost a tick, 20% under water
 constexpr double kPotionWaterDrag = 0.8;
 constexpr int kPotionMaxAge = 2400;  // two minutes in the air with nothing hit: it breaks where it is
@@ -49,7 +54,7 @@ void GameSession::applyPotionEffects(const PotionContents& contents, double dist
             if (spec.id == "instant_health") {
                 vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << amplifier) * scale);
             } else if (spec.id == "instant_damage") {
-                hurt(static_cast<float>(6 << amplifier) * scale, true);
+                hurt(static_cast<float>(6 << amplifier) * scale, true, false, DamageKind::Generic, "magic");
             } else {
                 vitals_.food = std::min(20, vitals_.food + static_cast<int>(static_cast<float>(amplifier + 1) * scale));
                 vitals_.saturation = std::min(static_cast<float>(vitals_.food), vitals_.saturation + static_cast<float>(amplifier + 1) * scale);
@@ -172,6 +177,42 @@ void GameSession::tickPotions() {
         p.zo = p.z;
         ++p.age;
         const int blockX = static_cast<int>(std::floor(p.x)), blockZ = static_cast<int>(std::floor(p.z));
+        if (p.throwable == "ender_eye") {
+            // EyeOfEnder.tick from vanilla 26.3: move first, then gently
+            // adjust horizontal speed toward the signal target and choose the
+            // vertical direction from the target height.
+            const double nx = p.x + p.vx, ny = p.y + p.vy, nz = p.z + p.vz;
+            if (p.hasTarget) {
+                const double dx = p.targetX - nx, dz = p.targetZ - nz;
+                const double horizontal = std::sqrt(dx * dx + dz * dz);
+                if (horizontal > 1.0e-9) {
+                    const double oldHorizontal = std::sqrt(p.vx * p.vx + p.vz * p.vz);
+                    double wantedSpeed = oldHorizontal + (horizontal - oldHorizontal) * 0.0025;
+                    double movementY = p.vy;
+                    if (horizontal < 1.0) {
+                        wantedSpeed *= 0.8;
+                        movementY *= 0.8;
+                    }
+                    const double wantedMovementY = ny - p.vy < p.targetY ? 1.0 : -1.0;
+                    p.vx = dx / horizontal * wantedSpeed;
+                    p.vz = dz / horizontal * wantedSpeed;
+                    p.vy = movementY + (wantedMovementY - movementY) * 0.015;
+                }
+            }
+            p.x = nx;
+            p.y = ny;
+            p.z = nz;
+            if (particles_.hasSprites("portal")) {
+                eyeTrail(nx, ny, nz, p.vx, p.vy, p.vz);
+            }
+            if (p.age > 80) {
+                breakThrowable(p);
+                it = potions_.erase(it);
+                continue;
+            }
+            ++it;
+            continue;
+        }
         if (!renderer_.level().isLoaded(blockX, blockZ)) {  // (a bottle that flew into a chunk that is not there waits where it is)
             ++it;
             continue;
@@ -211,7 +252,7 @@ void GameSession::tickPotions() {
         const double drag = water ? kPotionWaterDrag : kPotionDrag;
         p.vx *= drag;
         p.vz *= drag;
-        p.vy = p.vy * drag - kPotionGravity;
+        p.vy = p.vy * drag - gravityOf(p.throwable);
         if (hit || p.age > kPotionMaxAge) {
             if (hit) {
                 if (p.throwable.empty()) splashPotion(p);
@@ -224,12 +265,119 @@ void GameSession::tickPotions() {
     }
 }
 
+// The creatures within four blocks of a splash, each by how close it stood.
+void GameSession::splashMobs(const PotionContents& contents, double x, double y, double z) {
+    if (mobSim_ == nullptr || contents.effects.empty()) return;
+    std::vector<std::pair<int, double>> near;  // (the ids first: a potion of harming takes some out of the list)
+    for (const Mob& m : mobSim_->mobs()) {
+        const double dx = m.x - x, dy = m.y + static_cast<double>(m.height) / 2.0 - y, dz = m.z - z;
+        const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!m.dead() && distance < kSplashRadius) near.emplace_back(m.id, distance);
+    }
+    for (const auto& [id, distance] : near) {
+        for (const MobEffectSpec& spec : contents.effects) mobSim_->addEffect(id, spec.id, splashDuration(spec.duration, distance), spec.amplifier, splashScale(distance));
+    }
+}
+
+// AreaEffectCloud.serverTick: it waits half a second, then shrinks over thirty, giving whoever stands in it a quarter of the potion's time
+// (half of an instant effect) once a second, and losing half a block of radius each time it does.
+void GameSession::tickPotionClouds() {
+    for (PotionCloud& cloud : clouds_) {
+        if (cloud.dimension != dimension_) continue;
+        ++cloud.age;
+        const bool waiting = cloud.age < 10;
+        cloud.radius -= 3.0f / 600.0f;
+        const std::uint32_t colour = cloud.contents.color;
+        const std::array<float, 3> rgb = {static_cast<float>((colour >> 16) & 0xFFu) / 255.0f, static_cast<float>((colour >> 8) & 0xFFu) / 255.0f,
+                                          static_cast<float>(colour & 0xFFu) / 255.0f};
+        const int count = waiting ? 2 : static_cast<int>(std::ceil(3.14159265f * cloud.radius * cloud.radius));
+        for (int i = 0; i < count; ++i) {
+            const float angle = randomFloat() * 6.2831855f, out = std::sqrt(randomFloat()) * (waiting ? 0.2f : cloud.radius);
+            particles_.spawnTinted("entity_effect", cloud.x + std::cos(angle) * out, cloud.y, cloud.z + std::sin(angle) * out, (0.5 - randomFloat()) * 0.15, 0.01,
+                                   (0.5 - randomFloat()) * 0.15, rgb);
+        }
+        if (waiting || cloud.age % 5 != 0) continue;
+        const auto inside = [&](double x, double y, double z) {
+            const double dx = x - cloud.x, dz = z - cloud.z;
+            return dx * dx + dz * dz <= static_cast<double>(cloud.radius) * cloud.radius && y > cloud.y - 1.0 && y < cloud.y + 0.5;
+        };
+        const auto ready = [&](int who) {
+            const auto it = cloud.nextAt.find(who);
+            return it == cloud.nextAt.end() || cloud.age >= it->second;
+        };
+        const auto used = [&](int who) {
+            cloud.nextAt[who] = cloud.age + 20;
+            cloud.radius -= 0.5f;
+        };
+        if (!dead_ && ready(-1) && inside(player_.x, player_.y, player_.z)) {
+            for (const MobEffectSpec& spec : cloud.contents.effects) {
+                if (spec.id == "instant_health") {
+                    vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << spec.amplifier) * 0.5f);
+                } else if (spec.id == "instant_damage") {
+                    hurt(static_cast<float>(6 << spec.amplifier) * 0.5f, true, false, DamageKind::Generic, "magic");
+                } else {
+                    addEffect(spec.id, spec.duration / 4, spec.amplifier, spec.showIcon);
+                }
+            }
+            used(-1);
+        }
+        if (mobSim_ == nullptr) continue;
+        std::vector<int> standing;
+        for (const Mob& m : mobSim_->mobs()) {
+            if (!m.dead() && ready(m.id) && inside(m.x, m.y, m.z)) standing.push_back(m.id);
+        }
+        for (const int id : standing) {
+            for (const MobEffectSpec& spec : cloud.contents.effects) mobSim_->addEffect(id, spec.id, spec.duration / 4, spec.amplifier, 0.5f);
+            used(id);
+        }
+    }
+    std::erase_if(clouds_, [](const PotionCloud& c) { return c.age >= 610 || c.radius < 0.5f; });
+}
+
+// ThrownSplashPotion.onHitAsWater: fire, campfires and candles around go out, a burning player is put out, and the water stings the
+// creatures it hurts.
+void GameSession::douseWithWater(double x, double y, double z) {
+    const int bx = static_cast<int>(std::floor(x)), by = static_cast<int>(std::floor(y)), bz = static_cast<int>(std::floor(z));
+    static constexpr int kAround[7][3] = {{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}};
+    for (const auto& offset : kAround) {
+        const int cx = bx + offset[0], cy = by + offset[1], cz = bz + offset[2];
+        const Block block = renderer_.level().block(cx, cy, cz);
+        const std::string& name = registry_->type(registry_->state(block).block).name;
+        if (name == "fire" || name == "soul_fire") {
+            setBlock(cx, cy, cz, Block::Air);
+        } else if ((name.ends_with("campfire") || name.ends_with("candle") || name.ends_with("candle_cake")) && registry_->get(block, "lit") == "true") {
+            setBlock(cx, cy, cz, registry_->with(block, "lit", "false"));
+            const std::array<double, 3> at = {cx + 0.5, cy + 0.5, cz + 0.5};
+            playWorldSound("block.fire.extinguish", SoundSource::Blocks, 0.5f, 2.6f, &at);
+        }
+    }
+    if (std::abs(player_.x - x) < kSplashRadius && std::abs(player_.z - z) < kSplashRadius && std::abs(player_.y - y) < 2.0) burnTicks_ = 0;
+    if (mobSim_ == nullptr) return;
+    std::vector<int> stung;
+    for (const Mob& m : mobSim_->mobs()) {
+        if (m.dead() || m.species == nullptr || std::abs(m.x - x) >= kSplashRadius || std::abs(m.z - z) >= kSplashRadius || std::abs(m.y - y) >= 2.0) continue;
+        const std::string& species = m.species->id;
+        if (species == "blaze" || species == "enderman" || species == "snow_golem" || species == "strider") stung.push_back(m.id);
+    }
+    for (const int id : stung) mobSim_->hurt(id, 1.0f, x, z, 0.0f, true);
+}
+
 // ThrownPotion.splash: the bottle breaks, and every body in the box four blocks either way and two up and down gets its effects, each
 // times how close it stood. Falcon's mobs have no effects of their own (world/mob.hpp), so the player is the body here.
 void GameSession::splashPotion(const LocalPotion& potion) {
     const std::array<double, 3> where = {potion.x, potion.y, potion.z};
     playWorldSound("entity.splash_potion.break", SoundSource::Neutral, 1.0f, randomFloat() * 0.1f + 0.9f, &where);
-    if (remote_ || dead_) return;
+    const std::string& effects = potion.contents.type;
+    potionBurst(potion.x, potion.y, potion.z, potion.contents.isEmpty() ? 0x385DC6u : potion.contents.color,
+                effects.find("healing") != std::string::npos || effects.find("harming") != std::string::npos);
+    if (remote_) return;
+    if (potion.contents.type == "water") douseWithWater(potion.x, potion.y, potion.z);
+    if (itemRegistry().item(potion.item).name == "lingering_potion" && !potion.contents.effects.empty()) {  // (ThrownLingeringPotion: a cloud instead of a splash)
+        clouds_.push_back({potion.contents, potion.x, potion.y, potion.z, 3.0f, 0, dimension_, {}});
+        return;
+    }
+    splashMobs(potion.contents, potion.x, potion.y, potion.z);
+    if (dead_) return;
     const double dx = player_.x - potion.x, dy = player_.y + 0.9 - potion.y, dz = player_.z - potion.z;
     if (std::abs(dx) >= kSplashRadius || std::abs(dz) >= kSplashRadius || std::abs(dy) >= kSplashRadius + 1.0) return;
     const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -255,7 +403,18 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
             mobSim_->spawn("endermite", player_.x, player_.y, player_.z);  // (not persistent: it despawns like any other)
             log::line("ender pearl: an endermite came with it at %.2f %.2f %.2f\n", player_.x, player_.y, player_.z);  // (a test aid)
         }
+        for (int i = 0; i < 32; ++i) particles_.spawnNamed("portal", shot.x, shot.y + randomFloat() * 2.0, shot.z, gaussian(), 0.0, gaussian());  // (ThrownEnderpearl.onHit)
         teleportToPearl(shot);
+        return;
+    }
+    if (kind == "ender_eye") {
+        // EyeOfEnder: it breaks with a small burst of purple and drops itself four times in five (the other throw is lost).
+        playWorldSound("entity.ender_eye.death", SoundSource::Players, 0.8f, 0.8f + randomFloat() * 0.4f, &where);
+        if (!remote_ && !dead_ && shot.surviveAfterDeath) {
+            itemEntities_.spawn(ItemStack(shot.item, 1), shot.x, shot.y, shot.z, 0.0, 0.0, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        if (!shot.surviveAfterDeath) eyeShatter(static_cast<int>(std::floor(shot.x)), static_cast<int>(std::floor(shot.y)), static_cast<int>(std::floor(shot.z)));
+        log::line("eye of ender broke at %.2f %.2f %.2f\n", shot.x, shot.y, shot.z);  // (a test aid)
         return;
     }
     if (kind == "wind_charge") {
@@ -286,8 +445,27 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
         falcon::log::line("a wind charge burst at %.2f %.2f %.2f\n", shot.x, shot.y, shot.z);  // (a test aid)
         return;
     }
+    if (kind == "experience_bottle") {  // ThrownExperienceBottle.onHit: the bottle's burst, and three to eleven points in orbs
+        playWorldSound("entity.splash_potion.break", SoundSource::Neutral, 1.0f, randomFloat() * 0.1f + 0.9f, &where);
+        potionBurst(shot.x, shot.y, shot.z, 0x385DC6u, false);
+        if (!remote_) awardExperienceOrbs(3 + static_cast<int>(randomFloat() * 5.0f) + static_cast<int>(randomFloat() * 5.0f), shot.x, shot.y, shot.z);
+        return;
+    }
     // A snowball or an egg. The game's own rule: three points against a blaze or the ender dragon, nothing against any other body, and
     // every body it meets is pushed away from it.
+    // (Snowball and ThrownEgg.handleEntityEvent: eight bits of what broke.)
+    const int bits = static_cast<int>(models_.layerFor("item/" + kind));
+    const bool egg = kind.ends_with("egg");
+    // ThrownEgg.onHit: one egg in eight hatches a chick, and one of those in thirty-two hatches four.
+    if (egg && !remote_ && mobSim_ != nullptr && randomFloat() < 0.125f) {
+        for (int i = randomFloat() < 0.03125f ? 4 : 1; i > 0; --i) {
+            if (Mob* chick = mobSim_->spawn("chicken", shot.x, shot.y, shot.z)) chick->growingAge = -24000;
+        }
+    }
+    for (int i = 0; i < 8; ++i) {
+        particles_.spawnItemBit(shot.x, shot.y, shot.z, egg ? (randomFloat() - 0.5) * 0.08 : 0.0, egg ? (randomFloat() - 0.5) * 0.08 : 0.0,
+                                egg ? (randomFloat() - 0.5) * 0.08 : 0.0, bits);
+    }
     if (mobSim_ == nullptr) return;
     for (const Mob& m : mobSim_->mobs()) {
         if (m.dead()) continue;
@@ -307,32 +485,10 @@ void GameSession::breakThrowable(const LocalPotion& shot) {
     }
 }
 
-// The bottle in the air, drawn as the item it is (the game draws a ThrownPotion as its own sprite, turning as it flies).
+// The things in the air that are the player's: the thrown tridents, and everything that flies as its item's picture.
 void GameSession::renderPotions(const std::array<double, 3>& camPos) {
-    // (the thrown tridents are drawn here too: they are the other thing the player has in the air, and renderGroundItems draws both)
     renderPlayerTridents(camPos);
-    if (remote_ || potions_.empty()) return;
-    std::vector<ItemEntity> shown;
-    for (const LocalPotion& p : potions_) {
-        if (p.dimension != dimension_) continue;
-        if (!renderer_.isChunkVisible(chunkOf(static_cast<int>(std::floor(p.x))), chunkOf(static_cast<int>(std::floor(p.z))))) continue;
-        const double dx = p.x - camPos[0], dz = p.z - camPos[2];
-        if (dx * dx + dz * dz > 64.0 * 64.0) continue;
-        ItemEntity e;
-        e.stack = ItemStack(p.item, 1);
-        e.stack.potion = p.contents;
-        if (!p.contents.isEmpty()) e.stack.tintColor = p.contents.color;
-        e.x = p.x;
-        e.y = p.y;
-        e.z = p.z;
-        e.xo = p.xo;
-        e.yo = p.yo;
-        e.zo = p.zo;
-        e.age = p.age;
-        e.pickupDelay = ItemEntity::kNeverPickUp;
-        shown.push_back(std::move(e));
-    }
-    if (!shown.empty()) hand_.renderGroundItems(renderer_, renderer_.viewProjection(), camPos, shown, partialTick_);
+    renderThrown(camPos);
 }
 
 }  // namespace falcon

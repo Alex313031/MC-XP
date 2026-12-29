@@ -1,6 +1,7 @@
 #include "falcon/world/dispenser.hpp"
 
 #include "falcon/world/item_registry.hpp"
+#include "falcon/world/potions.hpp"
 
 #include <cmath>
 #include <optional>
@@ -42,12 +43,31 @@ constexpr DispenseBehaviour kDispenseBehaviours[] = {
     {"tipped_arrow", DispenseKind::Arrow},
     {"splash_potion", DispenseKind::Potion},
     {"lingering_potion", DispenseKind::Potion},
+    {"snowball", DispenseKind::Throw},
+    {"egg", DispenseKind::Throw},
+    {"brown_egg", DispenseKind::Throw},
+    {"blue_egg", DispenseKind::Throw},
+    {"experience_bottle", DispenseKind::Throw},
+    {"wind_charge", DispenseKind::Throw},
+    {"fire_charge", DispenseKind::Fireball},
+    {"firework_rocket", DispenseKind::Rocket},
     {"water_bucket", DispenseKind::EmptyBucket},
     {"lava_bucket", DispenseKind::EmptyBucket},
+    {"powder_snow_bucket", DispenseKind::EmptyBucket},
+    {"cod_bucket", DispenseKind::EmptyBucket},
+    {"salmon_bucket", DispenseKind::EmptyBucket},
+    {"pufferfish_bucket", DispenseKind::EmptyBucket},
+    {"tropical_fish_bucket", DispenseKind::EmptyBucket},
     {"bucket", DispenseKind::FillBucket},
     {"bone_meal", DispenseKind::BoneMeal},
     {"flint_and_steel", DispenseKind::LightFire},
     {"tnt", DispenseKind::PrimeTnt},
+    {"shears", DispenseKind::Shear},
+    {"glass_bottle", DispenseKind::Bottle},
+    {"potion", DispenseKind::WaterBottle},
+    {"honeycomb", DispenseKind::Wax},
+    {"glowstone", DispenseKind::ChargeAnchor},
+    {"armor_stand", DispenseKind::SpawnMob},
 };
 
 // The velocity of a shot from a dispenser facing `face`: the facing, a tenth of a block up, normalised, scattered and
@@ -70,13 +90,15 @@ std::array<double, 3> shotVelocity(int face, const DispenseWorld& world) {
 
 DispenseKind dispenseKindOf(std::string_view itemName) {
     if (endsWith(itemName, "shulker_box")) return DispenseKind::PlaceBlock;  // (every colour of box has it)
+    if (endsWith(itemName, "_boat") || endsWith(itemName, "_raft")) return DispenseKind::Boat;
+    if (itemName == "minecart" || endsWith(itemName, "_minecart")) return DispenseKind::Minecart;
     for (const DispenseBehaviour& behaviour : kDispenseBehaviours) {
         if (itemName == behaviour.item) return behaviour.kind;
     }
     // Everything else, the game's DefaultDispenseItemBehavior: one item thrown out in front. That includes what a dispenser
-    // does in the game and this client cannot do yet (a snowball, an egg or an ender pearl shot; a firework, a fire charge; a
-    // boat or a minecart launched; a saddle or horse armour put on a horse; a bucket into a cauldron; an experience bottle) --
-    // they are honestly dropped rather than pretending to be shot.
+    // does in the game and this client cannot do yet (a saddle or horse
+    // armour put on a horse; a bucket into a cauldron) -- they are honestly dropped rather than pretending. (An ender pearl is
+    // dropped by the game too.)
     return DispenseKind::Drop;
 }
 
@@ -127,27 +149,43 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
     plan.stack = stack.copyWithCount(1);
     const std::string& name = stack.type().name;
     // DropperBlock.getDispenseBehavior: a dropper has one behaviour and it is the default one.
-    const DispenseKind kind = dropper ? DispenseKind::Drop : dispenseKindOf(name);
+    DispenseKind kind = dropper ? DispenseKind::Drop : dispenseKindOf(name);
+    // DispenserBlock.getDispenseMethod: an item with no behaviour of its own that can be worn is put on whoever is in front.
+    const EquipSlot slot = stack.type().armorSlot;
+    if (!dropper && kind == DispenseKind::Drop && !stack.type().spawnEntityOrDerived().empty()) kind = DispenseKind::SpawnMob;
+    if (!dropper && kind == DispenseKind::Drop && (slot == EquipSlot::Head || slot == EquipSlot::Chest || slot == EquipSlot::Legs || slot == EquipSlot::Feet)) {
+        kind = DispenseKind::Equip;
+    }
     const int cx = plan.cell[0], cy = plan.cell[1], cz = plan.cell[2];
     const Block front = world.block ? world.block(cx, cy, cz) : Block::Air;
     const StateInfo& frontInfo = world.registry.state(front);
     switch (kind) {
         case DispenseKind::Arrow:
-            // AbstractProjectileDispenseBehavior: an arrow shot along the facing. (The projectile this client has carries no
-            // potion of its own, so a tipped arrow's effect stays behind in the item that is used up.)
+            // AbstractProjectileDispenseBehavior: an arrow shot along the facing; a tipped or spectral one keeps what it does.
             plan.kind = DispenseKind::Arrow;
             plan.velocity = shotVelocity(face, world);
             return plan;
         case DispenseKind::Potion:
-            // The splash and lingering potion behaviours throw a ThrownPotion at the same speed as any other shot.
+            // The splash and lingering potion behaviours throw a ThrownPotion, a quarter faster than an arrow (DispenseConfig's power 1.375).
             plan.kind = DispenseKind::Potion;
             plan.velocity = shotVelocity(face, world);
+            for (double& d : plan.velocity) d *= 1.25;
+            return plan;
+        case DispenseKind::Throw:
+        case DispenseKind::Fireball:
+            plan.kind = kind;
+            plan.velocity = shotVelocity(face, world);
+            if (name == "experience_bottle") {
+                for (double& d : plan.velocity) d *= 1.25;
+            }
             return plan;
         case DispenseKind::EmptyBucket: {
             // BucketItemDispenseBehavior: the source goes in front. A source of the same fluid already there is left alone,
             // and a solid block bars it (the bucket is thrown out instead, which is the behaviour's own fallback).
+            // (a fish may go into water that is already a source: the fish is what is new; powder snow is a solid and fills no fluid)
             const bool sameFluid = frontInfo.has(kStateLiquid) && frontInfo.fluidLevel == 0 &&
-                                   ((name == "water_bucket" && frontInfo.has(kStateWater)) || (name == "lava_bucket" && frontInfo.has(kStateLava)));
+                                   ((name == "water_bucket" && frontInfo.has(kStateWater)) || (name == "lava_bucket" && frontInfo.has(kStateLava)) ||
+                                    (name == "powder_snow_bucket"));
             if (sameFluid || (!frontInfo.has(kStateLiquid) && !replaceable(world, front))) {
                 plan.kind = DispenseKind::Drop;
                 return plan;
@@ -164,8 +202,10 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
         case DispenseKind::FillBucket: {
             // The empty bucket takes the source of fluid in front (a flowing block is not a source).
             const bool source = frontInfo.has(kStateLiquid) && frontInfo.fluidLevel == 0 && (frontInfo.has(kStateWater) || frontInfo.has(kStateLava));
+            const bool snow = world.registry.type(front).name == "powder_snow";  // (PowderSnowBlock is a BucketPickup too)
             std::optional<Item> filled;
             if (source) filled = itemRegistry().find(frontInfo.has(kStateLava) ? "lava_bucket" : "water_bucket");
+            if (snow) filled = itemRegistry().find("powder_snow_bucket");
             if (!filled) {
                 plan.kind = DispenseKind::Drop;
                 return plan;
@@ -207,6 +247,74 @@ DispensePlan planDispense(const ItemStack& stack, int face, int x, int y, int z,
             plan.block = world.registry.defaultState(*blockIndex);
             return plan;
         }
+        case DispenseKind::Boat: {
+            // BoatDispenseItemBehavior: on water in front, or in the air over water; anywhere else the boat is thrown out.
+            const bool water = frontInfo.has(kStateWater);
+            const bool overWater = !water && world.registry.isAir(front) && world.block && world.registry.state(world.block(cx, cy - 1, cz)).has(kStateWater);
+            if (!water && !overWater) break;
+            plan.kind = DispenseKind::Boat;
+            plan.position = {x + 0.5 + kDx[face] * 1.125, static_cast<double>(y) + kDy[face] * 1.125 + (water ? 1.0 : 0.0), z + 0.5 + kDz[face] * 1.125};
+            return plan;
+        }
+        case DispenseKind::Minecart: {
+            // MinecartDispenseItemBehavior: on the rail in front, or on the one a block below the air in front.
+            const auto railAt = [&](int ry) {
+                return world.block && endsWith(world.registry.type(world.block(cx, ry, cz)).name, "rail");
+            };
+            if (railAt(cy)) {
+                plan.kind = DispenseKind::Minecart;
+                return plan;
+            }
+            if (world.registry.isAir(front) && railAt(cy - 1)) {
+                plan.kind = DispenseKind::Minecart;
+                plan.cell = {cx, cy - 1, cz};  // (the rail the cart goes on)
+                return plan;
+            }
+            break;
+        }
+        case DispenseKind::Shear:
+            plan.kind = DispenseKind::Shear;  // (a sheep is the caller's to find)
+            plan.wear = 1;
+            return plan;
+        case DispenseKind::Bottle: {
+            const std::string& type = world.registry.type(front).name;
+            const bool honey = (type == "beehive" || type == "bee_nest") && world.registry.get(front, "honey_level") == "5";
+            const auto filled = itemRegistry().find(honey ? "honey_bottle" : "potion");
+            if (!filled || (!honey && !(frontInfo.has(kStateWater) && (!frontInfo.has(kStateLiquid) || frontInfo.fluidLevel == 0)))) break;
+            plan.kind = DispenseKind::Bottle;
+            plan.replacement = *filled;
+            return plan;
+        }
+        case DispenseKind::WaterBottle: {
+            const std::string& type = world.registry.type(front).name;
+            const auto glass = itemRegistry().find("glass_bottle");
+            if (!glass || potionOfStack(stack).type != "water" || (type != "dirt" && type != "coarse_dirt" && type != "rooted_dirt")) break;
+            plan.kind = DispenseKind::WaterBottle;
+            plan.replacement = *glass;
+            return plan;
+        }
+        case DispenseKind::Wax: {
+            const std::string& type = world.registry.type(front).name;
+            if (type.find("copper") == std::string::npos || type.starts_with("waxed_") || !world.registry.find("waxed_" + type)) break;
+            plan.kind = DispenseKind::Wax;
+            return plan;
+        }
+        case DispenseKind::ChargeAnchor:
+            if (world.registry.type(front).name != "respawn_anchor" || world.registry.get(front, "charges") == "4") break;
+            plan.kind = DispenseKind::ChargeAnchor;
+            return plan;
+        case DispenseKind::SpawnMob:
+            plan.kind = DispenseKind::SpawnMob;
+            return plan;
+        case DispenseKind::Rocket:
+            // ProjectileDispenseBehavior with the rocket's DispenseConfig: half a block a tick, shot at an angle (no climb of its own).
+            plan.kind = DispenseKind::Rocket;
+            plan.velocity = shotVelocity(face, world);
+            for (double& d : plan.velocity) d *= 0.5 / kShotSpeed;
+            return plan;
+        case DispenseKind::Equip:
+            plan.kind = DispenseKind::Equip;  // (who is there is the caller's to see)
+            return plan;
         case DispenseKind::Fail:
         case DispenseKind::Drop: break;
     }
@@ -218,7 +326,10 @@ const char* dispenseSound(DispenseKind kind) {
     switch (kind) {
         case DispenseKind::Fail: return "block.dispenser.fail";       // level event 1001
         case DispenseKind::Arrow:
-        case DispenseKind::Potion: return "block.dispenser.launch";   // level event 1002
+        case DispenseKind::Potion:
+        case DispenseKind::Throw:
+        case DispenseKind::Fireball:
+        case DispenseKind::Rocket: return "block.dispenser.launch";   // level event 1002
         default: return "block.dispenser.dispense";                   // level event 1000
     }
 }
@@ -229,12 +340,24 @@ const char* dispenseKindName(DispenseKind kind) {
         case DispenseKind::Drop: return "dropped the item";
         case DispenseKind::Arrow: return "shot an arrow";
         case DispenseKind::Potion: return "threw a potion";
+        case DispenseKind::Throw: return "threw it";
+        case DispenseKind::Fireball: return "shot a fireball";
         case DispenseKind::EmptyBucket: return "emptied a bucket";
         case DispenseKind::FillBucket: return "filled a bucket";
         case DispenseKind::BoneMeal: return "used bone meal";
         case DispenseKind::LightFire: return "lit a fire";
         case DispenseKind::PrimeTnt: return "primed TNT";
         case DispenseKind::PlaceBlock: return "placed a block";
+        case DispenseKind::Boat: return "set a boat down";
+        case DispenseKind::Minecart: return "set a minecart down";
+        case DispenseKind::Equip: return "equipped armour";
+        case DispenseKind::Rocket: return "launched a firework";
+        case DispenseKind::SpawnMob: return "spawned a creature";
+        case DispenseKind::Wax: return "waxed copper";
+        case DispenseKind::ChargeAnchor: return "charged a respawn anchor";
+        case DispenseKind::Bottle: return "filled a glass bottle";
+        case DispenseKind::WaterBottle: return "made mud";
+        case DispenseKind::Shear: return "used shears";
     }
     return "nothing (fail)";
 }

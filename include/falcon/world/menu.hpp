@@ -152,6 +152,7 @@ protected:
     ItemStack carried_;
 
 private:
+    bool bundleClick(Slot& slot, bool primary);  // (a bundle carried or clicked)
     void doClick(int slotIndex, int button, ClickType type);
 
     int quickcraftStatus_ = 0;

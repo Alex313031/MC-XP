@@ -12,7 +12,10 @@ namespace features {
 
 bool placeConfiguredType(Context& context, std::string_view type, const nlohmann::json& doc, int x, int y, int z) {
     if (type == "minecraft:tree") return placeTree(context, doc, x, y, z);
-    if (type == "minecraft:simple_block") return placeSimpleBlock(context, doc, x, y, z);
+    if (type == "minecraft:simple_block") {
+        setProviderPosition(x, y, z);
+        return placeSimpleBlock(context, doc, x, y, z);
+    }
     if (type == "minecraft:block_column") return placeBlockColumn(context, doc, x, y, z);
     if (type == "minecraft:block_pile") return placeBlockPile(context, doc, x, y, z);
     if (type == "minecraft:disk") return placeDisk(context, doc, x, y, z);

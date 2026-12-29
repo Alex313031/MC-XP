@@ -42,39 +42,9 @@ void removeServerBossBars(Overlays& overlays) {
     for (const std::string& id : ids) overlays.removeBossBar(id);
 }
 
-// A line of coloured runs as text with colour codes (the chat takes it in that form): each colour becomes the nearest of the sixteen.
-std::string toLegacy(const StyledText& text) {
-    static constexpr std::uint32_t kColors[16] = {0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
-                                                  0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};
-    std::string out;
-    for (const TextSpan& span : text) {
-        out += "\xC2\xA7r";
-        if (span.hasColor) {
-            int best = 15;
-            long long bestDistance = 1LL << 60;
-            for (int i = 0; i < 16; ++i) {
-                const long long dr = static_cast<long long>((span.rgb >> 16) & 255) - ((kColors[i] >> 16) & 255), dg = static_cast<long long>((span.rgb >> 8) & 255) - ((kColors[i] >> 8) & 255),
-                                db = static_cast<long long>(span.rgb & 255) - (kColors[i] & 255);
-                const long long d = dr * dr + dg * dg + db * db;
-                if (d < bestDistance) {
-                    bestDistance = d;
-                    best = i;
-                }
-            }
-            out += std::string("\xC2\xA7") + "0123456789abcdef"[best];
-        }
-        if (span.bold) out += "\xC2\xA7l";
-        if (span.italic) out += "\xC2\xA7o";
-        if (span.underlined) out += "\xC2\xA7n";
-        if (span.strikethrough) out += "\xC2\xA7m";
-        out += span.text;
-    }
-    return out;
-}
-
 // What is thrown and drawn as the item it is (the entity type, the item): an ender pearl, a snowball ...
-constexpr const char* kThrownTypes[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "eye_of_ender", "small_fireball", "fireball", "wind_charge"};
-constexpr const char* kThrownItems[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "ender_eye", "fire_charge", "fire_charge", "wind_charge"};
+constexpr const char* kThrownTypes[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "eye_of_ender", "small_fireball", "fireball", "wind_charge", "splash_potion", "lingering_potion"};
+constexpr const char* kThrownItems[] = {"ender_pearl", "snowball", "egg", "experience_bottle", "ender_eye", "fire_charge", "fire_charge", "wind_charge", "splash_potion", "lingering_potion"};
 
 // The number of an entity type in the entity type registry (registries.json of the game's data).
 int entityTypeNumber(const std::filesystem::path& dataRoot, const char* name) {
@@ -271,7 +241,64 @@ net::ComponentIds componentIds(const std::filesystem::path& dataRoot) {
     return ids;
 }
 
+ItemEntity groundItem(const net::RemoteItem& item) {
+    ItemEntity e;
+    e.stack = item.stack;
+    e.x = item.x;
+    e.y = item.y;
+    e.z = item.z;
+    e.xo = item.xo;
+    e.yo = item.yo;
+    e.zo = item.zo;
+    e.age = item.age;
+    e.id = item.entityId;
+    e.onGround = item.onGround;
+    e.pickupDelay = 0;
+    e.bobOffset = static_cast<float>(e.id % 628) * 0.01f;
+    return e;
+}
+
 }  // namespace
+
+// ClientPacketListener.handleParticleEvent + ClientLevel.addParticle/doAddParticle: one named burst as the server scatters it.
+void GameSession::addLevelParticles(const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz,
+                                    int count, int randomization, bool force) {
+    const auto add = [&](double px, double py, double pz, double pvx, double pvy, double pvz) {
+        particles_.spawnNamed(particle, px, py, pz, pvx, pvy, pvz, force);  // (spawnNamed applies doAddParticle's spawn policy unless forced)
+    };
+    if (count == 0) {
+        add(x, y, z, vx * sx, vy * sy, vz * sz);
+        return;
+    }
+    const auto nextDouble = [this] { return static_cast<double>(randomFloat()); };
+    const auto nextGaussian = [this] {
+        for (;;) {
+            const double u = 2.0 * static_cast<double>(randomFloat()) - 1.0;
+            const double v = 2.0 * static_cast<double>(randomFloat()) - 1.0;
+            const double s = u * u + v * v;
+            if (s > 0.0 && s < 1.0) return u * std::sqrt(-2.0 * std::log(s) / s);
+        }
+    };
+    const int n = std::min(count, static_cast<int>(ParticleSystem::kMaxParticles));
+    if (randomization == 1 || randomization == 2) {  // ALTERNATIVE / ALTERNATIVE_WITH_SPEED
+        for (int i = 0; i < n; ++i) {
+            const double dx = nextDouble() * sx, dy = nextDouble() * sy, dz = nextDouble() * sz;
+            double ax = vx, ay = vy, az = vz;
+            if (randomization == 2) {
+                ax *= nextDouble();
+                ay *= nextDouble();
+                az *= nextDouble();
+            }
+            add(x + dx, y + dy, z + dz, ax, ay, az);
+        }
+        return;
+    }
+    for (int i = 0; i < n; ++i) {  // DEFAULT
+        const double dx = nextGaussian() * sx, dy = nextGaussian() * sy, dz = nextGaussian() * sz;
+        const double ax = nextGaussian() * vx, ay = nextGaussian() * vy, az = nextGaussian() * vz;
+        add(x + dx, y + dy, z + dz, ax, ay, az);
+    }
+}
 
 // Creative mode on a server: a slot that holds something else than the server thinks (the player took an item from the creative inventory, or moved one) is told to it.
 void GameSession::syncCreativeSlots() {
@@ -478,6 +505,7 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         // move_vehicle anyway (LocalPlayer, while it drives). Answering this one as well put two of them in one tick.
     };
     h.newWorld = [this]() {  // the server moved the player to another world: the chunks of the old one go, and the player has to be put somewhere and say it is loaded again
+        pickups_.clear();
         renderer_.forgetAllChunks();
         loadedSent_ = false;
         remoteTeleported_ = false;
@@ -490,12 +518,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             overlays_.showActionBar(text);
             return;  // (the game does not put an overlay message in the chat as well)
         }
-        const std::string line = toLegacy(text);
-        addChatMessage(line);
-        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(line, std::string());  // (who said it is not in the packet this reads)
+        addChatMessage(text);
+        if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->chatReceived(plainText(text), std::string());  // (who said it is not in the packet this reads)
     };
     h.health = [this](float health, int food, float saturation) {
-        if (health < vitals_.health) {  // hurt: the view tilts for half a second (the server does not say from where)
+        if (health < vitals_.health && hurtTime_ == 0) {  // fallback tilt if the server only sent set_health
             invulnerableTime_ = 20;
             hurtTime_ = 10;
             hurtDirection_ = 0.0f;
@@ -504,6 +531,22 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         vitals_.food = food;
         vitals_.saturation = saturation;
         if (health <= 0.0f && !dead_) die();
+    };
+    h.selfHurt = [this](float yaw) {
+        invulnerableTime_ = 20;
+        hurtTime_ = 10;
+        hurtDirection_ = yaw;
+    };
+    h.selfDamage = [this](const std::string& effects) {
+        invulnerableTime_ = 20;
+        hurtTime_ = 10;
+        if (dead_ || vitals_.health <= 0.0f) return;
+        const char* cry = effects == "drowning" ? "entity.player.hurt_drown"
+                          : effects == "freezing" ? "entity.player.hurt_freeze"
+                          : effects == "poking" ? "entity.player.hurt_sweet_berry_bush"
+                          : effects == "burning" ? "entity.player.hurt_on_fire"
+                                                 : "entity.player.hurt";
+        playWorldSound(cry, SoundSource::Players, 1.0f, 1.0f + (randomFloat() - randomFloat()) * 0.2f);
     };
     h.experience = [this](float progress, int level) {
         vitals_.progress = progress;
@@ -519,10 +562,14 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         // The server's word is not told back to it: what it says is what it already has, and an echo would be a packet per login.
         lastFlyingSent_ = player_.flying;
     };
-    h.inventorySlot = [this](int slot, const ItemStack& stack) {
+    h.pickup = [this](const net::RemoteItem& item, int target) { startPickup(groundItem(item), target); };
+    h.inventorySlot = [this](int slot, const ItemStack& stack, bool animate) {
         if (slot < 0 || slot >= 41) return;
         if (std::getenv("FALCON_SLOT_LOG") != nullptr) falcon::log::line("slot %d <- '%s' x%d\n", slot, stack.isEmpty() ? "" : stack.type().name.c_str(), stack.count);
-        inventory_.item(slot) = stack;
+        ItemStack& current = inventory_.item(slot);
+        const bool pop = animate && Inventory::isHotbarSlot(slot) && !stack.isEmpty() && (current.isEmpty() || stack.count > current.count);
+        current = stack;
+        if (pop) current.popTime = 5;
         remoteSlots_[static_cast<std::size_t>(slot)] = stack;  // (the server knows it: nothing to tell back)
     };
     // The player's own menu: a click in survival or adventure is played out here at once and told to the server, which does the same and corrects what differs (creative
@@ -565,7 +612,16 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         remoteMenuOpen_ = true;
         containerOpenRequested_ = true;
     };
+    h.openMount = [this](int id, int columns, int entity) { openRemoteMount(id, columns, entity); };
     h.containerContent = [this](int id, const std::vector<ItemStack>& items, const ItemStack& carried) {
+        if (horseContainerId_ == id && horseMenu_) {
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const int inventorySlot = horseMenu_->setFromServer(static_cast<int>(i), items[i]);
+                if (inventorySlot >= 0 && inventorySlot < 41) remoteSlots_[static_cast<std::size_t>(inventorySlot)] = items[i];
+            }
+            horseMenu_->setCarried(carried);
+            return;
+        }
         if (!remoteMenuOpen_ || remoteMenu_->containerId() != id) return;
         for (std::size_t i = 0; i < items.size(); ++i) {
             const int inventorySlot = remoteMenu_->setFromServer(static_cast<int>(i), items[i]);
@@ -574,6 +630,11 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         remoteMenu_->setCarried(carried);
     };
     h.containerSlot = [this](int id, int slot, const ItemStack& stack) {
+        if (horseContainerId_ == id && horseMenu_) {
+            const int inventorySlot = horseMenu_->setFromServer(slot, stack);
+            if (inventorySlot >= 0 && inventorySlot < 41) remoteSlots_[static_cast<std::size_t>(inventorySlot)] = stack;
+            return;
+        }
         if (!remoteMenuOpen_ || remoteMenu_->containerId() != id) return;
         const int inventorySlot = remoteMenu_->setFromServer(slot, stack);
         if (inventorySlot >= 0 && inventorySlot < 41) remoteSlots_[static_cast<std::size_t>(inventorySlot)] = stack;
@@ -589,13 +650,18 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         if (remoteMenuOpen_ && remoteMenu_->containerId() == id) remoteMenu_->setData(index, value);
     };
     h.containerClose = [this](int id) {
+        if (horseContainerId_ == id) {
+            horseContainerId_ = 0;
+            containerCloseRequested_ = true;
+        }
         if (remoteMenuOpen_ && remoteMenu_->containerId() == id) {
             remoteMenuOpen_ = false;
             containerCloseRequested_ = true;
         }
     };
     h.cursor = [this](const ItemStack& stack) {
-        if (remoteMenuOpen_) remoteMenu_->setCarried(stack);
+        if (horseContainerId_ != 0 && horseMenu_) horseMenu_->setCarried(stack);
+        else if (remoteMenuOpen_) remoteMenu_->setCarried(stack);
         else inventoryMenu_->setCarried(stack);
     };
     h.selfFlags = [this](int flags) { selfOnFire_ = (flags & 1) != 0; };
@@ -604,18 +670,28 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         playWorldSound(event, static_cast<SoundSource>(std::clamp(source, 0, kSoundSourceCount - 1)), volume, pitch, &at);
     };
     h.levelEvent = [this](int type, int x, int y, int z, int data) {
-        if (type != 2001) return;  // LevelEvent PARTICLES_DESTROY_BLOCK: the break sound and the block's own bits
+        if (type == 2002 || type == 2007) {  // PARTICLES_SPELL_POTION_SPLASH and INSTANT: `data` is the colour
+            potionBurst(x + 0.5, y, z + 0.5, static_cast<std::uint32_t>(data), type == 2007);
+            const std::array<double, 3> at = {x + 0.5, y + 0.5, z + 0.5};
+            playWorldSound("entity.splash_potion.break", SoundSource::Neutral, 1.0f, randomFloat() * 0.1f + 0.9f, &at);
+            return;
+        }
+        if (type == 2003) {  // PARTICLES_EYE_OF_ENDER_DEATH
+            eyeShatter(x, y, z);
+            return;
+        }
+        if (type != 2001) {
+            levelEventParticles(type, x, y, z, data);
+            return;
+        }
+        // LevelEvent PARTICLES_DESTROY_BLOCK: the break sound and the block's own bits
         const Block broken = static_cast<Block>(data);
         if (registry_->isAir(broken)) return;
         const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
         const BlockType& type_ = registry_->type(broken);
         playBlockSound(broken, "break", breakOrPlaceMix(type_.soundVolume, type_.soundPitch), SoundSource::Blocks, &where);
-        // The same particles a local break makes, from the model's particle picture.
-        const int bits = services_.options.particles == ParticleStatus::All ? 64 : services_.options.particles == ParticleStatus::Decreased ? 21 : 0;
-        if (bits > 0) {
-            const std::array<float, 3> dim{0.6f, 0.6f, 0.6f};
-            particles_.spawnBlockBits(x, y, z, static_cast<int>(models_.render(broken).particleLayer), dim, bits);
-        }
+        // The same particles a local break makes (ClientLevel.addDestroyBlockEffect: always, whatever the Particles option says).
+        spawnBlockBreakParticles(broken, x, y, z);
     };
     h.heldSlot = [this](int slot) {
         inventory_.setSelected(slot);
@@ -699,17 +775,12 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
             log::line("net: the server completes %d..%d with %zu: %s\n", start, start + length, suggestions.size(), names.c_str());
         }
     };
-    // ClientboundLevelParticlesPacket: the game's Level.addParticle for every particle of the burst, which is ParticleSystem::spawn here. The box the server
-    // gives is the spread of each one and the speed the furthest it may go; the count is how many. The game drops a burst over the option's limit.
-    h.particles = [this](const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz, int count) {
-        if (count <= 0) return;
-        const int cap = services_.options.particles == ParticleStatus::All ? 16384 : services_.options.particles == ParticleStatus::Decreased ? 1024 : 0;
-        if (cap == 0) return;
+    // ClientboundLevelParticlesPacket: the game's Level.addParticle for every particle of the burst, scattered as ClientPacketListener.handleParticleEvent does
+    // (GameSession::addLevelParticles). The box the server gives is the spread of each one and the speeds the furthest it may go; the count is how many.
+    h.particles = [this](const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz, int count,
+                         int randomization, bool overrideLimiter, bool alwaysShow) {
         if (netLogging()) log::line("net: %d particles of %s at %.2f %.2f %.2f\n", count, particle.c_str(), x, y, z);
-        const int n = std::min(count, 1024);  // (a server that asks for more is stopped here, not by the pool: the game's own limiter is in the same spirit)
-        const float spread = static_cast<float>(std::max({sx, sy, sz}));
-        const float speed = static_cast<float>(std::max({vx, vy, vz}));
-        particles_.spawn(particle, x, y, z, 0.0, 0.0, 0.0, n, spread, speed, 1.0f, 0.0f, std::array<float, 3>{1.0f, 1.0f, 1.0f}, false);
+        addLevelParticles(particle, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter || alwaysShow);
     };
     h.attackParticles = [this](int entityId, bool magic) {
         if (!remote_ || services_.options.particles == ParticleStatus::Minimal) return;
@@ -718,10 +789,10 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         double width = 0.6, height = 1.8;
         if (!remote_->isPlayerEntity(*e)) {
             if (const std::string* type = remote_->mobName(e->type)) {
-                float w = 0.0f, h = 0.0f;
-                if (MobRenderer::sizeOf(*type, w, h)) {
+                float w = 0.0f, mobH = 0.0f;
+                if (MobRenderer::sizeOf(*type, w, mobH)) {
                     width = w;
-                    height = h;
+                    height = mobH;
                     if (e->baby) {
                         width *= 0.5;
                         height *= 0.5;
@@ -986,36 +1057,7 @@ void GameSession::pumpRemote() {
         items.clear();
         for (const auto& [id, item] : remote_->items()) {
             if (item.stack.isEmpty()) continue;
-            ItemEntity e;
-            e.stack = item.stack;
-            e.x = item.x;
-            e.y = item.y;
-            e.z = item.z;
-            e.xo = item.xo;
-            e.yo = item.yo;
-            e.zo = item.zo;
-            e.age = item.age;
-            e.id = id;
-            e.onGround = item.onGround;
-            e.pickupDelay = 0;
-            e.bobOffset = static_cast<float>(id % 628) * 0.01f;
-            items.push_back(e);
-        }
-        for (const auto& [id, thing] : remote_->players()) {  // an ender pearl, a snowball ... in the air: the item it is
-            const auto item = thrownItems_.find(thing.type);
-            if (item == thrownItems_.end()) continue;
-            ItemEntity e;
-            e.stack = ItemStack(item->second, 1);
-            e.x = thing.x;
-            e.y = thing.y;
-            e.z = thing.z;
-            e.xo = thing.xo;
-            e.yo = thing.yo;
-            e.zo = thing.zo;
-            e.age = 0;
-            e.id = id;
-            e.pickupDelay = 0;
-            items.push_back(e);
+            items.push_back(groundItem(item));
         }
     }
     if (remote_->closed() && remoteLost_.empty()) {
@@ -1150,6 +1192,10 @@ void GameSession::tickRiding(const PlayerInput& input) {
     player_.yawO = player_.yaw;
     player_.pitchO = player_.pitch;
     player_.vx = player_.vy = player_.vz = 0.0;
+    // Entity.rideTick: a rider falls a tick from a standstill before it is put back on its seat, which is well off the ground: what the server
+    // is told with every look round. (Left as it was before getting on, Grim takes it for a fall being cancelled and throws the rider off.)
+    player_.onGround = false;
+    player_.horizontalCollision = false;
     BoatBody seatBody;  // where the vehicle is: the rider's seat is worked out from it
     if (steering) {
         if (!boat_ || boatEntity_ != id) {
@@ -1188,7 +1234,8 @@ void GameSession::tickRiding(const PlayerInput& input) {
         seatBody.z = vehicle->z;
         seatBody.yaw = vehicle->yaw;
     }
-    const std::array<double, 3> seat = seatBody.seat(isRaft, index, count);
+    // (a boat has its own places; an animal or a cart seats its rider where EntityType's passenger attachment says)
+    const std::array<double, 3> seat = isBoat ? seatBody.seat(isRaft, index, count) : remote_->riderSeat(*vehicle, index);
     player_.x = seat[0];
     player_.y = seat[1];
     player_.z = seat[2];
@@ -1225,7 +1272,7 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             const std::string* type = remote_->mobName(p.type);
             if (type == nullptr || !mobs_) continue;
             if ((p.entityFlags & 32) != 0) continue;  // invisible (the flag of entity data 0)
-            if (thrownItems_.count(p.type) != 0) continue;  // (drawn as an item: see pumpRemote)
+            if (thrownItems_.count(p.type) != 0) continue;  // (drawn as its picture: see renderThrown)
             if (*type == "item_frame" || *type == "glow_item_frame") {  // a frame with what is in it
                 const std::array<double, 3> middle = {p.xo + (p.x - p.xo) * partialTick_, p.yo + (p.y - p.yo) * partialTick_, p.zo + (p.z - p.zo) * partialTick_};
                 const float facing = p.data == 2 ? 180.0f : p.data == 3 ? 0.0f : p.data == 4 ? 90.0f : p.data == 5 ? 270.0f : p.yaw;
@@ -1277,6 +1324,9 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
             mob.scale = p.baby ? 0.5f : 1.0f;
             mob.swell = p.maxSwell > 0 ? std::clamp((static_cast<float>(p.oldSwell) + static_cast<float>(p.swell - p.oldSwell) * partial) / static_cast<float>(p.maxSwell), 0.0f, 1.0f) : 0.0f;
             mob.tamed = (p.tamableFlags & 4) != 0;
+            mob.saddled = !p.equipment[7].isEmpty();
+            mob.bodyArmor = p.equipment[6].isEmpty() ? std::string() : horseArmorMaterial(p.equipment[6].type().name);
+            mob.ridden = remote_->passengersOf(id) != nullptr;
             if (p.sheepWool >= 0) mob.woolColor = kAnimalDyes[static_cast<std::size_t>(std::clamp(p.sheepWool, 0, static_cast<int>(kAnimalDyes.size()) - 1))].color;
             for (std::size_t piece = 0; piece < 4; ++piece) {
                 const ItemStack& armor = p.equipment[5 - piece];
@@ -1446,7 +1496,6 @@ void GameSession::renderRemotePlayers(const std::array<double, 3>& camPos) {
 // EntityRenderer.renderNameTag: the name hangs half a block over the head, always the same size in the world (a quarter of a pixel... 0.025 of a block for every pixel of
 // the font), on a box of the background colour. It is not shown beyond 64 blocks or when the team hides it.
 void GameSession::drawNameTags(GuiGraphics& g, int guiWidth, int guiHeight, const Camera& cam) {
-    if (!remote_) return;
     const Matrix4f& m = renderer_.viewProjection();
     const auto project = [&](double wx, double wy, double wz, float& sx, float& sy, float& w) {
         const float x = static_cast<float>(wx - cam.x), y = static_cast<float>(wy - cam.y), z = static_cast<float>(wz - cam.z);
@@ -1457,31 +1506,42 @@ void GameSession::drawNameTags(GuiGraphics& g, int guiWidth, int guiHeight, cons
         sy = (1.0f - (cy / w * 0.5f + 0.5f)) * static_cast<float>(guiHeight);
         return true;
     };
-    const float t = static_cast<float>(partialTick_);
-    for (const auto& [id, p] : remote_->players()) {
-        if (!remote_->isPlayerEntity(p) || !remote_->nameTagVisible(p.id)) continue;
-        const double px = p.xo + (p.x - p.xo) * partialTick_, py = p.yo + (p.y - p.yo) * partialTick_, pz = p.zo + (p.z - p.zo) * partialTick_;
-        const double dx = px - cam.x, dy = py - cam.y, dz = pz - cam.z;
-        if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;
-        const StyledText name = remote_->decoratedName(p.id);
-        if (name.empty()) continue;
+    // A name, its feet's height above the ground at `top`, in the game's size: 0.025 of a block to a pixel of the font.
+    const auto draw = [&](double px, double top, double pz, const StyledText& name) {
         float sx, sy, w;
-        const double top = py + (p.sneaking ? 1.5 : 1.8) + 0.5;
-        if (!project(px, top, pz, sx, sy, w)) continue;
-        // How many GUI pixels one pixel of the font is: 0.025 of a block at this distance.
+        if (!project(px, top, pz, sx, sy, w)) return;
         const double yawRad = static_cast<double>(cam.look.yaw) * 0.017453292519943295;
         float rx, ry, rw;
-        if (!project(px - std::cos(yawRad) * 0.025, top, pz - std::sin(yawRad) * 0.025, rx, ry, rw)) continue;
+        if (!project(px - std::cos(yawRad) * 0.025, top, pz - std::sin(yawRad) * 0.025, rx, ry, rw)) return;
         const float scale = std::abs(rx - sx);
-        (void)t;
-        if (scale < 0.05f) continue;
+        if (scale < 0.05f) return;
         const int width = styledWidth(g, name);
         g.pushPose();
         g.pose().translate(sx, sy).scale(scale);
         g.fill(-width / 2 - 1, -1, width / 2 + 1, 9, 0x40000000u);
         drawStyled(g, name, static_cast<float>(-width / 2), 0.0f, 0xFFFFFF, false);
         g.popPose();
+    };
+    if (remote_) {
+        for (const auto& [id, p] : remote_->players()) {
+            if (!remote_->isPlayerEntity(p) || !remote_->nameTagVisible(p.id)) continue;
+            const double px = p.xo + (p.x - p.xo) * partialTick_, py = p.yo + (p.y - p.yo) * partialTick_, pz = p.zo + (p.z - p.zo) * partialTick_;
+            const double dx = px - cam.x, dy = py - cam.y, dz = pz - cam.z;
+            if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;
+            const StyledText name = remote_->decoratedName(p.id);
+            if (!name.empty()) draw(px, py + (p.sneaking ? 1.5 : 1.8) + 0.5, pz, name);
+        }
+        return;
     }
+    // A named mob of this world: its name shows while it is looked at (LivingEntityRenderer.shouldShowName).
+    if (!mobSim_) return;
+    const Matrix4f view = cameraView(cam);
+    const float* v = view.m.data();  // (the view matrix's third row is the way back from the eye)
+    const std::array<double, 3> look = {-v[2], -v[6], -v[10]};
+    const std::array<double, 3> eye = {cam.x, cam.y, cam.z};
+    const int id = mobSim_->pick(eye, look, 64.0);
+    const Mob* mob = id >= 0 ? mobSim_->find(id) : nullptr;
+    if (mob != nullptr && !mob->customName.empty()) draw(mob->x, mob->y + static_cast<double>(mob->height) + 0.5, mob->z, parseLegacyFormatting(mob->customName));
 }
 
 // PlayerTabOverlay.extractRenderState, shown while the player list key is held: the header, then the players (the first 80, in the order of the game's comparator) in columns of
@@ -1593,12 +1653,33 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     static const bool testScoreboard = std::getenv("FALCON_TEST_SCOREBOARD") != nullptr;  // (made-up lines, no server needed: a test aid, as FALCON_TEST_TAB)
     StyledText title;
     std::vector<std::pair<StyledText, long>> lines;
+    std::vector<std::optional<std::string>> written;  // what stands for a line's number, where /scoreboard says something else
     if (testScoreboard) {
         title.push_back(TextSpan{"Balance", 0xFFFFFF, true});
         static const char* const kOwners[] = {"Steve_the_Builder", "Alex", "xX_Miner_Xx", "Notch", "jeb_"};
         for (int i = 0; i < 5; ++i) lines.push_back({StyledText{TextSpan{kOwners[i]}}, 1200 - i * 173});
+    } else if (remote_ == nullptr) {  // this world's own /scoreboard
+        // Gui.renderScoreboardSidebar: the slot of the player's team colour, when something is shown there, else the plain sidebar.
+        std::string shown = sidebarObjective_;
+        if (const auto team = teams_.find(teamOf(services_.playerName)); team != teams_.end()) {
+            const auto slot = teamSidebars_.find(team->second.color);
+            if (slot != teamSidebars_.end() && !slot->second.empty()) shown = slot->second;
+        }
+        const auto found = objectives_.find(shown);
+        if (shown.empty() || found == objectives_.end()) return;
+        title.push_back(TextSpan{found->second.display});
+        std::vector<std::pair<std::string, int>> scores(found->second.scores.begin(), found->second.scores.end());
+        std::stable_sort(scores.begin(), scores.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        if (scores.size() > 15) scores.resize(15);
+        const Objective& objective = found->second;
+        for (const auto& [owner, value] : scores) {
+            const auto named = objective.names.find(owner);
+            lines.push_back({parseLegacyFormatting(named != objective.names.end() ? named->second : teamedName(owner)), value});
+            const auto own = objective.formats.find(owner);
+            written.push_back(own != objective.formats.end() ? std::optional<std::string>(own->second) : objective.format);
+        }
     } else {
-        if (remote_ == nullptr || remote_->sidebarObjective().empty()) return;
+        if (remote_->sidebarObjective().empty()) return;
         const auto found = remote_->objectives().find(remote_->sidebarObjective());
         if (found == remote_->objectives().end() || found->second.display.empty()) return;
         title = found->second.display;
@@ -1620,7 +1701,8 @@ void GameSession::drawScoreboard(GuiGraphics& g, int guiWidth, int guiHeight) {
     std::vector<int> numberWidth;
     int width = styledWidth(g, title);
     for (const auto& [name, value] : lines) {
-        numbers.push_back(std::to_string(value));
+        const std::size_t line = numbers.size();
+        numbers.push_back(line < written.size() && written[line] ? *written[line] : std::to_string(value));
         numberWidth.push_back(g.textWidth(numbers.back()));
         width = std::max(width, styledWidth(g, name) + 4 + numberWidth.back());
     }

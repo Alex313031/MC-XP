@@ -54,6 +54,7 @@ struct VideoSettingsModel {
         std::function<void(GameOptions&, int)> write;
         std::function<void(GameOptions&, int)> set;
         std::function<bool(const GameOptions&)> enabled;  // (empty: always)
+        std::function<int(const GameOptions&)> maxOf;     // Range whose end follows another option (empty: `max` stays)
         float hover = 0.0f;                            // 0..1, eased: the red of the hovered row
     };
     struct Page {
@@ -333,6 +334,16 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
     b.intRange(1, 3, tr("options.mipmapLevels"), "How far textures shrink into smaller copies of themselves with distance: smoother far away, a little blurrier.", Impact::Low, 0, 4,
                &GameOptions::mipmapLevels, offOr, true);
     b.toggle(1, 3, tr("options.cutoutLeaves"), "Allows you to see through gaps in leaves. Disabling improves performance.", Impact::Medium, &GameOptions::cutoutLeaves, true);
+    b.toggle(1, 3, "Limit Plant Distance", "Draws grass, ferns, flowers and ground foliage only near you, out to the Plant Distance. Fewer triangles; they appear as you walk up.",
+             Impact::Medium, &GameOptions::limitPlantDistance, false);
+    {
+        Option& plants = b.range(
+            1, 3, "Plant Distance", "How far grass, flowers and ground foliage are drawn. Never further than the Render Distance.", Impact::Medium, 2, 32,
+            [](const GameOptions& g) { return std::clamp(g.plantDistance, 2, std::max(2, g.renderDistance)); },
+            [](GameOptions& g, int v) { g.plantDistance = v; }, chunks, false);
+        plants.enabled = [](const GameOptions& g) { return g.limitPlantDistance; };
+        plants.maxOf = [](const GameOptions& g) { return std::max(2, g.renderDistance); };
+    }
     b.intRange(1, 3, tr("options.accessibility.menu_background_blurriness"), tr("options.accessibility.menu_background_blurriness.tooltip"), Impact::Low, 0, 10,
                &GameOptions::menuBackgroundBlurriness, offOr, true);
 
@@ -941,6 +952,10 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
         g.text("Shader packs are not available in this build.", static_cast<float>(l.listX + 8), static_cast<float>(l.listY + 8), kGrey);
         return;
     }
+    if (!settingsPack_.empty()) {
+        drawShaderSettings(g, mouseX, mouseY);
+        return;
+    }
 
     // The tabs: the installed packs, Modrinth's catalogue, and the folder to put a pack in by hand.
     const int tabW = 100, tabH = 18;
@@ -1042,7 +1057,8 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
         const int right = x + cardW - 8;
         const int mainWidth = 60, removeWidth = 40;
         const bool removable = !modrinthTab_;
-        const int textWidth = std::max(20, right - textX - mainWidth - 8 - (removable ? removeWidth + 6 : 0));
+        const bool configurable = !modrinthTab_ && packs[static_cast<std::size_t>(i)].iris;
+        const int textWidth = std::max(20, right - textX - mainWidth - 8 - (removable ? removeWidth + 6 : 0) - (configurable ? 56 : 0));
         const int buttonY = y + (cardHeight - 18) / 2;
         const int mainX = right - mainWidth;
         const bool pinned = mouseX >= mainX && mouseX < right && mouseY >= buttonY && mouseY < buttonY + 18;
@@ -1057,6 +1073,13 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
             drawButton(g, removeX, buttonY, removeWidth, 18, "Remove", true, false, true, hot ? 1.0f : 0.0f);
             if (hot) g.requestCursor(CursorType::PointingHand);
             card.buttons.push_back({Rect{removeX, buttonY, removeWidth, 18}, "Remove", 2, id, -1});
+        }
+        if (configurable) {
+            const int setX = mainX - 6 - removeWidth - 6 - 50;
+            const bool hot = mouseX >= setX && mouseX < setX + 50 && mouseY >= buttonY && mouseY < buttonY + 18;
+            drawButton(g, setX, buttonY, 50, 18, "Settings", true, false, true, hot ? 1.0f : 0.0f);
+            if (hot) g.requestCursor(CursorType::PointingHand);
+            card.buttons.push_back({Rect{setX, buttonY, 50, 18}, "Settings", 6, id, -1});
         }
         g.text(ellipsize(font(), name, textWidth), static_cast<float>(textX), static_cast<float>(y + 4), kWhite, true, false, true);
         const std::vector<std::string> lines = wrapText(font(), description, textWidth);
@@ -1082,6 +1105,83 @@ void VideoSettingsScreen::drawShaders(GuiGraphics& g, int mouseX, int mouseY) {
     if (!shaderNote_.empty()) {  // under the list, where the options pages put the hovered option's words
         g.text(ellipsize(font(), shaderNote_, l.tipWidth), static_cast<float>(l.tipX), static_cast<float>(l.tipY), 0xFFD0C48Au);
     }
+}
+
+void VideoSettingsScreen::openShaderSettings(const std::string& id) {
+    const ShaderPackInfo* pack = services_.shaders != nullptr ? services_.shaders->find(id) : nullptr;
+    if (pack == nullptr) return;
+    settings_ = services_.shaders->options(*pack);
+    if (settings_.empty()) {
+        shaderNote_ = pack->name + " has no settings.";
+        return;
+    }
+    settingsPack_ = id;
+    settingsChosen_ = services_.shaders->chosen(*pack);
+    if (!settingsChosen_.empty()) {
+        // (a file that only names a profile, or whose values changed since: show the profile they match)
+        for (const ShaderOption& option : settings_) {
+            if (!option.profile) continue;
+            settingsChosen_[option.name] = matchingShaderProfile(settings_, settingsChosen_);
+            break;
+        }
+    }
+    settingsChanged_ = false;
+    shaderScroll_ = 0.0f;
+}
+
+void VideoSettingsScreen::closeShaderSettings() {
+    const std::string id = settingsPack_;
+    settingsPack_.clear();
+    shaderScroll_ = 0.0f;
+    const ShaderPackInfo* pack = services_.shaders != nullptr ? services_.shaders->find(id) : nullptr;
+    if (pack == nullptr || !settingsChanged_) return;
+    services_.shaders->choose(*pack, settingsChosen_);
+    if (services_.options.shaderPack == id) applyShaderPack(id);  // compiled again, with the new values
+}
+
+void VideoSettingsScreen::drawShaderSettings(GuiGraphics& g, int mouseX, int mouseY) {
+    const Layout& l = layout_;
+    const int rowStep = 22;
+    const int top = l.listY + 24;
+    const int viewHeight = std::max(20, l.listHeight - 24);
+    const int width = l.listWidth - 7;
+    const auto button = [&](ShaderCard& card, int x, int y, int w, const char* label, int action, const std::string& id) {
+        const bool hot = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 18;
+        drawButton(g, x, y, w, 18, label, true, false, true, hot ? 1.0f : 0.0f);
+        if (hot) g.requestCursor(CursorType::PointingHand);
+        card.buttons.push_back({Rect{x, y, w, 18}, label, action, id, -1});
+    };
+    ShaderCard header;
+    button(header, l.listX, l.listY, 60, "Back", 9, {});
+    button(header, l.listX + 64, l.listY, 60, "Reset", 10, {});
+    shaderCards_.push_back(std::move(header));
+
+    const int length = static_cast<int>(settings_.size()) * rowStep;
+    shaderScroll_ = std::clamp(shaderScroll_, 0.0f, static_cast<float>(std::max(0, length - viewHeight)));
+    g.enableScissor(l.listX, top, l.listX + l.listWidth, top + viewHeight);
+    int y = top - static_cast<int>(shaderScroll_);
+    for (const ShaderOption& option : settings_) {
+        if (y + rowStep > top && y < top + viewHeight) {
+            const auto picked = settingsChosen_.find(option.name);
+            const std::string value = picked != settingsChosen_.end() ? picked->second : option.value;
+            const auto at = std::find(option.choices.begin(), option.choices.end(), value);
+            const std::string shown = at == option.choices.end() ? value : option.labels[static_cast<std::size_t>(at - option.choices.begin())];
+            g.fill(l.listX, y, l.listX + width, y + 20, withAlpha(kBlack, 0.45f));
+            const int nextX = l.listX + width - 20, prevX = nextX - 104;
+            g.text(ellipsize(font(), option.label, std::max(20, prevX - l.listX - 16)), static_cast<float>(l.listX + 8), static_cast<float>(y + 6),
+                   value == option.value ? kWhite : 0xFFFFD27Fu);
+            ShaderCard row;
+            if (y >= top && y + 20 <= top + viewHeight) {  // (only a row wholly in view can be clicked)
+                button(row, prevX, y + 1, 18, "<", 7, option.name);
+                button(row, nextX, y + 1, 18, ">", 8, option.name);
+            }
+            const std::string fitted = ellipsize(font(), shown, 80);
+            g.text(fitted, static_cast<float>(prevX + 61 - g.textWidth(fitted) / 2), static_cast<float>(y + 6), kWhite);
+            shaderCards_.push_back(std::move(row));
+        }
+        y += rowStep;
+    }
+    g.disableScissor();
 }
 
 void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const FrameTime& time) {
@@ -1151,6 +1251,7 @@ void VideoSettingsScreen::render(GuiGraphics& g, int mouseX, int mouseY, const F
             rowTop += 9 + 8;
         }
         for (Option* option : block.options) {
+            if (option->maxOf) option->max = option->maxOf(m.pending);
             const int y = rowTop;
             rowTop += kWidgetHeight + kItemMargin;
             if (y + kWidgetHeight < l.listY || y > l.listY + l.listHeight) continue;
@@ -1346,7 +1447,7 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
     // The Shaders page: the tabs, then the button of a card.
     if (!m.searching() && m.page == kShadersPage) {
         const int tabW = 100, tabH = 18;
-        if (y >= l.listY && y < l.listY + tabH) {
+        if (settingsPack_.empty() && y >= l.listY && y < l.listY + tabH) {
             if (x >= l.listX && x < l.listX + tabW) {
                 navigator_.playButtonClick();
                 modrinthTab_ = false;
@@ -1393,6 +1494,38 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
                         if (shaderButton.listing >= 0 && shaderButton.listing < static_cast<int>(listings_.size())) {
                             downloadShader(listings_[static_cast<std::size_t>(shaderButton.listing)]);
                         }
+                        break;
+                    case 6: openShaderSettings(shaderButton.id); break;
+                    case 7:
+                    case 8:
+                        for (const ShaderOption& option : settings_) {
+                            if (option.name != shaderButton.id) continue;
+                            const auto picked = settingsChosen_.find(option.name);
+                            const std::string value = picked != settingsChosen_.end() ? picked->second : option.value;
+                            const auto at = std::find(option.choices.begin(), option.choices.end(), value);
+                            const std::size_t count = option.choices.size();
+                            const std::size_t now = at == option.choices.end() ? 0 : static_cast<std::size_t>(at - option.choices.begin());
+                            const std::string next = option.choices[(now + (shaderButton.action == 8 ? 1 : count - 1)) % count];
+                            if (option.profile) {
+                                if (next == "Custom") settingsChosen_[option.name] = next;  // (keeps the settings as they are)
+                                else chooseShaderProfile(settings_, settingsChosen_, next);
+                            } else {
+                                if (next == option.value) settingsChosen_.erase(option.name);
+                                else settingsChosen_[option.name] = next;
+                                // (individual settings decide which profile is shown: a profile when they all match one)
+                                for (const ShaderOption& selector : settings_) {
+                                    if (!selector.profile) continue;
+                                    settingsChosen_[selector.name] = matchingShaderProfile(settings_, settingsChosen_);
+                                    break;
+                                }
+                            }
+                            settingsChanged_ = true;
+                        }
+                        break;
+                    case 9: closeShaderSettings(); break;
+                    case 10:
+                        settingsChanged_ = settingsChanged_ || !settingsChosen_.empty();
+                        settingsChosen_.clear();
                         break;
                     default: break;
                 }
@@ -1454,6 +1587,7 @@ bool VideoSettingsScreen::mouseClicked(double x, double y, int button) {
         if (y < row.y || y >= row.y + kWidgetHeight) continue;
         Option& o = *row.option;
         if (o.enabled && !o.enabled(m.pending)) return true;
+        if (o.maxOf) o.max = o.maxOf(m.pending);
         const int controlWidth = std::min(static_cast<int>(static_cast<float>(itemWidth) * 0.5f) - 8, 120);
         const int controlX = l.listX + itemWidth - controlWidth - 8;
         if (x < controlX) return true;
@@ -1517,7 +1651,8 @@ bool VideoSettingsScreen::mouseScrolled(double x, double y, double dy) {
         const int count = modrinthTab_ ? static_cast<int>(listings_.size())
                                        : (services_.shaders != nullptr ? static_cast<int>(services_.shaders->packs().size()) : 0);
         const int viewHeight = std::max(20, l.listHeight - 24);
-        const int maxScroll = std::max(0, count * 64 - viewHeight);
+        const int length = settingsPack_.empty() ? count * 64 : static_cast<int>(settings_.size()) * 22;
+        const int maxScroll = std::max(0, length - viewHeight);
         shaderScroll_ = std::clamp(shaderScroll_ - static_cast<float>(dy) * 22.0f, 0.0f, static_cast<float>(maxScroll));
         return true;
     }

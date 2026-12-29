@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/worldgen/random_state.hpp"
 
 #include <algorithm>
@@ -51,12 +52,8 @@ const NormalNoise* RandomState::noise(std::string_view key, std::string& error) 
     const std::lock_guard<std::mutex> lock(mutex_);
     const auto it = noises_.find(full);
     if (it != noises_.end()) return it->second.get();
-    if (full.compare(0, kNamespacePrefix.size(), kNamespacePrefix) != 0) {
-        error = "noise '" + full + "': only the minecraft namespace is supported";
-        return nullptr;
-    }
     NoiseParameters params;
-    const std::filesystem::path file = worldgenDir_ / "noise" / (full.substr(kNamespacePrefix.size()) + ".json");
+    const std::filesystem::path file = worldgenFile(worldgenDir_, "noise", full);
     if (!loadNoiseParameters(file, params, error)) return nullptr;
     std::unique_ptr<NormalNoise> created;
     if (legacy_ && (full == "minecraft:nether/temperature" || full == "minecraft:nether/vegetation")) {
@@ -74,15 +71,7 @@ const NormalNoise* RandomState::noise(std::string_view key, std::string& error) 
 
 std::vector<std::string> RandomState::noiseKeys() const {
     std::vector<std::string> keys;
-    std::error_code ec;
-    const std::filesystem::path dir = worldgenDir_ / "noise";
-    for (std::filesystem::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (!it->is_regular_file() || it->path().extension() != ".json") continue;
-        std::string rel = std::filesystem::relative(it->path(), dir).generic_string();
-        rel.resize(rel.size() - 5);  // ".json"
-        keys.push_back(std::string(kNamespacePrefix) + rel);
-    }
-    std::sort(keys.begin(), keys.end());
+    for (auto& [id, path] : dataFiles(worldgenDir_.parent_path().parent_path(), "worldgen/noise")) keys.push_back(std::move(id));
     return keys;
 }
 

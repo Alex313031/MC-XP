@@ -42,6 +42,7 @@ void test_inventory_add() {
     Inventory inv;
     ItemStack s = S("stone", 70);
     CHECK(inv.add(s) && s.isEmpty());
+    CHECK(inv.item(0).popTime == 5 && inv.item(1).popTime == 5 && inv.item(2).popTime == 0);
     CHECK(describe(inv.item(0)) == "stonex64" && describe(inv.item(1)) == "stonex6");
     ItemStack more = S("stone", 60);
     CHECK(inv.add(more) && more.isEmpty());
@@ -80,6 +81,7 @@ void test_inventory_add() {
     ItemStack wornPick = S("diamond_pickaxe");
     wornPick.damage = 10;
     CHECK(tools.add(wornPick) && wornPick.isEmpty() && tools.item(0).damage == 10);
+    CHECK(tools.item(0).popTime == 5);
     ItemStack pick2 = S("diamond_pickaxe");
     CHECK(tools.add(pick2) && tools.item(1).type().name == "diamond_pickaxe");
 
@@ -956,6 +958,70 @@ void test_local_containers() {
         chest.clicked(1, 0, ClickType::Pickup);
         CHECK(storage.item(1).count == 5 && storage.item(0).isEmpty());
     }
+    {  // a menu lets go of a block's containers before they are destroyed: its slots read and write the menu's own copy
+        BlockStorages storages;
+        std::vector<BlockStorages::Pos> removed;
+        storages.beforeRemove = [&](const BlockStorages::Pos& pos, const BlockStorage&) { removed.push_back(pos); };
+        const BlockStorages::Pos pos = {2, 64, -3};
+        BlockStorage& chestStorage = storages.ensure(pos, StorageKind::Chest);
+        chestStorage.items.item(4) = S("stone", 7);
+        CHECK(storages.ensure(pos, StorageKind::Chest).items.item(4).count == 7 && removed.empty());  // (same kind: nothing is replaced)
+        Inventory inv4;
+        MenuPlayer player4;
+        player4.inventory = &inv4;
+        RemoteMenu menu(player4, RemoteMenuKind::Chest, 3, 1, &chestStorage.items);
+        CHECK(menu.boundStorage() == &chestStorage.items);
+        menu.detachStorage();
+        CHECK(menu.boundStorage() != &chestStorage.items && menu.slot(4).getItem().count == 7);
+        menu.slot(4).set(S("dirt", 2));
+        CHECK(chestStorage.items.item(4).count == 7);  // (the menu now owns a copy; the block's storage is untouched)
+        const auto taken = storages.take(pos);
+        CHECK(taken != nullptr && removed.size() == 1 && removed[0] == pos);
+        CHECK(menu.slot(4).getItem().count == 2);  // (still safe after the storage it showed is gone)
+        CHECK(storages.take(pos) == nullptr && removed.size() == 1);  // (nothing there to remove again)
+
+        // Replacing a storage with another kind or slot count notifies the callback; the same shape does not.
+        storages.ensure({5, 5, 5}, StorageKind::Chest).items.item(0) = S("stone", 3);
+        BlockStorage& furnace = storages.ensure({5, 5, 5}, StorageKind::Furnace);
+        CHECK(furnace.kind == StorageKind::Furnace && removed.size() == 2 && removed[1][0] == 5 && removed[1][1] == 5 && removed[1][2] == 5);
+        storages.ensure({5, 5, 5}, StorageKind::Furnace);
+        CHECK(removed.size() == 2);
+        storages.ensure({7, 7, 7}, StorageKind::ModContainer, 9);
+        storages.ensure({7, 7, 7}, StorageKind::ModContainer, 18);
+        CHECK(removed.size() == 3 && storages.find({7, 7, 7})->items.size() == 18);
+        // clear() and fromNbt() notify for everything they throw away.
+        storages.ensure({8, 8, 8}, StorageKind::Chest);
+        storages.clear();
+        CHECK(removed.size() == 6 && storages.size() == 0);
+        storages.ensure({9, 9, 9}, StorageKind::Chest);
+        storages.fromNbt(NbtTag::ofList({}));
+        CHECK(removed.size() == 7 && storages.size() == 0);
+    }
+    {  // a double chest's menu detaches from both halves: its slots read a copied pair and neither block is written
+        Inventory inv5;
+        MenuPlayer player5;
+        player5.inventory = &inv5;
+        BlockStorage one(StorageKind::Chest), two(StorageKind::Chest);
+        one.items.item(2) = S("stone", 4);
+        two.items.item(1) = S("dirt", 6);
+        CompoundContainer both(one.items, two.items);
+        RemoteMenu menu(player5, RemoteMenuKind::Chest, 6, 1, &both);
+        CHECK(both.references(one.items) && both.references(two.items));
+        menu.detachStorage();
+        CHECK(menu.boundStorage() != &both && menu.slot(2).getItem().count == 4 && menu.slot(28).getItem().count == 6);
+        menu.slot(28).set(S("sand", 1));
+        CHECK(two.items.item(1).count == 6);  // (only the menu's copy changed)
+    }
+}
+
+// The button of the page whose first recipe makes `item`, or -1.
+int bookRecipe(const RecipeBook& book, const char* item) {
+    for (const RecipeBook::Button& button : book.buttons()) {
+        for (const int recipe : button.recipes) {
+            if (book.recipe(recipe).result.item == itemNamed(item)) return recipe;
+        }
+    }
+    return -1;
 }
 
 // The recipe book (the game's RecipeBookComponent): what its grid can make of the inventory, the 5 x 4 page of a crafting
@@ -963,150 +1029,104 @@ void test_local_containers() {
 void test_recipe_book() {
     CHECK(RecipeBook::kColumns == 5 && RecipeBook::kRows == 4 && RecipeBook::kPerPage == 20);  // RecipeBookPage: five buttons across, four down
     CHECK(RecipeBookPanel::kPageWidth == 147 && RecipeBookPanel::kPageHeight == 166 && RecipeBookPanel::kMinWidth == 379);
+    {  // the page keeps to the left of the window, which steps 177 from the left of the pair while it is open
+        RecipeBookPanel panel(3, 3);
+        CHECK(!panel.visible());
+        CHECK(panel.screenLeft(427, 176) == (427 - 176) / 2);  // nothing open: the window stays in the middle
+        CHECK(RecipeBookPanel::insideButton(10, 20, 12, 22) && !RecipeBookPanel::insideButton(10, 20, 30, 22));  // a 20 x 18 button
+        panel.setVisible(true);
+        CHECK(panel.visible() && panel.screenLeft(427, 176) == 177 + (427 - 176 - 200) / 2);
+        CHECK(panel.pageLeft(427) == (427 - 147) / 2 - 86 && panel.pageTop(240) == (240 - 166) / 2);
+        // Narrower than 379: the window stays in the middle and the page covers it.
+        CHECK(panel.narrow(378) && panel.screenLeft(378, 176) == (378 - 176) / 2 && panel.pageLeft(378) == (378 - 147) / 2);
+        panel.setVisible(false);
+        CHECK(!panel.visible());
+    }
     Inventory inv;
     inv.item(0) = S("oak_log", 3);
     inv.item(1) = S("oak_planks", 8);
     inv.item(2) = S("stick", 8);
-    {  // the page keeps to the left of the window, which steps 177 from the left of the pair while it is open
-        RecipeBookPanel panel(3, 3);
-        CHECK(!panel.visible() && !panel.pageShown(427));
-        CHECK(panel.screenLeft(427, 176) == (427 - 176) / 2);  // nothing open: the window stays in the middle
-        CHECK(RecipeBookPanel::insideButton(10, 20, 12, 22) && !RecipeBookPanel::insideButton(10, 20, 30, 22));  // a 20 x 18 button
-        panel.setVisible(true, inv);
-        CHECK(panel.visible() && panel.pageShown(427));
-        CHECK(panel.screenLeft(427, 176) == 177 + (427 - 176 - 200) / 2);
-        CHECK(panel.pageLeft(427) == (427 - 147) / 2 - 86 && panel.pageTop(240) == (240 - 166) / 2);
-        CHECK(panel.insidePage(427, 240, panel.pageLeft(427) + 100, panel.pageTop(240) + 100));
-        CHECK(!panel.insidePage(427, 240, panel.pageLeft(427) - 1, panel.pageTop(240)));
-        CHECK(!panel.pageShown(378) && !panel.insidePage(378, 240, 200, 120));  // narrower than 379: no room, so the page stays shut
-        panel.setVisible(false, inv);
-        CHECK(!panel.visible());
-    }
     {  // a book only lists what its own grid can make: a 1 x 1 one has less than the inventory's 2 x 2, which has the stick and the table
-        RecipeBook one(1, 1), two(2, 2), three(3, 3);
+        RecipeBook one(1, 1), two(2, 2);
         one.refresh(inv);
         two.refresh(inv);
-        three.refresh(inv);
-        CHECK(!one.entries().empty() && one.entries().size() < two.entries().size());
-        for (const RecipeBook::Entry& e : one.entries()) CHECK(e.grid.size() <= 1);
-        for (const RecipeBook::Entry& e : two.entries()) CHECK(e.grid.size() <= 4);
-        CHECK(three.entries().size() >= two.entries().size());  // (the recipes these tests install hold nothing wider than 2; the game's own has the 3 x 3 ones)
-        bool table = false, log = false;
-        for (const RecipeBook::Entry& e : two.entries()) {
-            table = table || e.result.item == itemNamed("crafting_table");
-            log = log || e.result.item == itemNamed("oak_planks");
-        }
-        CHECK(table && log);
-        one.setOpen(true, inv);
-        CHECK(!one.entries().empty() && one.pageCount() >= 1);
-        one.scroll(1);
-        CHECK(one.page() <= std::max(0, one.pageCount() - 1));
+        CHECK(!one.buttons().empty() && one.buttons().size() < two.buttons().size());
+        CHECK(bookRecipe(two, "crafting_table") >= 0 && bookRecipe(two, "oak_planks") >= 0 && bookRecipe(one, "crafting_table") < 0);
+        CHECK(two.tabVisible(0) && two.pageCount() >= 1);
+        two.scroll(1);
+        CHECK(two.page() <= std::max(0, two.pageCount() - 1));
+        two.setSearch("crafting");
+        CHECK(two.buttons().size() == 1 && bookRecipe(two, "crafting_table") >= 0);
+        two.setSearch("");
     }
-    {  // a button of the page fills the grid, taking the ingredients out of the inventory and giving back what was there
-        RecipeBook big(3, 3);
-        big.refresh(inv);
-        int index = -1;
-        for (std::size_t i = 0; i < big.entries().size(); ++i) {
-            if (big.entries()[i].result.item == itemNamed("crafting_table")) index = static_cast<int>(i);
-        }
-        CHECK(index >= 0);
-        SimpleContainer grid(9);
-        grid.item(8) = S("dirt", 2);  // what the grid held
-        const int before = inv.countOf(itemNamed("oak_planks"));
-        bool changed = false;
-        CHECK(big.place(index, grid, inv, [&] { changed = true; }));
-        CHECK(changed && inv.countOf(itemNamed("oak_planks")) == before - 4);
-        int inGrid = 0;
-        for (int i = 0; i < 9; ++i) inGrid += grid.item(i).item == itemNamed("oak_planks") ? grid.item(i).count : 0;
-        CHECK(inGrid == 4 && inv.countOf(itemNamed("dirt")) == 2);  // (the dirt went back into the inventory)
-        CHECK(big.craftableCount(index, inv) == 1);                 // (four planks: one more crafting table)
-        CHECK(!big.place(-1, grid, inv, nullptr) && !big.place(9999, grid, inv, nullptr));
-        inv.item(1) = ItemStack();  // no planks left: the crafting table leaves the list, and its button does nothing
-        RecipeBook without(3, 3);
-        without.refresh(inv);
-        bool listed = false;
-        for (const RecipeBook::Entry& e : without.entries()) listed = listed || e.result.item == itemNamed("crafting_table");
-        CHECK(!listed && without.entries().size() < big.entries().size());
-        CHECK(!big.place(index, grid, inv, nullptr));  // (the ingredients are gone, so the grid is left alone)
+    {  // a button of the page fills the grid through the menu's clicks, and a second press puts one more of each in
+        Rig r;
+        r.inventory.item(0) = S("oak_planks", 9);
+        RecipeBook book(2, 2);
+        book.refresh(r.inventory);
+        const int table = bookRecipe(book, "crafting_table");
+        CHECK(table >= 0);
+        r.menu->craftSlots().setItem(1, S("dirt", 2));  // what the grid held
+        CHECK(book.place(table, *r.menu, InventoryMenu::kCraftStart, InventoryMenu::kInvStart, InventoryMenu::kHotbarEnd, false));
+        for (int i = 0; i < 4; ++i) CHECK(r.menu->craftSlots().item(i).item == itemNamed("oak_planks") && r.menu->craftSlots().item(i).count == 1);
+        CHECK(r.inventory.countOf(itemNamed("oak_planks")) == 5 && r.inventory.countOf(itemNamed("dirt")) == 2);
+        CHECK(r.menu->carried().isEmpty());
+        CHECK_SLOT(r, kRes, "crafting_tablex1");
+        CHECK(book.place(table, *r.menu, InventoryMenu::kCraftStart, InventoryMenu::kInvStart, InventoryMenu::kHotbarEnd, false));
+        CHECK(r.menu->craftSlots().item(0).count == 2 && r.inventory.countOf(itemNamed("oak_planks")) == 1);
+        // Shift puts in as many as there are (two sets of four of the nine).
+        CHECK(book.place(table, *r.menu, InventoryMenu::kCraftStart, InventoryMenu::kInvStart, InventoryMenu::kHotbarEnd, true));
+        CHECK(r.menu->craftSlots().item(3).count == 2 && r.inventory.countOf(itemNamed("oak_planks")) == 1);
+        CHECK(r.dropped.empty());
+        CHECK(!book.place(-1, *r.menu, 1, 9, 45, false) && !book.place(99999, *r.menu, 1, 9, 45, false));
     }
 }
 
-// The filter at the top of the page (RecipeBookComponent's filterButton): a recipe the inventory knows but cannot make right now is listed
-// greyed out, and the filter hides it.
+// The filter at the top of the page (RecipeBookComponent's filterButton): a recipe the player knows but cannot make right now is listed
+// greyed out, and the filter hides it. What was once unlocked stays listed.
 void test_recipe_book_filter() {
     Inventory inv;
     inv.item(0) = S("blue_dye", 1);  // magenta dye takes a blue, a red and a pink one: known through the blue, not craftable
+    RecipeBookState state;
     RecipeBook book(2, 2);
+    book.bind(&state);
     book.refresh(inv);
-    CHECK(book.entries().size() == 1 && book.listed().size() == 1 && book.entries()[0].result.item == itemNamed("magenta_dye"));
-    CHECK(book.craftableCount(0, inv) == 0);  // (the button is drawn uncraftable)
-    book.setFilterCraftable(true, inv);
-    CHECK(book.entries().empty() && book.pageCount() == 0 && book.listed().size() == 1);  // hidden, not forgotten
-    book.setFilterCraftable(false, inv);
-    CHECK(book.entries().size() == 1);
-
-    // Twenty planks make ten sticks and five crafting tables; the magenta dye stays listed, greyed out.
+    CHECK(book.buttons().size() == 1 && bookRecipe(book, "magenta_dye") >= 0 && book.buttons()[0].craftable == 0);
+    book.toggleFilter();
+    CHECK(book.buttons().empty() && book.pageCount() == 0);  // hidden, not forgotten
+    book.toggleFilter();
+    CHECK(book.buttons().size() == 1);
     inv.item(1) = S("oak_planks", 20);
     book.refresh(inv);
-    CHECK(book.entries().size() == 3 && book.listed().size() == 3);
-    CHECK(book.entries()[0].result.item == itemNamed("stick") && book.craftableCount(0, inv) == 10);
-    CHECK(book.entries()[1].result.item == itemNamed("crafting_table") && book.craftableCount(1, inv) == 5);
-    CHECK(book.entries()[2].result.item == itemNamed("magenta_dye") && book.craftableCount(2, inv) == 0);
-    book.setFilterCraftable(true, inv);
-    CHECK(book.entries().size() == 2 && book.entries()[0].result.item != itemNamed("magenta_dye") &&
-          book.entries()[1].result.item != itemNamed("magenta_dye"));
-    CHECK(book.craftableCount(0, inv) == 10 && book.craftableCount(1, inv) == 5);
-    // The filter is a choice of the player, kept while the book is shut and opened again.
-    book.setOpen(false, inv);
-    book.setOpen(true, inv);
-    CHECK(book.open() && book.filterCraftable() && book.entries().size() == 2);
-    book.toggleFilter(inv);
-    CHECK(!book.filterCraftable() && book.entries().size() == 3);
-    // Only what the inventory holds is listed: the blue dye used up, the magenta dye leaves the page.
+    CHECK(book.buttons().size() == 3);
+    book.toggleFilter();
+    CHECK(book.buttons().size() == 2 && bookRecipe(book, "magenta_dye") < 0);
+    // The filter and what is unlocked belong to the player, so a book made for the next screen has them too.
+    RecipeBook next(2, 2);
+    next.bind(&state);
     inv.item(0) = ItemStack();
-    book.refresh(inv);
-    CHECK(book.entries().size() == 2);
-    for (const RecipeBook::Entry& e : book.entries()) CHECK(e.result.item != itemNamed("magenta_dye"));
+    inv.item(1) = ItemStack();
+    next.refresh(inv);
+    CHECK(state.filterCraftable && next.buttons().empty());
+    next.toggleFilter();
+    CHECK(next.buttons().size() == 3);
 }
 
-// A recipe from the page, then a shift-click on the result: the crafted things go into the inventory and the grid is used up (the path the
-// book is for: find it, click it, take everything the grid allows).
+// A recipe from the page, then a shift-click on the result: the crafted things go into the inventory and the grid is used up.
 void test_recipe_book_craft_all() {
     Rig r;
     r.inventory.item(0) = S("oak_log", 3);
     RecipeBook book(2, 2);
     book.refresh(r.inventory);
-    int index = -1;
-    for (std::size_t i = 0; i < book.entries().size(); ++i) {
-        if (book.entries()[i].result.item == itemNamed("oak_planks")) index = static_cast<int>(i);
-    }
-    CHECK(index >= 0);
-    bool changed = false;
-    CHECK(book.place(index, r.menu->craftSlots(), r.inventory, [&] { r.menu->slotsChanged(); changed = true; }));
-    CHECK(changed && r.inventory.countOf(itemNamed("oak_log")) == 2);  // one log out of the inventory into the grid
+    const int planks = bookRecipe(book, "oak_planks");
+    CHECK(planks >= 0);
+    CHECK(book.place(planks, *r.menu, InventoryMenu::kCraftStart, InventoryMenu::kInvStart, InventoryMenu::kHotbarEnd, true));
+    CHECK(r.inventory.countOf(itemNamed("oak_log")) == 0);
     CHECK_SLOT(r, kRes, "oak_planksx4");
     r.click(kRes, 0, ClickType::QuickMove);
     CHECK_SLOT(r, kRes, "-");
-    CHECK(r.inventory.countOf(itemNamed("oak_planks")) == 4);  // (nothing was dropped)
-    CHECK(r.inventory.countOf(itemNamed("oak_log")) == 2);
+    CHECK(r.inventory.countOf(itemNamed("oak_planks")) == 12);
     CHECK(r.dropped.empty());
-    // A stack in the grid instead: the shift-click crafts all of it. (The page puts one set in; the player then moves the rest of the logs out of
-    // the inventory onto the grid cell, which is what the "craft all" is for.)
-    r.menu->craftSlots().setItem(0, r.inventory.removeItem(0, 2));
-    CHECK_SLOT(r, kRes, "oak_planksx4");
-    r.click(kRes, 0, ClickType::QuickMove);
-    CHECK_SLOT(r, kRes, "-");
-    CHECK(r.inventory.countOf(itemNamed("oak_planks")) == 12);  // 4 + 8, the whole stack of logs used up
-    CHECK(r.dropped.empty());
-    // The book now lists sticks and a crafting table (the planks are held), not the plank recipe any more (the logs are gone).
-    book.refresh(r.inventory);
-    bool planks = false, sticks = false, table = false;
-    for (const RecipeBook::Entry& e : book.entries()) {
-        planks = planks || e.result.item == itemNamed("oak_planks");
-        sticks = sticks || e.result.item == itemNamed("stick");
-        table = table || e.result.item == itemNamed("crafting_table");
-    }
-    CHECK(!planks && sticks && table);
 }
 
 // The anvil's rules (world/anvil.hpp): what AnvilMenu.createResult makes of the two slots and the name box, for how many levels, and the

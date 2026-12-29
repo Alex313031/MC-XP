@@ -4,6 +4,9 @@
 #include "falcon/gfx/texture.hpp"
 #include "falcon/shaderpacks/modrinth.hpp"
 
+#include "falcon/shaderpacks/shader_options.hpp"
+
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -73,7 +76,7 @@ private:
     struct ShaderButton {
         Rect rect;
         std::string label;
-        int action = 0;  // 0 enable, 1 disable, 2 remove, 3 install, 4 show installed, 5 show Modrinth
+        int action = 0;  // 0 enable, 1 disable, 2 remove, 3 install, 6 settings, 7 previous value, 8 next value, 9 back, 10 reset
         std::string id;
         int listing = -1;
     };
@@ -89,6 +92,14 @@ private:
     bool modrinthTab_ = false;             // the Modrinth results are shown rather than the installed packs
     bool shaderListStale_ = true;          // the pack folder is read again before the next draw
     float shaderScroll_ = 0.0f;
+    // The settings of one pack, shown over the cards (empty: the cards). Applied when left.
+    std::string settingsPack_;
+    std::vector<ShaderOption> settings_;
+    std::map<std::string, std::string> settingsChosen_;
+    bool settingsChanged_ = false;
+    void openShaderSettings(const std::string& id);
+    void closeShaderSettings();
+    void drawShaderSettings(GuiGraphics& g, int mouseX, int mouseY);
     bool confirmHighestFps_ = false;  // the Highest FPS Test's "Are you sure?" panel is up (its buttons are made when it is drawn)
     std::string developerNote_;       // the panel's last word (what was applied, what was restored)
 

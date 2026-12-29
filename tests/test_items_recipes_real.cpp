@@ -104,6 +104,44 @@ void test_block_support_real(const std::filesystem::path& dataDir, const BlockRe
     world[{0, 1, 0}] = b("poppy");
     CHECK(support->afterNeighborChange(b("poppy"), 0, 1, 0, at) == air);
     CHECK(support->afterNeighborChange(b("stone"), 0, 1, 0, at) == b("stone") && support->afterNeighborChange(air, 0, 1, 0, at) == air);
+
+    // The rest of the plant rules (26.3 canSurvive / mayPlaceOn): wildflowers and petals, firefly bushes, sugar cane beside
+    // water, cactus beside nothing, lily pads on water, mushrooms in the dark, crops in the light.
+    world.clear();
+    world[{10, 0, 0}] = b("grass_block");
+    world[{11, 0, 0}] = b("water");
+    world[{12, 0, 0}] = b("sand");
+    world[{13, 0, 0}] = b("stone");
+    const Block firefly = b("firefly_bush"), wildflowers = b("wildflowers"), rose = b("rose_bush[half=lower]");
+    const Block cane = b("sugar_cane"), lily = b("lily_pad"), cactus = b("cactus");
+    CHECK(support->canSurvive(wildflowers, 10, 1, 0, at) && !support->canSurvive(wildflowers, 11, 1, 0, at) && !support->canSurvive(wildflowers, 13, 1, 0, at));
+    CHECK(support->canSurvive(firefly, 10, 1, 0, at) && !support->canSurvive(firefly, 11, 1, 0, at));  // not on water
+    CHECK(support->canSurvive(rose, 10, 1, 0, at) && !support->canSurvive(rose, 11, 1, 0, at));
+    world[{10, 1, 0}] = rose;
+    CHECK(support->canSurvive(b("rose_bush[half=upper]"), 10, 2, 0, at) && !support->canSurvive(b("rose_bush[half=upper]"), 11, 2, 0, at));
+    world[{10, 1, 0}] = air;
+    // Sugar cane: sand with water beside the sand, or on more sugar cane; plain sand does not do.
+    world[{14, 0, 0}] = b("sand");
+    world[{15, 0, 0}] = b("water");
+    world[{18, 0, 0}] = b("sand");
+    CHECK(support->canSurvive(cane, 14, 1, 0, at) && !support->canSurvive(cane, 18, 1, 0, at));
+    world[{14, 1, 0}] = cane;
+    CHECK(support->canSurvive(cane, 14, 2, 0, at));
+    // Cactus: sand and nothing solid beside it; a stone beside it pops it.
+    CHECK(support->canSurvive(cactus, 12, 1, 0, at));
+    world[{12, 1, 1}] = b("stone");
+    CHECK(!support->canSurvive(cactus, 12, 1, 0, at));
+    world[{12, 1, 1}] = air;
+    // Lily pads float on water (not on stone), with nothing above.
+    CHECK(support->canSurvive(lily, 11, 1, 0, at) && !support->canSurvive(lily, 13, 1, 0, at));
+    // Mushrooms: on a solid-render block below 13 light, and not in full daylight.
+    const BlockSupport::LightReader bright = [](int, int, int) { return 15; };
+    const BlockSupport::LightReader dark = [](int, int, int) { return 4; };
+    world[{20, 0, 0}] = b("stone");
+    CHECK(support->canSurvive(b("red_mushroom"), 20, 1, 0, at, &dark) && !support->canSurvive(b("red_mushroom"), 20, 1, 0, at, &bright));
+    // Crops need light >= 8 as well as farmland.
+    world[{7, 0, 0}] = b("farmland");
+    CHECK(support->canSurvive(b("wheat"), 7, 1, 0, at, &bright) && !support->canSurvive(b("wheat"), 7, 1, 0, at, &dark));
     // A door is two blocks as well, and does not care about soil.
     const Block doorLower = b("oak_door[half=lower]"), doorUpper = b("oak_door[half=upper]");
     world.clear();
@@ -399,31 +437,27 @@ void test_item_registry_and_recipes_real(const std::filesystem::path& dataDir) {
         inv.item(0) = S("oak_log", 8);
         RecipeBook book(2, 2);
         book.refresh(inv);
-        bool planks = false, wood = false;
-        int plankTimes = -1;
-        for (std::size_t i = 0; i < book.entries().size(); ++i) {
-            const RecipeBook::Entry& e = book.entries()[i];
-            if (e.result.item == itemNamed("oak_planks")) {
-                planks = true;
-                plankTimes = book.craftableCount(static_cast<int>(i), inv);
+        const auto find = [](const RecipeBook& in, const char* item) {
+            for (const RecipeBook::Button& button : in.buttons()) {
+                for (const int recipe : button.recipes) {
+                    if (in.recipe(recipe).result.item == itemNamed(item)) return recipe;
+                }
             }
-            wood = wood || e.result.item == itemNamed("oak_wood");
-        }
-        CHECK(planks && wood && plankTimes == 8);  // (one log a time, eight logs)
-        CHECK(book.entries().size() <= book.listed().size());
+            return -1;
+        };
+        const int planks = find(book, "oak_planks");
+        CHECK(planks >= 0 && find(book, "oak_wood") >= 0);
+        CHECK(RecipeBook::timesCraftable(book.recipe(planks), RecipeBook::stockOf(inv)) == 8);  // (one log a time, eight logs)
+        // The game's categories put the recipes on their tabs.
+        CHECK(book.tabVisible(static_cast<int>(RecipeCategory::Building) + 1));
         Inventory half;
         half.item(0) = S("blue_dye", 1);  // a magenta dye takes a red and a pink one too: listed, greyed out
         RecipeBook dyes(2, 2);
         dyes.refresh(half);
-        int magenta = -1;
-        for (std::size_t i = 0; i < dyes.entries().size(); ++i) {
-            if (dyes.entries()[i].result.item == itemNamed("magenta_dye")) magenta = static_cast<int>(i);
-        }
-        CHECK(magenta >= 0 && dyes.craftableCount(magenta, half) == 0);
-        dyes.setFilterCraftable(true, half);
-        bool listed = false;
-        for (const RecipeBook::Entry& e : dyes.entries()) listed = listed || e.result.item == itemNamed("magenta_dye");
-        CHECK(!listed && dyes.listed().size() > dyes.entries().size());
+        const int magenta = find(dyes, "magenta_dye");
+        CHECK(magenta >= 0 && !dyes.craftable(magenta));
+        dyes.toggleFilter();
+        CHECK(find(dyes, "magenta_dye") < 0);
     }
     // The creative tabs, the names and the pictures from the game's files.
     test_creative_tabs_real(dataDir, *items);

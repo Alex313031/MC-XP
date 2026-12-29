@@ -327,18 +327,16 @@ void test_mod_items_and_recipes() {
         RecipeBook book(2, 2);
         book.refresh(rig.inventory);
         int index = -1;
-        for (std::size_t i = 0; i < book.entries().size(); ++i) {
-            if (book.entries()[i].result.item == *blockItem) index = static_cast<int>(i);
+        for (const RecipeBook::Button& button : book.buttons()) {
+            for (const int recipe : button.recipes) {
+                if (book.recipe(recipe).result.item == *blockItem) index = recipe;
+            }
         }
         CHECK(index >= 0);  // (it is listed: the inventory holds what it takes)
         if (index >= 0) {
-            CHECK(book.entries()[static_cast<std::size_t>(index)].grid.size() == 4 && book.craftableCount(index, rig.inventory) == 1);
-            bool changed = false;
-            CHECK(book.place(index, rig.menu->craftSlots(), rig.inventory, [&] {
-                rig.menu->slotsChanged();
-                changed = true;
-            }));
-            CHECK(changed && rig.inventory.countOf(*ruby) == 0);
+            CHECK(book.recipe(index).ingredients.size() == 4 && book.craftable(index));
+            CHECK(book.place(index, *rig.menu, InventoryMenu::kCraftStart, InventoryMenu::kInvStart, InventoryMenu::kHotbarEnd, false));
+            CHECK(rig.inventory.countOf(*ruby) == 0);
             CHECK_SLOT(rig, kRes, "examplemod:ruby_blockx1");
             rig.click(kRes, 0, ClickType::QuickMove);
             CHECK_SLOT(rig, kRes, "-");

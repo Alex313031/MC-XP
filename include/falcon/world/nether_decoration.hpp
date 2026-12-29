@@ -17,6 +17,8 @@
 #include "falcon/worldgen/overworld_generator.hpp"
 
 #include <array>
+#include <functional>
+#include <vector>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -31,11 +33,33 @@ struct EndSpike {
 };
 [[nodiscard]] std::array<EndSpike, 10> endSpikes(std::int64_t seed);
 
+// The chorus plants one chunk of the End highlands grows, for the LODs: the chunk feature's own random stream and growth (ChorusPlantFeature,
+// ChorusFlowerBlock.generatePlant) over a predicted ground, with no chunk made. ground(x, z, bottom) gives the top block's y and sets the underside's,
+// or returns INT_MIN over the void; grows(x, y, z) says whether the biome there has chorus. Plants of other chunks are not seen, so where two would
+// touch this differs from the chunks.
+struct LodPlantBlock {
+    int x = 0, y = 0, z = 0;
+    bool flower = false;
+};
+// The little round islands of the small_end_islands biome (EndIslandFeature), the same way: each column of them, with its top and bottom block.
+struct LodIslandColumn {
+    int x = 0, z = 0;
+    int top = 0, bottom = 0;
+};
+void lodEndIslands(std::int64_t seed, int chunkX, int chunkZ, const std::function<bool(int, int, int)>& grows, std::vector<LodIslandColumn>& out);
+void lodChorus(std::int64_t seed, int chunkX, int chunkZ, const std::function<int(int, int, int&)>& ground, const std::function<bool(int, int, int)>& grows,
+               std::vector<LodPlantBlock>& out);
+
 class NetherDecorator {
 public:
     // `dimension` is 1 for the Nether and 2 for the End; `dataRoot` is the folder that holds the game's `data/` (the
     // features and structures of the dimension are read from it).
     NetherDecorator(const worldgen::OverworldGenerator& generator, const BlockRegistry& registry, std::int64_t seed, int dimension, std::filesystem::path dataRoot = {});
+    ~NetherDecorator();
+    NetherDecorator(const NetherDecorator&) = delete;
+    NetherDecorator& operator=(const NetherDecorator&) = delete;
+    // Makes this dimension's buildings the generator's beardifier hook (the world has one at a time).
+    void activateBeard();
     // The dimension decorated the old one-chunk way (nine passes into one chunk; world/features.hpp). The client finishes its
     // chunks through world/proto_window.hpp instead, with the two steps below.
     void decorate(Chunk& chunk, int chunkX, int chunkZ, const worldgen::ChunkExtras& extras) const;
@@ -46,6 +70,7 @@ public:
 
     // The feature table the window runs (null when the game's data was not there).
     [[nodiscard]] const Features* features() const { return features_.get(); }
+    [[nodiscard]] const Structures* structures() const { return &structures_; }
     [[nodiscard]] std::shared_ptr<const Features> featureTable() const { return features_; }
 
 private:
@@ -55,6 +80,7 @@ private:
     int dimension_;
     std::shared_ptr<const Features> features_;  // the dimension's placed features, read from the game's data
     Structures structures_;                     // the dimension's own buildings (the fortress, the end city), placed after its features
+    int beardToken_ = 0;
 };
 
 }  // namespace falcon

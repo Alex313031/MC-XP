@@ -49,6 +49,8 @@ std::string formatText(const std::string& pattern, const std::vector<std::string
 
 void RemoteContainerScreen::init() {
     ContainerScreen::init();
+    // CraftingMenu: the grid is slots 1-9, the player's own 36 are 10-45.
+    if (hasRecipeBook()) book_.bind(menu_, 1, 10, 46, session().recipeBookState(), services_.font, services_.language);
     layout();
     rename_ = nullptr;
     renamedFor_ = -2;
@@ -177,7 +179,6 @@ bool RemoteContainerScreen::beaconCancelAt(double x, double y) const {
 }
 
 bool RemoteContainerScreen::mouseScrolled(double x, double y, double dy) {
-    if (hasRecipeBook() && book_.scrolledPage(x, y, dy, width_, height_)) return true;
     if (menu_.kind() == RemoteMenuKind::Merchant && menu_.offers.size() > 7) {
         scrollOff_ = std::clamp(scrollOff_ - static_cast<int>(dy > 0 ? 1 : -1), 0, static_cast<int>(menu_.offers.size()) - 7);
         return true;
@@ -226,6 +227,10 @@ void RemoteContainerScreen::render(GuiGraphics& g, int mouseX, int mouseY, const
 }
 
 bool RemoteContainerScreen::keyPressed(int key, int mods) {
+    if (hasRecipeBook() && book_.keyPressed(key, mods, bound("key.chat", key))) {
+        layout();
+        return true;
+    }
     if (rename_ != nullptr && rename_->focused && key != GLFW_KEY_ESCAPE) {  // typing a name: the keys are the box's (E must not close the window)
         if (rename_->keyPressed(key, mods)) return true;
         return true;
@@ -255,6 +260,7 @@ bool RemoteContainerScreen::keyPressed(int key, int mods) {
 }
 
 void RemoteContainerScreen::charTyped(unsigned int codePoint) {
+    if (hasRecipeBook() && book_.charTyped(codePoint)) return;
     if (rename_ != nullptr && rename_->focused) {
         rename_->charTyped(codePoint);
         return;
@@ -345,13 +351,18 @@ bool RemoteContainerScreen::mouseClicked(double x, double y, int button) {
             return true;
         }
     }
-    if (hasRecipeBook() && button == 0) {
-        if (insideBookButton(x, y)) {
-            book_.toggle(session().inventory());
+    if (hasRecipeBook()) {
+        const bool covered = book_.visible() && book_.narrow(width_);
+        if (!covered && button == 0 && insideBookButton(x, y)) {
+            book_.toggle();
             layout();
+            ignoreNextRelease();
             return true;
         }
-        if (book_.clickedPage(x, y, width_, height_, menu_.craftSlots(), [this] { menu_.slotsChanged(); }, session().inventory())) return true;
+        if (book_.clicked(x, y, button, navigator_.isShiftDown())) {
+            ignoreNextRelease();
+            return true;
+        }
     }
     return ContainerScreen::mouseClicked(x, y, button);
 }
@@ -366,7 +377,7 @@ void RemoteContainerScreen::slotClicked(const SlotView* view, int slotId, int bu
         return;
     }
     ContainerScreen::slotClicked(view, slotId, button, type);
-    book_.refresh(session().inventory());  // (what can be made changed with what moved)
+    if (hasRecipeBook()) book_.slotClicked(slotId);
 }
 
 std::vector<SlotView> RemoteContainerScreen::slotViews() {
@@ -376,8 +387,16 @@ std::vector<SlotView> RemoteContainerScreen::slotViews() {
     return views;
 }
 
+void RemoteContainerScreen::drawOverSlots(GuiGraphics& g, int mouseX, int mouseY) {
+    if (hasRecipeBook()) book_.drawOverSlots(g, session().itemIcons(), leftPos_, topPos_, mouseX, mouseY, session().advancedTooltips());
+}
+
+bool RemoteContainerScreen::hasClickedOutside(double x, double y) const {
+    return ContainerScreen::hasClickedOutside(x, y) && !(hasRecipeBook() && book_.insidePage(width_, height_, x, y));
+}
+
 void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
-    if (hasRecipeBook()) book_.drawPage(g, session().itemIcons(), session().inventory(), services_.language, width_, height_, mouseX, mouseY, session().advancedTooltips());
+    if (hasRecipeBook()) book_.drawPage(g, session().itemIcons(), width_, height_, mouseX, mouseY, session().advancedTooltips());
     const auto picture = [&](const char* name) { g.blit(g.textures().get(name), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 256, 256); };
     switch (menu_.kind()) {        case RemoteMenuKind::Chest: {  // ContainerScreen: the top (the rows) and the bottom (the inventory) of the same picture
             const Texture2D& texture = g.textures().get("gui/container/generic_54.png");
@@ -391,7 +410,7 @@ void RemoteContainerScreen::drawBackground(GuiGraphics& g, int mouseX, int mouse
         case RemoteMenuKind::Hopper: picture("gui/container/hopper.png"); break;
         case RemoteMenuKind::Crafting:
             picture("gui/container/crafting_table.png");
-            if (menu_.localCrafting()) book_.drawButton(g, bookButtonX(), bookButtonY(), mouseX, mouseY);  // CraftingScreen: the book's button under the label
+            book_.drawButton(g, bookButtonX(), bookButtonY(), mouseX, mouseY);  // CraftingScreen: the book's button under the label
             break;
         case RemoteMenuKind::BrewingStand: {
             picture("gui/container/brewing_stand.png");
@@ -832,7 +851,7 @@ void RemoteContainerScreen::drawLabels(GuiGraphics& g, int mouseX, int mouseY) {
                           menu_.kind() == RemoteMenuKind::Smoker;
     // (a book's window is the book's own picture: its title is written on the page, and it has no inventory label)
     if (menu_.kind() == RemoteMenuKind::Lectern || menu_.kind() == RemoteMenuKind::Book) return;
-    const int titleX = menu_.kind() == RemoteMenuKind::Anvil ? 60 : centered ? (imageWidth_ - g.textWidth(title_)) / 2 : 8;  // (the anvil's title is beside its hammer)
+    const int titleX = menu_.kind() == RemoteMenuKind::Anvil ? 60 : menu_.kind() == RemoteMenuKind::Crafting ? 29 : centered ? (imageWidth_ - g.textWidth(title_)) / 2 : 8;  // (the anvil's title is beside its hammer)
     g.text(title_, static_cast<float>(leftPos_ + titleX), static_cast<float>(topPos_ + 6), kLabelColor, /*shadow=*/false);
     const std::string inventory = text("container.inventory");
     // (the beacon's window is 230 wide and its inventory 36 in: BeaconScreen puts the label there)

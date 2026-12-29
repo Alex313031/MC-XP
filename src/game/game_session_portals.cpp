@@ -141,8 +141,24 @@ bool GameSession::playerInsideBlock(const char* name) const {
 // Four seconds in a portal (at once in creative) and the player is taken through; the purple fades in meanwhile and out again once they step out.
 void GameSession::tickPortal() {
     if (remote_ || !ready_ || dead_) return;
+    if (gatewayCooldown_ > 0) --gatewayCooldown_;
     const bool inNether = playerInsideBlock("nether_portal");
     const bool inEnd = playerInsideBlock("end_portal");
+    if (dimension_ == 2 && gatewayCooldown_ == 0) {  // an End gateway carries the player at once (EndGatewayBlock: getPortalTransitionTime 0)
+        const Aabb box = player_.boundingBox();
+        for (int bx = fl(box.minX); bx <= fl(box.maxX); ++bx) {
+            for (int by = fl(box.minY); by <= fl(box.maxY); ++by) {
+                for (int bz = fl(box.minZ); bz <= fl(box.maxZ); ++bz) {
+                    if (!isBlockNamed(renderer_.level().block(bx, by, bz), "end_gateway")) continue;
+                    std::array<double, 3> destination{};
+                    if (endGatewayDestination(bx, by, bz, destination)) {
+                        teleportInEnd(destination[0], destination[1], destination[2]);
+                        return;
+                    }
+                }
+            }
+        }
+    }
     const int delay = creative() ? std::atoi(gameRules_.count("players_nether_portal_creative_delay") ? gameRules_.at("players_nether_portal_creative_delay").c_str() : "0")
                                  : std::atoi(gameRules_.count("players_nether_portal_default_delay") ? gameRules_.at("players_nether_portal_default_delay").c_str() : "80");
     if (inNether || inEnd) {
@@ -352,8 +368,13 @@ void GameSession::placeEndPlatform() {
 }
 
 // Out of the End by its exit portal: the Overworld, at the spawn (or where the player's bed is).
+// WinScreen: stepping into the exit portal of the End ends the game. The player is put back at the Overworld's
+// spawn (ServerPlayer.respawn when the credits close; doing it here also leaves the saved world at the spawn)
+// and the client opens the end credits over it.
 void GameSession::returnFromEnd() {
-    travelTo(0, spawn_[0], spawn_[1], spawn_[2], false);
+    if (winRequested_) return;
+    travelTo(spawnDimension_, spawn_[0], spawn_[1], spawn_[2], false);
+    winRequested_ = true;
 }
 
 // The purple that fills the screen in a nether portal (Gui.renderPortalOverlay): the portal's own picture, stretched over the screen, stronger the longer the player stands there.

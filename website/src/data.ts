@@ -1,7 +1,7 @@
 // Everything the page states as a number lives here, with where it comes from. The measurements are those of
 // docs/vs-vanilla.md (docs/benchmarks/vs-vanilla.json) and docs/performance.md; change them together with those files.
 
-export const VERSION = '1.4.5';
+export const VERSION = '1.5.1';
 export const REPO = 'https://github.com/itarqos5/Falcon';
 export const RELEASE = 'https://github.com/itarqos5/Falcon/releases/latest';
 export const LICENSE = 'Apache 2.0';
@@ -25,7 +25,7 @@ export const downloads: Download[] = [
     systems: 'Windows 10 & 11, x86-64',
     file: 'FalconLauncher.exe',
     format: '.exe',
-    size: '12.4 MB',
+    size: '19.7 MB',
     note: 'The launcher and the client in one program.',
     checksum: false,
   },
@@ -39,21 +39,11 @@ export const downloads: Download[] = [
     note: 'Its window needs GTK 3 and WebKitGTK 4.1.',
     checksum: true,
   },
-  {
-    id: 'macos',
-    platform: 'macOS',
-    systems: 'Intel; Apple Silicon through Rosetta',
-    file: 'out-FalconLauncher-macos-x86_64.zip',
-    format: '.zip',
-    size: '3.4 MB',
-    note: 'Unsigned: right-click and choose Open the first time.',
-    checksum: true,
-  },
 ];
 
 export const downloadUrl = (file: string) => `${RELEASE}/download/${file}`;
 
-export const platforms = ['Windows', 'Linux', 'macOS'];
+export const platforms = ['Windows', 'Linux'];
 
 // Seconds from starting the program to being in a new world (render distance 8, same seed).
 export const startup = {
@@ -97,7 +87,7 @@ export const caveats = [
   },
   {
     title: 'Windows only.',
-    text: 'Everything measured on this page was measured on Windows. The Linux and macOS builds have not been benchmarked.',
+    text: 'Everything measured on this page was measured on Windows. The Linux build has not been benchmarked.',
   },
   {
     title: 'Same options.',
@@ -105,10 +95,7 @@ export const caveats = [
   },
 ];
 
-export type FeatureIconName = 'menus' | 'terrain' | 'caves' | 'dimensions' | 'survival' | 'multiplayer' | 'shaders' | 'lod' | 'saving' | 'graphics' | 'native' | 'account';
-
 export type Feature = {
-  icon: FeatureIconName;
   title: string;
   text: string;
   flag?: string;
@@ -116,63 +103,51 @@ export type Feature = {
 
 export const features: Feature[] = [
   {
-    icon: 'menus',
     title: 'The game’s own menus',
     text: 'Title, world list, options, resource packs, pause, inventory — laid out from the game’s own pictures and rules, not a lookalike.',
   },
   {
-    icon: 'terrain',
     title: 'The same terrain, from the seed',
     text: 'A port of the game’s world generator, checked against the real game until the blocks match. The same seed gives the same land.',
   },
   {
-    icon: 'caves',
     title: 'Caves, ores and aquifers',
     text: 'Noise terrain, carvers, ore veins, aquifers and surface rules, all following the game’s generation.',
   },
   {
-    icon: 'dimensions',
     title: 'The Nether and the End',
     text: 'Portals, the dragon, the outer islands and their chorus plants. Each dimension has its own sky and light.',
   },
   {
-    icon: 'survival',
     title: 'Survival, block by block',
     text: 'Mining with the game’s loot, crafting and its recipe book, chests, furnaces, beds, food, effects, boats.',
   },
   {
-    icon: 'multiplayer',
     title: 'Multiplayer, protocol 26.3',
     text: 'Joins servers in online or offline mode; other players arrive as the game draws them — skins, capes, armour, elytra, chat.',
   },
   {
-    icon: 'shaders',
     title: 'Shader packs',
     text: 'Iris and BSL packs load: gbuffers, deferred and shadow passes, water, sky, depth, block ids. Still a preview.',
     flag: 'Preview',
   },
   {
-    icon: 'lod',
     title: 'A whole world of distance',
     text: 'Columns of distant terrain beyond the loaded chunks, built from the seed — no chunks generated for them. Up to the whole world.',
   },
   {
-    icon: 'saving',
     title: 'Worlds saved while you play',
     text: 'Region files and an autosave; block edits are kept as a difference from the generator rather than a file that grows forever.',
   },
   {
-    icon: 'graphics',
     title: 'OpenGL and Vulkan',
     text: 'OpenGL 3.3, or 4.5 when the driver has it, and an optional Vulkan renderer behind the same calls. The renderers do not change.',
   },
   {
-    icon: 'native',
     title: 'No JVM. No garbage collector.',
     text: 'C++20 straight to the machine: a few MB at the title screen, and a launcher of about 12 MB. Frame pacing and its own mesh format.',
   },
   {
-    icon: 'account',
     title: 'Your account, your files',
     text: 'Signs in with Microsoft, checks that the account owns Java Edition, and downloads the game’s files from Mojang. Nothing is bundled.',
   },
@@ -186,6 +161,38 @@ export const shots = [
 ];
 
 export const changelog = [
+  {
+    version: '1.5.1',
+    date: '28 December 2026',
+    summary: 'New players can open worlds again, mounts and the recipe book work properly, far more of the game, and a 32-bit launcher for Windows 2000.',
+    items: [
+      'Fixed: on a PC that had never run Falcon, worlds and servers would not open (“could not open the world”).',
+      'Fixed: placed chests were invisible, and heads, shields, decorated pots, conduits and heavy cores had wrong or missing item pictures.',
+      'Horses can be tamed and ridden on servers, mounts have their own inventory, and the recipe book works like the game’s.',
+      'Many more mobs, spawned by biome, with riding, leads, mob behaviour, item and block mechanics and redstone.',
+      'Commands and data packs: /execute, /data, functions, scoreboards, teams, boss bars, and data-pack terrain and features.',
+      'Shader packs have their own settings screen and shade the far terrain; lamps and lava light the LODs at night.',
+      'A 32-bit launcher for Windows 2000 (new and lightly tested), and the launcher now starts on Windows XP x64 and Windows 7.',
+      'The launcher opens its window right away, has a redesigned native interface and can sign in through your browser.',
+    ],
+  },
+  {
+    version: '1.5.0',
+    date: '26 December 2026',
+    summary: 'The End as the game makes it, far terrain that looks like the chunks, shader packs that load properly, particles everywhere, and a new launcher.',
+    items: [
+      'The End: the ring of outer islands around the main one, with chorus forests, small end islands, the game’s End sky and End cities put together the way the game does it. The terrain matches the game’s block for block over 1,236 reference chunks.',
+      'LODs work in the End: floating islands with undersides, chorus forests, no black patches; 256 chunks build in about 2.3 s on twelve threads.',
+      'LODs look like the chunks: trees, cliffs, water and lighting are drawn the same way (Smooth Lighting included), zooming refines them, and tiles change without holes or a sliding grain.',
+      'Higher frame rates with long view distances: terrain stays in the graphics card’s memory, the far-terrain shader does less, and walls out of sight are skipped.',
+      'Shader packs: packs are read as Iris reads them (folders, fallbacks, preprocessor, buffers, uniforms), so many more load and draw. BSL, Complementary Reimagined and Unbound, rethinking-voxels, Sildur’s and superDuperVanilla look right; some others still draw dark or washed out.',
+      'Particles: digging, explosions, potions, weather, drips, spores, fireflies, mobs and more, moving as the game’s own do. Thrown eyes of ender, pearls, eggs and potions have their trails and bursts.',
+      'Everyday interactions: hoes till, shovels make paths, axes scrape copper, shears carve pumpkins, cake is eaten by the slice, flower pots, composters, bone meal, lingering potion clouds.',
+      'Rails join into corners and slopes, powered rails carry a signal and minecarts follow the line.',
+      'A new launcher layout, red and black, and a redesigned website.',
+      'Multiplayer: clicks and movement leave on the game tick.',
+    ],
+  },
   {
     version: '1.4.5',
     date: '12 December 2026',
@@ -282,12 +289,11 @@ export const changelog = [
 ];
 
 export const missing = [
-  'Villages, villagers and trading (desert pyramids are in: they are the first structure)',
-  'The anvil, enchanting table, brewing stand and most other windows',
-  'Food and potion effects exist now, but brewing and the crumbs when eating do not',
-  'Redstone beyond levers, doors, buttons, comparators and pistons',
-  'Steering mounts other than boats',
-  'Multiplayer has so far been tried mostly against a test server in offline mode',
+  'Some mobs, among them the wither, shulkers, ravagers and the sniffer, and with them raids',
+  'Riding horses, llamas and other animals; boats and minecarts work',
+  'Chest loot in most generated structures, and the elytra in the End ship',
+  'Some shader packs still draw wrong, and shader packs do not run on Vulkan',
+  'Multiplayer has been tried far less than singleplayer',
 ];
 
 export const steps = [
@@ -312,7 +318,7 @@ export const faq = [
   { q: 'Is Falcon made by Mojang or Microsoft?', a: 'No. It is an independent project, not approved by or connected to Mojang or Microsoft. “Minecraft” is a trademark of Mojang Synergies AB.' },
   {
     q: 'Which systems does it run on?',
-    a: 'Windows 10 and 11, 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later, current Arch), and macOS on Intel, or Apple Silicon through Rosetta. The Linux launcher shows its window with WebKitGTK 4.1 (on Debian and Ubuntu: sudo apt install libwebkit2gtk-4.1-0). The macOS launcher is unsigned, so the first time you open it, right-click it and choose Open.',
+    a: 'Windows 10 and 11 (64-bit), and 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later, current Arch). The Linux launcher shows its window with WebKitGTK 4.1 (on Debian and Ubuntu: sudo apt install libwebkit2gtk-4.1-0). There is no macOS download at the moment.',
   },
   { q: 'Do I need to buy Minecraft?', a: 'Yes. The launcher only works for a Microsoft account that owns Minecraft: Java Edition, and the client checks it again before it opens.' },
   { q: 'Do I need Java installed?', a: 'No. Falcon is a native C++ program with no JVM. It does read the files of a copy of the game you own — the launcher downloads the assets for you — but it never starts Java.' },
@@ -322,7 +328,7 @@ export const faq = [
   },
   {
     q: 'Do shader packs work?',
-    a: 'Mostly, and better every release — but not 100% yet. 1.4.1 gets Iris and BSL packs much further (programs, uniforms, shadows, water, sky, depth and block ids). Expect a few missing features; it is a preview, not a finished shader engine.',
+    a: 'Many do. BSL, Complementary (Reimagined and Unbound), rethinking-voxels, Sildur’s and superDuperVanilla look right; some others still draw dark or washed out. Shader packs need OpenGL, not Vulkan.',
   },
   { q: 'Why does the sign-in page say “Minecraft”?', a: 'Falcon uses the Minecraft launcher’s public sign-in identity, as other third-party launchers do, so no registration is needed. Falcon is not an approved application of Mojang’s, and Mojang could change what that identity accepts.' },
   { q: 'Can I use it on a server?', a: 'It joins servers of version 26.3. Some servers kick unknown clients and anti-cheat plugins may object to it; use it at your own risk.' },

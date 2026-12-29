@@ -44,12 +44,16 @@ std::optional<std::filesystem::path> minecraftDir() {
 std::optional<std::filesystem::path> falconDataDir() {
 #ifdef _WIN32
     if (const auto local = environmentPath("LOCALAPPDATA")) return *local / "Falcon";
-    // Windows XP has the folder ("Local Settings\Application Data" of the profile, under a name that follows the system's language) but
-    // not the variable, which came with Vista: the shell is asked for it.
+    // Windows XP and Server 2003 (NT 5.x) and older have no LOCALAPPDATA: Falcon's folder is %APPDATA%\Falcon there (the launcher's too).
+    // Earlier XP builds kept it where the variable would point ("Local Settings\Application Data" of the profile, under a name that
+    // follows the system's language: the shell is asked for it). A folder that is already there goes on being used.
     wchar_t folder[MAX_PATH] = {};
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, folder)) && folder[0] != L'\0') {
-        return std::filesystem::path(folder) / "Falcon";
+        const std::filesystem::path earlier = std::filesystem::path(folder) / "Falcon";
+        std::error_code ec;
+        if (std::filesystem::is_directory(earlier, ec)) return earlier;
     }
+    if (const auto appData = environmentPath("APPDATA")) return *appData / "Falcon";
     return std::nullopt;
 #elif defined(__APPLE__)
     // A Mac's own place for a program's data, as the game itself uses it.

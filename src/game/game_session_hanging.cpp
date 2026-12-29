@@ -358,6 +358,35 @@ void GameSession::renderLocalHangings(const std::array<double, 3>& camPos) {
     }
 }
 
+// CampfireRenderer: what is cooking on each campfire of this world, drawn with the pictures the item frames use.
+void GameSession::renderCampfireFood(const std::array<double, 3>& camPos) {
+    if (remote_ || !mobs_ || storages_.size() == 0) return;
+    const Matrix4f viewProj = renderer_.viewProjection();
+    for (const auto& [pos, storage] : storages_.all()) {
+        if (storage->kind != StorageKind::Campfire) continue;
+        if (!renderer_.isChunkVisible(chunkOf(pos[0]), chunkOf(pos[2]))) continue;
+        const double dx = pos[0] + 0.5 - camPos[0], dy = pos[1] + 0.5 - camPos[1], dz = pos[2] + 0.5 - camPos[2];
+        if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) continue;  // (BlockEntityRenderer.getViewDistance)
+        const Block fire = renderer_.level().block(pos[0], pos[1], pos[2]);
+        const std::string_view facing = registry_->get(fire, "facing");
+        const int turned = facing == "west" ? 1 : facing == "north" ? 2 : facing == "east" ? 3 : 0;
+        int sky = 15, block = 0;
+        renderer_.lightAtWithCarried(pos[0], pos[1] + 1, pos[2], sky, block);
+        const std::array<float, 3> light = entityLightColor(sky, block, static_cast<float>(services_.options.gamma));
+        for (int slot = 0; slot < 4; ++slot) {
+            const ItemStack& food = storage->items.item(slot);
+            if (food.isEmpty()) continue;
+            const int key = static_cast<int>(food.item);
+            auto found = frameIcons_.find(key);
+            if (found == frameIcons_.end()) {
+                const Image picture = itemIcons_.renderInWorld(food, 32);
+                found = frameIcons_.emplace(key, picture.empty() ? nullptr : std::make_unique<Texture2D>(picture, FilterMode::Nearest)).first;
+            }
+            if (found->second != nullptr) mobs_->renderCampfireItem(viewProj, camPos, pos, turned, slot, *found->second, light);
+        }
+    }
+}
+
 std::vector<SavedHanging> GameSession::savedHangings() const {
     std::vector<SavedHanging> out;
     out.reserve(localHangings_.size());

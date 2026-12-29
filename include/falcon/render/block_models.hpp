@@ -85,6 +85,9 @@ public:
     // The colour (0xRRGGBB) a tint source gives at a position. For now one fixed plains-like colour per source;
     // biomes will refine this.
     [[nodiscard]] std::uint32_t tintColor(const StateRender& state, int x, int y, int z) const override;
+    // The same for one biome (its own grass, foliage, dry foliage or water colour, the grass colour modifier applied), at column (x, z). A biome id out of
+    // range, or no biomes at all, gives tintColor.
+    [[nodiscard]] std::uint32_t tintColorForBiome(const StateRender& state, int biomeId, int x, int z) const;
     [[nodiscard]] std::uint32_t grassColor(double temperature, double downfall) const;
     [[nodiscard]] std::uint32_t foliageColor(double temperature, double downfall) const;
     // Lets tints follow the biomes of the world generator (call before any meshing starts; the registry must outlive this).
@@ -129,6 +132,7 @@ private:
     std::shared_ptr<const RawModel> loadModel(const std::string& name) const;
     QuadList bakeModel(const std::string& name, int x, int y, bool uvlock) const;
     bool matchesWhen(const nlohmann::json& when, Block block) const;
+    QuadList chestQuads(Block block) const;
     bool matchesKey(const std::string& key, Block block) const;
 
     // The manager itself, not a copy: the resource packs a player selects are set on it while the game runs, and the

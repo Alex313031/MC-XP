@@ -191,7 +191,7 @@ FluidSimulator::Water FluidSimulator::newLiquid(const Level& level, const Pos& p
             highest = std::max(highest, w.amount);
         }
     }
-    if (sources >= 2 && !lava_) {  // two sources side by side make a third: the infinite pool (over something solid, or another source)
+    if (sources >= 2 && sourceConversion_) {  // two sources side by side make a third: the infinite pool (over something solid, or another source)
         const Block below = blockAt(level, {p.x, p.y - 1, p.z});
         const StateInfo& bi = blockRegistry().state(below);
         const Water bw = fluidAt(below);

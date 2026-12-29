@@ -26,10 +26,11 @@ inline constexpr int kSectionCount = kWorldHeight / kSectionSize;
 enum class Packing : std::uint8_t { Uniform, Nibble, Byte, Wide };
 
 // One 16x16x16 piece of a chunk. Sections are never changed once they are shared: an edit builds a new one
-// (sectionWithBlock), so another thread meshing the old one never sees a change.
+// (sectionWithBlock) or copies before writing, so another thread meshing the old one never sees a change.
 struct SectionData {
     Block uniform = Block::Air;
     Packing packing = Packing::Uniform;
+    bool batchPrivate = false;  // Only the open batch edits this storage. Worker snapshots get a compact copy.
     std::vector<Block> palette;             // Nibble and Byte: index -> block
     std::unique_ptr<std::uint8_t[]> data;   // Nibble 2048 bytes, Byte 4096, Wide 8192 (little-endian 16-bit ids)
 
@@ -100,6 +101,7 @@ struct Chunk {
     std::shared_ptr<const BiomeGrid> biomes;  // null for chunks that have no biome data (Superflat)
     std::shared_ptr<const ChunkLight> light;  // null until the light engine has done this chunk
     [[nodiscard]] Block at(int x, int y, int z) const;  // x, z in 0..15, y a world height
+    [[nodiscard]] SectionPtr snapshotSection(std::size_t index) const;
     [[nodiscard]] std::size_t memoryBytes() const;
 };
 
@@ -117,21 +119,27 @@ struct ChunkPosHash {
 // The chunks that are loaded. Only the main thread touches it; other threads work on SectionPtr snapshots.
 class Level {
 public:
-    void putChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk) {
+    // Pass the key by reference: MSVC's optimized unordered_map insert path can miscompile the key when
+    // it arrives as a by-value struct next to the shared_ptr mapped value, silently collapsing loaded chunks.
+    void putChunk(const ChunkPos& pos, std::shared_ptr<Chunk> chunk) {
         chunks_[pos] = std::move(chunk);
         invalidateCache();
     }
-    void removeChunk(ChunkPos pos) {
+    void removeChunk(const ChunkPos& pos) {
         chunks_.erase(pos);
         invalidateCache();
     }
     [[nodiscard]] Chunk* chunk(ChunkPos pos);
     [[nodiscard]] const Chunk* chunk(ChunkPos pos) const;
+    // Parallel snapshots of a read-only level must bypass the main thread's lookup cache.
+    [[nodiscard]] const Chunk* chunkForSnapshot(ChunkPos pos) const;
     [[nodiscard]] bool isLoaded(int blockX, int blockZ) const;
     // Air above and below the world and where nothing is loaded.
     [[nodiscard]] Block block(int x, int y, int z) const;
     // False if the block is outside the world or its chunk is not loaded.
-    bool setBlock(int x, int y, int z, Block b);
+    bool setBlock(int x, int y, int z, Block b, bool batched = false);
+    // Batched writes stay readable in wide storage until the renderer finishes the batch.
+    void compactSection(ChunkPos pos, int section);
     [[nodiscard]] const std::unordered_map<ChunkPos, std::shared_ptr<Chunk>, ChunkPosHash>& chunks() const { return chunks_; }
     [[nodiscard]] std::size_t memoryBytes() const;
 

@@ -163,4 +163,57 @@ void Structures::decorateStrongholds(Chunk& chunk, int chunkX, int chunkZ) const
     world.apply();
 }
 
+// LocateStructure / EyeOfEnder: the game keeps the strongholds' resolved ring positions in a map filled when the world
+// opens; here a ring place's 112-block biome search is done on the first lookup that could need it and kept. The
+// candidates are tried nearest first and the walk stops once even a place moved by the full search radius (seven
+// chunks each way) cannot beat the best one found, so the first throw resolves only a handful of the 128 places.
+bool Structures::nearestStronghold(int blockX, int blockZ, int* outX, int* outZ) const {
+    if (strongholdPlaces_.empty()) return false;
+    std::lock_guard<std::mutex> lock(strongholdsMutex_);
+    std::vector<std::size_t> order;
+    order.reserve(strongholdPlaces_.size());
+    for (std::size_t i = 0; i < strongholdPlaces_.size(); ++i) order.push_back(i);
+    const auto candidateDistance = [&](std::size_t i) {
+        const auto& chunk = strongholdPlaces_[i].candidate.chunk;
+        const long long dx = static_cast<long long>(chunk[0]) * 16 + 8 - blockX;
+        const long long dz = static_cast<long long>(chunk[1]) * 16 + 8 - blockZ;
+        return dx * dx + dz * dz;
+    };
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return candidateDistance(a) < candidateDistance(b); });
+    static constexpr long long kRingSearchBlocks = 7 * 16;
+    bool found = false;
+    long long best = 0;
+    int bestX = 0, bestZ = 0;
+    for (const std::size_t i : order) {
+        StrongholdPlace& place = strongholdPlaces_[i];
+        const long long cx = static_cast<long long>(place.candidate.chunk[0]) * 16 + 8 - blockX;
+        const long long cz = static_cast<long long>(place.candidate.chunk[1]) * 16 + 8 - blockZ;
+        if (found) {
+            // The biome search moves a ring place up to 112 blocks in each axis.
+            const long long lx = std::max(0LL, std::llabs(cx) - kRingSearchBlocks);
+            const long long lz = std::max(0LL, std::llabs(cz) - kRingSearchBlocks);
+            if (lx * lx + lz * lz > best) break;
+        }
+        if (!place.resolved) {
+            place.chunk = worldgen::ringPosition(generator_, place.candidate, rings_.preferred);
+            place.resolved = true;
+        }
+        const long long x = static_cast<long long>(place.chunk[0]) * 16 + 8;
+        const long long z = static_cast<long long>(place.chunk[1]) * 16 + 8;
+        const long long dx = x - blockX, dz = z - blockZ;
+        const long long distance = dx * dx + dz * dz;
+        if (!found || distance < best) {
+            found = true;
+            best = distance;
+            bestX = static_cast<int>(x);
+            bestZ = static_cast<int>(z);
+        }
+    }
+    if (found) {
+        if (outX != nullptr) *outX = bestX;
+        if (outZ != nullptr) *outZ = bestZ;
+    }
+    return found;
+}
+
 }  // namespace falcon

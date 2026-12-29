@@ -21,8 +21,11 @@ enum class FluidKind : std::uint8_t { Water, Lava };
 class FluidSimulator {
 public:
     // One simulator for each fluid. Lava flows more slowly and not as far (every 30 ticks, 2 blocks of spread, 2 levels lost a block), and in the Nether ("ultrawarm") as water does
-    // (10 ticks, 4 blocks, one level a block) (LavaFluid.getTickDelay, getSlopeFindDistance, getDropOff). Lava does not make new sources of its own.
-    explicit FluidSimulator(FluidKind kind = FluidKind::Water) : lava_(kind == FluidKind::Lava) {}
+    // (10 ticks, 4 blocks, one level a block) (LavaFluid.getTickDelay, getSlopeFindDistance, getDropOff). Lava does not make new sources of its own
+    // unless the game rule says so.
+    explicit FluidSimulator(FluidKind kind = FluidKind::Water) : lava_(kind == FluidKind::Lava), sourceConversion_(kind == FluidKind::Water) {}
+    // The game rules water_source_conversion (on) and lava_source_conversion (off): two sources side by side make a third.
+    void setSourceConversion(bool on) { sourceConversion_ = on; }
     void setUltrawarm(bool on) { ultrawarm_ = on; }
     // Called when flowing lava runs down onto water and turns it to stone (the sound of it).
     void setFizz(std::function<void(int, int, int)> fizz) { fizz_ = std::move(fizz); }
@@ -91,6 +94,7 @@ private:
     [[nodiscard]] int dropOff() const { return lava_ && !ultrawarm_ ? 2 : 1; }
     [[nodiscard]] int slopeDistanceLimit() const { return lava_ && !ultrawarm_ ? 2 : 4; }
     bool lava_ = false;
+    bool sourceConversion_ = true;
     bool ultrawarm_ = false;
     std::function<void(int, int, int)> fizz_;
     long long time_ = 0;

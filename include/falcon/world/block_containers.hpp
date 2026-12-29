@@ -19,7 +19,7 @@ namespace falcon {
 // The blocks that hold items (the game's block entities with a container): what each one is, and so how many slots it has and which window it opens.
 // ModContainer is a block a mod registered that said it holds items: its slot count and its window's title come from its behaviour, not from a kind.
 // Lectern is one slot with a book on it; Crafter is the nine-slot grid a redstone pulse crafts from.
-enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter };
+enum class StorageKind : std::uint8_t { None, Chest, EnderChest, Barrel, Shulker, Hopper, Dispenser, Furnace, BlastFurnace, Smoker, BrewingStand, ModContainer, Beacon, Lectern, Crafter, Spawner, ChiseledBookshelf, DecoratedPot, Jukebox, Campfire };
 
 // The kind of a block by its name ("chest", "trapped_chest", "barrel", "red_shulker_box", "hopper", "dropper", "blast_furnace" ...); None for any other block.
 [[nodiscard]] StorageKind storageKindOf(std::string_view blockName);
@@ -41,6 +41,8 @@ public:
         first_.setChanged();
         second_.setChanged();
     }
+    // Whether one of the two halves is this container (used to let a menu go before a block storage is destroyed).
+    [[nodiscard]] bool references(const Container& container) const { return &first_ == &container || &second_ == &container; }
 
 private:
     Container& first_;
@@ -89,6 +91,22 @@ struct CrafterState {
     bool triggered = false;      // the block's `triggered` property
 };
 
+// What a monster spawner keeps (BaseSpawner): the mob it makes and the four numbers that decide when and where.
+struct SpawnerState {
+    std::string mob;          // "blaze", "zombie", ...; empty until set (a placed spawner or a structure's)
+    int delay = 20;           // ticks until the next attempt (BaseSpawner's delay)
+    int spawnCount = 4;       // entities tried each attempt
+    int maxNearby = 6;        // no more of its own kind than this within spawnRange
+    int spawnRange = 4;       // horizontal reach of a spawn attempt
+    int requiredPlayerRange = 16;
+};
+
+// What a campfire keeps (CampfireBlockEntity): how long each of its four places has been cooking, and how long it needs.
+struct CampfireState {
+    int progress[4] = {0, 0, 0, 0};
+    int total[4] = {0, 0, 0, 0};
+};
+
 // The contents of one block of the world.
 struct BlockStorage {
     explicit BlockStorage(StorageKind k) : kind(k), items(storageSlotCount(k)) {}
@@ -101,6 +119,10 @@ struct BlockStorage {
     BeaconState beacon;
     LecternState lectern;
     CrafterState crafter;
+    SpawnerState spawner;
+    CampfireState campfire;
+    int lastShelfSlot = -1;  // ChiseledBookShelfBlockEntity.lastInteractedSlot, which a comparator reads
+    std::string sherds;      // DecoratedPotBlockEntity's PotDecorations, as the item's pot_decorations component writes them
 };
 
 // Every such block that has been used or filled, by position. Saved with the world.
@@ -116,11 +138,14 @@ public:
     std::unique_ptr<BlockStorage> take(const Pos& pos);
     [[nodiscard]] std::map<Pos, std::unique_ptr<BlockStorage>>& all() { return storages_; }
     [[nodiscard]] std::size_t size() const { return storages_.size(); }
-    void clear() { storages_.clear(); }
+    void clear();
 
     // A list of compounds ({x, y, z, kind, items, furnace}); fromNbt replaces everything with what such a list holds (a stack of an item this game does not know is skipped).
     [[nodiscard]] NbtTag toNbt() const;
     void fromNbt(const NbtTag& list);
+
+    // Called with a storage just before it is taken out, replaced or cleared (so that a menu showing its containers can let go first).
+    std::function<void(const Pos&, const BlockStorage&)> beforeRemove;
 
 private:
     std::map<Pos, std::unique_ptr<BlockStorage>> storages_;
@@ -153,6 +178,7 @@ BrewingTickResult tickBrewingStand(BlockStorage& storage, const RecipeManager* r
 struct CrafterCraft {
     bool made = false;
     ItemStack result;
+    std::vector<ItemStack> remainders;  // the empty buckets and bottles of what was used, thrown out after the result
 };
 [[nodiscard]] CrafterCraft craftFromGrid(BlockStorage& storage, const RecipeManager* recipes);
 

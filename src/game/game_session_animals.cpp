@@ -2,6 +2,7 @@
 // the shears and the dye of a Sheep, the bone, cod or seeds that tame a wolf, a cat or a parrot (TamableAnimal), the hand that sits one down. The rest
 // of the animals (the love, the partner, the baby, the follow) lives in world/mob.cpp; milking a cow is the bucket's own (game_session_buckets.cpp).
 #include "falcon/game/game_session.hpp"
+#include "falcon/text/styled_text.hpp"
 
 #include "falcon/util/log.hpp"
 
@@ -13,14 +14,162 @@
 
 namespace falcon {
 
+// LeadItem.useOn and LeashFenceKnotEntity.interact: a click on a fence ties up what the player leads within seven blocks of it, and a
+// click on a knot takes them back into the hand.
+bool GameSession::useFenceKnot(int x, int y, int z) {
+    if (remote_ || !mobSim_) return false;
+    const std::array<int, 3> post = {x, y, z};
+    int tied = 0, taken = 0;
+    for (Mob& m : mobSim_->mobs()) {
+        if (!m.leashed || m.tied || m.dead()) continue;
+        if (std::abs(m.x - (x + 0.5)) > 7.0 || std::abs(m.y - y) > 7.0 || std::abs(m.z - (z + 0.5)) > 7.0) continue;
+        m.tied = true;
+        m.post = post;
+        ++tied;
+    }
+    if (tied == 0) {
+        for (Mob& m : mobSim_->mobs()) {
+            if (!m.tied || m.post != post) continue;
+            m.tied = false;
+            ++taken;
+        }
+    }
+    if (tied == 0 && taken == 0) return false;
+    const std::array<double, 3> where = {x + 0.5, y + 0.5, z + 0.5};
+    playWorldSound(tied > 0 ? "item.lead.tied" : "item.lead.untied", SoundSource::Blocks, 1.0f, 1.0f, &where);
+    return true;
+}
+
+// The ropes of the mobs on a lead, to the player's hand or their fence.
+void GameSession::renderLeads(const std::array<double, 3>& camPos) {
+    if (remote_ || !mobs_ || !mobSim_) return;
+    const std::array<double, 3> eye = player_.eyePosition(partialTick_);
+    const double turn = static_cast<double>(player_.yaw) * 3.14159265358979 / 180.0;
+    // (the right hand: below the eyes and a little to the side of the look)
+    const std::array<double, 3> hand = {eye[0] - std::cos(turn) * 0.35, eye[1] - 0.6, eye[2] - std::sin(turn) * 0.35};
+    for (const Mob& m : mobSim_->mobs()) {
+        if (!m.leashed || m.dead()) continue;
+        const double x = m.xo + (m.x - m.xo) * partialTick_, y = m.yo + (m.y - m.yo) * partialTick_, z = m.zo + (m.z - m.zo) * partialTick_;
+        int sky = 15, block = 0;
+        renderer_.lightAtWithCarried(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y + 0.5)), static_cast<int>(std::floor(z)), sky, block);
+        mobs_->renderLead(renderer_.viewProjection(), camPos, {x, y + static_cast<double>(m.height) * 0.7, z}, m.leadHolder(hand),
+                          entityLightColor(sky, block, static_cast<float>(services_.options.gamma)));
+    }
+}
+
 // The click of the held item on an animal: what Mob.interact does before the block behind it is looked at. False when the animal has nothing to say to
 // this item, so that the click carries on to the block — which is how a bucket still milks a cow, and a block is still put down beside a sheep.
 bool GameSession::interactAnimal(int mobId, bool offhand) {
     Mob* mob = mobSim_ ? mobSim_->find(mobId) : nullptr;
     if (mob == nullptr || mob->species == nullptr || mob->dead()) return false;
+    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
+    // Leashable.interact: a click takes the lead off again, and a lead in the hand goes on a creature that takes one.
+    const std::array<double, 3> neck = {mob->x, mob->y + 0.5, mob->z};
+    if (mob->leashed) {
+        mob->leashed = mob->tied = false;
+        if (const auto lead = itemRegistry().find("lead"); lead && !creative()) itemEntities_.spawn(ItemStack(*lead, 1), neck[0], neck[1], neck[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        playWorldSound("item.lead.untied", SoundSource::Neutral, 1.0f, 1.0f, &neck);
+        return true;
+    }
+    if (!held.isEmpty() && held.type().name == "lead" && mobTakesLead(*mob->species)) {
+        mob->leashed = true;
+        useUpOne(held);
+        playWorldSound("item.lead.tied", SoundSource::Neutral, 1.0f, 1.0f, &neck);
+        return true;
+    }
+    // NameTagItem.interactLivingEntity: a tag named at an anvil names any mob, which then never despawns. An unnamed tag does nothing.
+    if (!held.isEmpty() && held.type().name == "name_tag" && !held.customName.empty()) {
+        mob->customName = plainText(held.customName);
+        mob->persistent = true;
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        return true;
+    }
+    // Armadillo.mobInteract: a brush takes a scute off a grown one, and wears by sixteen.
+    if (std::string_view(mob->species->id) == "armadillo" && !mob->baby() && !held.isEmpty() && held.type().name == "brush") {
+        if (const auto scute = itemRegistry().find("armadillo_scute")) {
+            itemEntities_.spawn(ItemStack(*scute, 1), mob->x, mob->y + 0.3, mob->z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        const std::array<double, 3> at = {mob->x, mob->y + 0.3, mob->z};
+        playWorldSound("entity.armadillo.brush", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        if (!creative()) damageHeldTool(16);
+        return true;
+    }
+    // Parrot.mobInteract: a cookie poisons a parrot, and it dies of it.
+    if (std::string_view(mob->species->id) == "parrot" && !held.isEmpty() && held.type().name == "cookie") {
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        mobSim_->hurt(mobId, 1000.0f, player_.x, player_.z, 0.0f, true, true);
+        return true;
+    }
+    // Creeper.mobInteract: flint and steel or a fire charge lights the fuse, and nothing puts it out again.
+    if (std::string_view(mob->species->id) == "creeper" && !held.isEmpty() && (held.type().name == "flint_and_steel" || held.type().name == "fire_charge")) {
+        mob->ignited = true;
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        const bool steel = held.type().name == "flint_and_steel";
+        playWorldSound(steel ? "item.flintandsteel.use" : "item.firecharge.use", SoundSource::Hostile, 1.0f, 1.0f, &at);
+        if (!creative()) {
+            if (steel) damageHeldTool(1);
+            else held.shrink(1);
+            if (held.isEmpty()) held = ItemStack();
+        }
+        return true;
+    }
+    // Piglin.mobInteract: an ingot handed to a grown piglin that is not already looking at one, or angry.
+    if (std::string_view(mob->species->id) == "piglin" && !held.isEmpty() && held.type().name == "gold_ingot") {
+        if (mob->baby() || mob->stateTicks > 0 || mob->angry > 0) return false;
+        mob->stateTicks = 120;
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        playWorldSound("entity.piglin.admiring_item", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        return true;
+    }
+    // ZombieVillager.mobInteract: a golden apple given to a weakened one starts the cure, which takes three to five minutes.
+    if (std::string_view(mob->species->id) == "zombie_villager" && !held.isEmpty() && held.type().name == "golden_apple") {
+        const bool weak = std::any_of(mob->effects.begin(), mob->effects.end(), [](const Mob::Effect& e) { return e.id == "weakness"; });
+        if (!weak || mob->conversion > 0) return false;
+        mob->conversion = 3600 + static_cast<int>(randomFloat() * 2401.0f);
+        mob->persistent = true;
+        std::erase_if(mob->effects, [](const Mob::Effect& e) { return e.id == "weakness"; });
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        playWorldSound("entity.zombie_villager.cure", SoundSource::Hostile, 1.0f, 1.0f, &at);
+        return true;
+    }
+    // IronGolem.mobInteract: an iron ingot mends a quarter of its health.
+    if (std::string_view(mob->species->id) == "iron_golem" && !held.isEmpty() && held.type().name == "iron_ingot") {
+        if (mob->health >= mob->healthValue()) return false;
+        mob->health = std::min(mob->healthValue(), mob->health + 25.0f);
+        if (!creative()) held.shrink(1);
+        if (held.isEmpty()) held = ItemStack();
+        const std::array<double, 3> at = {mob->x, mob->y + 1.0, mob->z};
+        playWorldSound("entity.iron_golem.repair", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        return true;
+    }
+    // Allay.mobInteract: an item given to it is what it goes gathering; an empty hand takes it back.
+    if (std::string_view(mob->species->id) == "allay") {
+        ItemStack& kept = mob->equipment[kMobHand];
+        if (kept.isEmpty() && !held.isEmpty()) {
+            kept = held.copyWithCount(1);
+            mob->equipmentDropChance[kMobHand] = 1.0f;
+            if (!creative()) {
+                held.shrink(1);
+                if (held.isEmpty()) held = ItemStack();
+            }
+        } else if (!kept.isEmpty() && held.isEmpty()) {
+            held = kept;
+            kept = ItemStack();
+        } else {
+            return false;
+        }
+        const std::array<double, 3> at = {mob->x, mob->y, mob->z};
+        playWorldSound("entity.allay.item_given", SoundSource::Neutral, 1.0f, 1.0f, &at);
+        return true;
+    }
     const AnimalFoods* foods = animalFoods_.get();
     if (foods == nullptr) return false;
-    ItemStack& held = offhand ? inventory_.offhand() : inventory_.selectedItem();
     const std::string species = mob->species->id;
     const AnimalRule* rule = animalRule(species);
     const bool empty = held.isEmpty();
@@ -55,12 +204,46 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         playWorldSound("item.dye.use", SoundSource::Neutral, 1.0f, 1.0f, &where);
         return true;
     }
+    // MushroomCow.mobInteract: a bowl is filled with stew, and shears take the mushrooms off, which leaves a cow. Grown ones only.
+    if (species == "mooshroom" && !mob->baby() && itemName == "bowl") {
+        if (const auto stew = itemRegistry().find("mushroom_stew")) {
+            if (!creative()) held.shrink(1);
+            if (held.isEmpty()) held = ItemStack(*stew, 1);
+            else {
+                ItemStack filled(*stew, 1);
+                if (!inventory_.add(filled)) itemEntities_.spawn(filled, player_.x, player_.y + 1.0, player_.z, 0.0, 0.2, 0.0, 10, 0.0f);
+            }
+            playWorldSound("entity.mooshroom.milk", SoundSource::Neutral, 1.0f, 1.0f, &where);
+            return true;
+        }
+    }
+    if (species == "mooshroom" && !mob->baby() && itemName == "shears") {
+        const double x = mob->x, y = mob->y, z = mob->z;
+        if (const auto mushroom = itemRegistry().find("red_mushroom")) {
+            itemEntities_.spawn(ItemStack(*mushroom, 5), x, y + 1.0, z, 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        playWorldSound("entity.mooshroom.shear", SoundSource::Neutral, 1.0f, 1.0f, &where);
+        if (!creative()) damageHeldTool(1);
+        mobSim_->remove([mobId](const Mob& other) { return other.id == mobId; });
+        mobSim_->spawn("cow", x, y, z);
+        return true;
+    }
     // Cow.mobInteract's bucket is the bucket's own: left to useBucket, which fills one with milk.
     if ((species == "cow" || species == "mooshroom") && itemName == "bucket") return false;
 
+    // AbstractHorse.mobInteract: sneaking at a tamed, grown one opens its window, whatever is in the hand.
+    if (isHorseKind(species) && mob->tamed && !mob->baby() && player_.sneaking) {
+        openHorseInventory(mobId);
+        return true;
+    }
     // Animal.mobInteract: the food of the species. A grown animal falls in love (and goes looking for a partner); a baby grows a tenth of the way it
     // had left to grow. One that is in its cooldown, or already in love, takes nothing and does not use the food. A hurt wolf is healed two points a
     // piece by the meat it is fed, in love or not (Wolf.mobInteract).
+    if (isHorseKind(species) && !empty && mountFood(species, itemName).edible()) {
+        if (!mobSim_->feedMount(mobId, itemName)) return false;
+        useOne();
+        return true;
+    }
     if (rule != nullptr && !empty && foods->isFood(species, held.item)) {
         const Mobs::Fed fed = mobSim_->feed(mobId);
         const bool healed = species == "wolf" && mob->tamed && mob->health < mob->healthValue();
@@ -76,12 +259,9 @@ bool GameSession::interactAnimal(int mobId, bool offhand) {
         useOne();
         return true;
     }
-    // AbstractHorse.mobInteract: a horse, a donkey, a mule or a llama that nobody has tamed has to be ridden until it gives in. Falcon does not let the
-    // player sit on an animal, so an empty hand is the whole of the attempt: one in three each time, and it is tamed when one works.
-    if (rule != nullptr && rule->tameByHand && !mob->tamed && !mob->baby() && empty) {
-        mobSim_->tame(mobId);
-        return true;
-    }
+    if (saddleMob(mobId, offhand)) return true;  // (a pig and a strider take one too)
+    // Pig.mobInteract, Strider.mobInteract and AbstractHorse.mobInteract: get on. A horse that nobody has tamed bucks until it gives in or throws the rider.
+    if (interactMount(mobId, offhand)) return true;
     // Wolf.mobInteract / Cat.mobInteract: an empty hand on a tamed one tells it to sit down where it is, and another tells it to come along.
     if (mob->tamed && empty && (species == "wolf" || species == "cat" || species == "ocelot" || species == "parrot")) {
         mobSim_->setSitting(mobId, !mob->sitting);

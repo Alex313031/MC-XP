@@ -1,4 +1,5 @@
 #include "falcon/render/world_renderer.hpp"
+#include "falcon/gfx/gfx_backend.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/util/log.hpp"
 #include "world_renderer_internal.hpp"
@@ -33,16 +34,35 @@ const bool gLodPredictedOnly = std::getenv("FALCON_LOD_PREDICTED") != nullptr;
 void resolveLodLayers(worldgen::LodChunkSummary& summary, const BlockModels& models) {
     // The picture a column's side is drawn with: the first face the block's model really has (a plant or a fluid model
     // may have none of the sides; the top and the bottom stand in then, so no wall is ever left without a picture).
-    const auto sideLayerOf = [](const StateRender& state) {
+    // Only a plain cube has its pictures in faceLayer; a stair, a slab, a path, farmland or a grass block is a model, and its pictures are on its quads.
+    // Without them the LOD drew every one of those as stone or bare ground.
+    const auto quadLayerOf = [](const StateRender& state, bool up) {
+        std::uint16_t found = 0;
+        float best = -1.0f;
+        for (const ModelPart& part : state.parts) {
+            if (part.variants.empty() || !part.variants.front().quads) continue;
+            for (const ModelQuad& quad : *part.variants.front().quads) {
+                const bool wanted = up ? quad.face == kUp : (quad.face != kUp && quad.face != kDown);
+                if (!wanted || quad.layer == 0) continue;
+                // The highest top; the first side (a grass block's side lies under its see-through overlay).
+                const float height = up ? quad.pos[0][1] + quad.pos[2][1] : 0.0f;
+                if (height > best) best = height, found = quad.layer;
+            }
+        }
+        return found;
+    };
+    const auto sideLayerOf = [&](const StateRender& state) {
         for (const int face : {kNorth, kEast, kSouth, kWest, kUp, kDown}) {
             if (state.faceLayer[static_cast<std::size_t>(face)] != 0) return state.faceLayer[static_cast<std::size_t>(face)];
         }
-        return static_cast<std::uint16_t>(0);
+        if (const std::uint16_t side = quadLayerOf(state, false); side != 0) return side;
+        return state.particleLayer;
     };
     for (worldgen::LodRealColumn& column : summary.columns) {
         if (column.topBlock == 0) continue;
         const StateRender& state = models.render(static_cast<Block>(column.topBlock));
-        column.topLayer = state.faceLayer[kUp] != 0 ? state.faceLayer[kUp] : state.faceLayer[kNorth];
+        column.topLayer = state.faceLayer[kUp] != 0 ? state.faceLayer[kUp] : quadLayerOf(state, true);
+        if (column.topLayer == 0) column.topLayer = sideLayerOf(state);
         column.sideLayer = sideLayerOf(state);
         // The side picture of every run of the column's material profile: the wall of a cliff is drawn from them, so
         // each is the picture of the block that is really there (a block no LOD family knows is still itself). A run
@@ -55,6 +75,18 @@ void resolveLodLayers(worldgen::LodChunkSummary& summary, const BlockModels& mod
             if (band.layer == 0) band.layer = models.layerFor(std::string("minecraft:block/stone"));  // (a block with no picture must not become a hole)
         }
     }
+}
+
+// A summary read back from the world's LOD folder carries the picture numbers of the session that wrote it, and pictures are numbered in the order a
+// session first uses them: in another session, or another build, those numbers are other blocks' pictures, or none. They are asked for again.
+std::shared_ptr<const worldgen::LodChunkSummary> withThisSessionsPictures(const worldgen::LodChunkSummary& stored, const BlockModels& models) {
+    auto summary = std::make_shared<worldgen::LodChunkSummary>(stored);
+    for (worldgen::LodRealColumn& column : summary->columns) {
+        column.topLayer = column.sideLayer = 0;
+        for (worldgen::LodRealBand& band : column.bands) band.layer = 0;
+    }
+    resolveLodLayers(*summary, models);
+    return summary;
 }
 
 // The world's shaders. The #version line and a few #define lines in front of them are added when they are built (worldShaderSource), so
@@ -81,10 +113,19 @@ out vec3 vTint;    // the tint colour times the shade of the face's direction (a
 out vec2 vLight;   // sky light, block light: interpolated as levels, turned into a colour per pixel (as the game's light map is)
 out vec3 vPos;     // where this is, relative to the camera
 out float vDist;
+#ifdef END_PORTAL
+out vec4 vTexProj; // projection_from_position(gl_Position), for the End portals' screen-space starfield
+#endif
 void main() {
     vFace = floor(aLight.z * 255.0 + 0.5);
     vec3 p = aPos.xyz * (1.0 / 1024.0) + (uInstanced > 0.5 ? aSectionOffset.xyz : uOffset);
     gl_Position = uViewProj * vec4(p, 1.0);
+#ifdef END_PORTAL
+    vec4 projection = gl_Position * 0.5;
+    projection.xy = vec2(projection.x + projection.w, projection.y + projection.w);
+    projection.zw = gl_Position.zw;
+    vTexProj = projection;
+#endif
     vUv = aUv * (1.0 / 1024.0);
     vLayer = aPos.w;
     vTint = aColor.rgb * aColor.a;
@@ -106,6 +147,9 @@ in vec3 vTint;
 in vec2 vLight;
 in vec3 vPos;
 in float vDist;
+#ifdef END_PORTAL
+in vec4 vTexProj;
+#endif
 uniform sampler2DArray uTex;
 uniform vec3 uFogColor;
 uniform vec2 uFogRange;               // the render distance's fog: start, end (distance from the camera)
@@ -119,6 +163,14 @@ uniform sampler3D uHeldLight;
 uniform vec3 uHeldOrigin;
 uniform float uHeldOn;
 uniform sampler2D uLightmap;          // LIGHT_LUT: the light map, sky light across and block light down, one texel per level
+// The End's portal and gateway (TheEndPortalRenderer / TheEndGatewayRenderer and rendertype_end_portal.fsh): two textures from the game's
+// assets, the game time, and the atlas layers that mark the blocks the starfield is painted on. The layers are -1 when the assets are missing
+// (the atlas stand-in is drawn instead).
+uniform sampler2D uEndSky;
+uniform sampler2D uEndPortal;
+uniform float uEndTime;
+uniform float uEndPortalLayer;
+uniform float uEndGatewayLayer;
 // The game's own light map (assets/shaders/core/lightmap.fsh), with the values the overworld has by day:
 // ambient black, sky light white at factor 1, block light tinted #FFD88C at factor 1.4 (its flicker averages 0), and
 // "notGamma" (which lifts the dark end without changing the hue) mixed in by the Brightness option.
@@ -150,8 +202,52 @@ vec3 faceNormal(int f) {
     return f < 2 ? vec3(s, 0.0, 0.0) : (f < 4 ? vec3(0.0, s, 0.0) : vec3(0.0, 0.0, s));
 }
 #endif
+// rendertype_end_portal.fsh: 16 dark colours over the sky picture and fifteen layers of end_portal.png, each rotated, scaled and scrolled by
+// the game time, sampled by the fragment's projected screen position.
+#ifdef END_PORTAL
+const vec3 kEndPortalColors[16] = vec3[16](
+    vec3(0.022087, 0.098399, 0.110818), vec3(0.011892, 0.095924, 0.089485), vec3(0.027636, 0.101689, 0.100326),
+    vec3(0.046564, 0.109883, 0.114838), vec3(0.064901, 0.117696, 0.097189), vec3(0.063761, 0.086895, 0.123646),
+    vec3(0.084817, 0.111994, 0.166380), vec3(0.097489, 0.154120, 0.091064), vec3(0.106152, 0.131144, 0.195191),
+    vec3(0.097721, 0.110188, 0.187229), vec3(0.133516, 0.138278, 0.148582), vec3(0.070006, 0.243332, 0.235792),
+    vec3(0.196766, 0.142899, 0.214696), vec3(0.047281, 0.315338, 0.321970), vec3(0.204675, 0.390010, 0.302066),
+    vec3(0.080955, 0.314821, 0.661491));
+mat4 endPortalLayer(float layer) {
+    mat4 translate = mat4(
+        1.0, 0.0, 0.0, 17.0 / layer,
+        0.0, 1.0, 0.0, (2.0 + layer / 1.5) * (uEndTime * 1.5),
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0);
+    float angle = (layer * layer * 4321.0 + layer * 9.0) * 2.0 * 0.017453292519943295;
+    mat2 rotate = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
+    mat2 scale = mat2((4.5 - layer / 4.0) * 2.0);
+    mat4 scaleTranslate = mat4(
+        0.5, 0.0, 0.0, 0.25,
+        0.0, 0.5, 0.0, 0.25,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0);
+    return mat4(scale * rotate) * translate * scaleTranslate;
+}
+vec3 endPortalColor(vec4 texProj, int layers) {
+    vec3 color = textureProjLod(uEndSky, texProj, 0.0).rgb * kEndPortalColors[0];
+    for (int i = 0; i < 16; ++i) {
+        if (i >= layers) break;
+        color += textureProjLod(uEndPortal, texProj * endPortalLayer(float(i + 1)), 0.0).rgb * kEndPortalColors[i];
+    }
+    return color;
+}
+#endif
 out vec4 frag;
 void main() {
+#ifdef END_PORTAL
+    if (uEndPortalLayer >= 0.0 && (abs(vLayer - uEndPortalLayer) < 0.5 || abs(vLayer - uEndGatewayLayer) < 0.5)) {
+        int layers = abs(vLayer - uEndPortalLayer) < 0.5 ? 15 : 16;
+        vec3 starfield = endPortalColor(vTexProj, layers);
+        float fog = max(clamp((vDist - uFogRange.x) * uFogRange.y, 0.0, 1.0), clamp((vDist - uEnvFog.x) * uEnvFog.y, 0.0, 1.0));
+        frag = vec4(mix(starfield, uFogColor, fog), vFade);
+        return;
+    }
+#endif
     vec4 c = texture(uTex, vec3(vUv, vLayer));
 #ifndef NO_ALPHA_TEST
     if (c.a < vAlphaCut) discard;
@@ -175,11 +271,14 @@ void main() {
 }
 )";
 
-std::string worldShaderSource(const char* body, bool alphaTest = true) {
+std::string worldShaderSource(const char* body, bool alphaTest = true, bool endPortal = false) {
     std::string source = "#version 330 core\n";
     if (!optionOff("FALCON_NO_LIGHTLUT")) source += "#define LIGHT_LUT\n";
     if (!optionOff("FALCON_NO_FLATNORMAL")) source += "#define FLAT_NORMAL\n";
     if (!alphaTest) source += "#define NO_ALPHA_TEST\n";   // the opaque pass, and the cutout pass after its depth prepass: no discard, so the card may keep early-Z
+    // The starfield is compiled in only for the frames that show a portal: on old cards (GeForce 9) its mere presence in the terrain
+    // shader costs several times the GPU time, even when no pixel takes the branch.
+    if (endPortal) source += "#define END_PORTAL\n";
     source += body;
     return source;
 }
@@ -217,8 +316,19 @@ float hash13(vec3 p) {
 }
 void main() {
     vec3 d = normalize(uForward + uRight * (vNdc.x * uTan.x) + uUp * (vNdc.y * uTan.y));
+    if (uStars < 0.0) {  // the End: its sky picture, 16 times over each side of a cube round the eye, at the game's dim grey (SkyRenderer's end sky)
+        vec3 a = abs(d);
+        vec2 uv = a.x > a.y && a.x > a.z ? d.zy / a.x : (a.y > a.z ? d.xz / a.y : d.xy / a.z);
+        frag = vec4(textureLod(uCelestial, fract((uv * 0.5 + 0.5) * 16.0), 0.0).rgb * (40.0 / 255.0), 1.0);
+        return;
+    }
     float t = clamp(d.y, 0.0, 1.0);
-    vec3 color = mix(uHorizon, uZenith, pow(t, 0.55));
+    vec3 color = mix(uHorizon, uZenith, sqrt(t));
+    // Most pixels are the plain gradient: no stars, no sunrise, and well away from the sun and the moon.
+    if (uStars <= 0.0 && uGlow.a <= 0.0 && abs(dot(d, uSunDir)) < 0.9) {
+        frag = vec4(color, 1.0);
+        return;
+    }
     // The stars turn with the sun round the east-west line.
     if (uStars > 0.0 && d.y > -0.02) {
         vec3 dr = vec3(d.x * uAngle.y + d.y * uAngle.x, -d.x * uAngle.x + d.y * uAngle.y, d.z);
@@ -246,7 +356,7 @@ void main() {
         // is x cross y with y towards the body, and the moon's picture is turned half round (so is its uv).
         vec3 across = vec3(0.0, 0.0, 1.0);
         float toSun = dot(d, uSunDir);
-        if (toSun > 0.0) {
+        if (toSun > 0.9) {
             vec2 q = vec2(dot(d, across), dot(d, cross(across, uSunDir))) * (100.0 / toSun) / 30.0;
             if (abs(q.x) < 1.0 && abs(q.y) < 1.0) {
                 vec4 t = textureLod(uCelestial, vec2(q.x * 0.5 + 0.5, (q.y * 0.5 + 0.5) / 9.0), 0.0);  // (inside an if: no derivatives wanted)
@@ -254,7 +364,7 @@ void main() {
             }
         }
         float toMoon = -toSun;
-        if (toMoon > 0.0) {
+        if (toMoon > 0.95) {
             vec2 q = vec2(dot(d, across), dot(d, cross(across, -uSunDir))) * (100.0 / toMoon) / 20.0;
             if (abs(q.x) < 1.0 && abs(q.y) < 1.0) {
                 vec4 t = textureLod(uCelestial, vec2(0.5 - q.x * 0.5, (0.5 - q.y * 0.5 + 1.0 + uMoon) / 9.0), 0.0);
@@ -334,6 +444,9 @@ const std::vector<Offset>& offsetsByDistance() {
 // the other workers are the player's.
 constexpr int kFillTile = 8;
 constexpr int kFillTileJobs = 4;
+// The fill waits behind the LOD tiles the view wants (2.0e6 .. 4.4e7, LodRenderer::update), and before the ones asked for ahead of a moving camera (9.0e7). Predicted tiles are cheap
+// and show the whole horizon; ahead of them, the fill (a chunk costs some 200 times a column) held every one of them back for seconds.
+constexpr float kFillPriority = 8.0e7f;
 
 }  // namespace
 
@@ -380,13 +493,18 @@ WorldRenderer::TerrainUniforms WorldRenderer::queryUniforms(const ShaderProgram&
     u.heldOn = program.uniform("uHeldOn");
     u.instanced = program.uniform("uInstanced");
     u.lightmap = program.uniform("uLightmap");
+    u.endSky = program.uniform("uEndSky");
+    u.endPortal = program.uniform("uEndPortal");
+    u.endTime = program.uniform("uEndTime");
+    u.endPortalLayer = program.uniform("uEndPortalLayer");
+    u.endGatewayLayer = program.uniform("uEndGatewayLayer");
     return u;
 }
 
 // The world shader without its alpha test, made the first time a frame draws with it: the opaque pass uses it, so the card
 // may keep early-Z there (a shader with a discard loses it, even when the discard can never fire). Measured on a canopy scene,
 // 94 sections: the world pass 4.74 ms with the alpha-tested program, 3.56 ms with this one. A pack's programs replace all of
-// this; on Vulkan the twin is precompiled SPIR-V without the variant, so the alpha-tested program draws the opaque pass too.
+// this; Vulkan's precompiled twin has the variant as a specialization constant.
 void WorldRenderer::ensureVariantPrograms() {
     // Two switches, so each can be measured on its own: the discard-free program used by the opaque pass, and the depth
     // prepass of the cutout pass.
@@ -400,12 +518,34 @@ void WorldRenderer::ensureVariantPrograms() {
     }
 }
 
+void WorldRenderer::selectWorldPrograms(bool endPortal) {
+    if (endPortal == portalBound_) return;
+    if (!portalReady_) {
+        const std::string vertex = worldShaderSource(kWorldVertexBody, true, true);
+        portalWorld_ = ShaderProgram("world", vertex.c_str(), worldShaderSource(kWorldFragmentBody, true, true).c_str());
+        portalUni_ = queryUniforms(portalWorld_);
+        if (solidReady_) {
+            portalWorldSolid_ = ShaderProgram("world_solid", vertex.c_str(), worldShaderSource(kWorldFragmentBody, false, true).c_str());
+            portalUniSolid_ = queryUniforms(portalWorldSolid_);
+        }
+        portalReady_ = true;
+    }
+    // world_ and worldSolid_ are always the programs to draw with: the other pair waits in the portal* members.
+    std::swap(world_, portalWorld_);
+    std::swap(uni_, portalUni_);
+    if (solidReady_) {
+        std::swap(worldSolid_, portalWorldSolid_);
+        std::swap(uniSolid_, portalUniSolid_);
+    }
+    portalBound_ = endPortal;
+}
+
 WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads,
-                             std::shared_ptr<const worldgen::OverworldGenerator> overworld)
+                             std::shared_ptr<const worldgen::OverworldGenerator> overworld, const std::filesystem::path& dataRoot)
     : models_(models),
       generator_(seed, style),
       overworld_(std::move(overworld)),
-      decorator_(overworld_ ? std::make_shared<Decorator>(*overworld_, models.registry(), seed, models.resources().dataRoot()) : nullptr),
+      decorator_(overworld_ ? std::make_shared<Decorator>(*overworld_, models.registry(), seed, dataRoot.empty() ? models.resources().dataRoot() : dataRoot) : nullptr),
       world_("world", worldShaderSource(kWorldVertexBody).c_str(), worldShaderSource(kWorldFragmentBody).c_str()),
       sky_("sky", kSkyVertex, kSkyFragment),
       lines_("lines", kLineVertex, kLineFragment),
@@ -430,6 +570,7 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     // The Overworld decorates through the window (world/proto_window.hpp): its feature table, and the buildings as the last
     // step of a chunk.
     if (decorator_) {
+        structures_ = decorator_->structures();
         pipelineFeatures_ = decorator_->featureTable();
         const std::shared_ptr<const Decorator> decorator = decorator_;
         build_ = [decorator](Chunk& chunk, int chunkX, int chunkZ) { decorator->build(chunk, chunkX, chunkZ); };
@@ -464,6 +605,25 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     if (const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", "textures/environment/snow.png"))) {
         if (auto image = decodePng(*bytes); image && !image->empty()) snowTexture_ = Texture2D(*image, FilterMode::Nearest);
     }
+    // The End portals' starfield: the game's two textures (TheEndPortalRenderer.END_SKY_LOCATION / END_PORTAL_LOCATION), repeating because
+    // each of the fifteen layers translates and scales the screen into them. The blocks are found by their atlas layer in the world shader.
+    const auto loadEndTexture = [&](const char* path) -> Texture2D {
+        const auto bytes = models.resources().readBytes(ResourceLocation("minecraft", path));
+        if (!bytes) return {};
+        auto image = decodePng(*bytes);
+        if (!image || image->empty()) return {};
+        Texture2D texture(*image, FilterMode::Linear);
+        gl::BindTexture(gl::TEXTURE_2D, texture.id());
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, static_cast<gl::GLint>(gl::REPEAT));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, static_cast<gl::GLint>(gl::REPEAT));
+        return texture;
+    };
+    endSky_ = loadEndTexture("textures/environment/end_sky.png");
+    endPortal_ = loadEndTexture("textures/entity/end_portal/end_portal.png");
+    if (endSky_.id() != 0 && endPortal_.id() != 0) {
+        endPortalLayer_ = static_cast<int>(models_.layerFor("block/end_portal"));
+        endGatewayLayer_ = static_cast<int>(models_.layerFor("block/end_gateway"));
+    }
     lineViewProj_ = lines_.uniform("uViewProj");
     crackViewProj_ = cracks_.uniform("uViewProj");
     crackTex_ = cracks_.uniform("uTex");
@@ -489,7 +649,7 @@ WorldRenderer::WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyl
     arenaCapacity_ = 2u * 1024u * 1024u;
     gl::GenBuffers(1, &arenaBuffer_);
     gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
-    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
     gl::GenVertexArrays(1, &arenaVao_);
     setupArenaVao();
 
@@ -597,7 +757,8 @@ void WorldRenderer::setIris(IrisPipeline* pipeline) {
     packSun_ = Texture2D();
     packMoon_ = Texture2D();
     packMoonSlot_ = -1;
-    if (pipeline != nullptr) remeshAll();  // the pack's mc_Entity ids are baked with each mesh: build them again with the pack
+    // Built again either way: a pack's mc_Entity ids are baked into each mesh, and merged quads are only for the game's own shaders.
+    remeshAll();
 }
 
 // The two pictures a pack's gbuffers_skytextured samples as its `texture`: the sun, and the face the
@@ -624,6 +785,12 @@ void WorldRenderer::ensurePackCelestial() {
         packMoon_ = Texture2D(slotImage(1 + moon), FilterMode::Nearest);
         packMoonSlot_ = moon;
     }
+}
+
+void WorldRenderer::setGameTime(double ticks) {
+    double phase = std::fmod(ticks, 24000.0);
+    if (phase < 0.0) phase += 24000.0;
+    endPortalTime_ = static_cast<float>(phase / 24000.0);
 }
 
 void WorldRenderer::setBlockTextureMipmaps(int levels) {
@@ -701,7 +868,7 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
     gl::GLuint packed = 0;
     gl::GenBuffers(1, &packed);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, packed);
-    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
+    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
     arenaCapacity_ = newCapacity;
     std::vector<std::uint32_t> oldBase;
     oldBase.reserve(live.size());
@@ -720,7 +887,7 @@ void WorldRenderer::arenaCompact(std::size_t newCapacity) {
         gl::GLuint packedId = 0;
         gl::GenBuffers(1, &packedId);
         gl::BindBuffer(gl::COPY_WRITE_BUFFER, packedId);
-        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::DYNAMIC_DRAW);
+        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
         gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
         std::uint32_t idAt = 0;
         for (std::size_t i = 0; i < live.size(); ++i) {
@@ -756,12 +923,14 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
     // A quarter more each time (and at least what is needed, in steps of 40 MB), not twice as much: the buffer is a big part of the
     // game's memory and a doubled one is half empty.
     constexpr std::size_t kStep = 2u * 1024u * 1024u;
-    std::size_t newCapacity = std::max<std::size_t>(arenaCapacity_ + arenaCapacity_ / 4, arenaUsed_ + needed);
+    // (on Direct3D 9 a grow copies everything on this thread and uploads it again, so it grows by half, to do it less often)
+    const std::size_t extra = arenaCapacity_ / (gfxActiveApi() == GraphicsApi::Direct3D9 ? 2 : 4);
+    std::size_t newCapacity = std::max<std::size_t>(arenaCapacity_ + extra, arenaUsed_ + needed);
     newCapacity = (newCapacity + kStep - 1) / kStep * kStep;
     gl::GLuint bigger = 0;
     gl::GenBuffers(1, &bigger);
     gl::BindBuffer(gl::COPY_WRITE_BUFFER, bigger);
-    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::DYNAMIC_DRAW);
+    gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(MeshVertex)), nullptr, gl::STATIC_DRAW);
     gl::BindBuffer(gl::COPY_READ_BUFFER, arenaBuffer_);
     gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(MeshVertex)));
     gl::DeleteBuffers(1, &arenaBuffer_);
@@ -771,7 +940,7 @@ void WorldRenderer::arenaGrow(std::size_t needed) {
         gl::GLuint biggerId = 0;
         gl::GenBuffers(1, &biggerId);
         gl::BindBuffer(gl::COPY_WRITE_BUFFER, biggerId);
-        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::DYNAMIC_DRAW);
+        gl::BufferData(gl::COPY_WRITE_BUFFER, static_cast<gl::GLsizeiptr>(newCapacity * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
         gl::BindBuffer(gl::COPY_READ_BUFFER, idArenaBuffer_);
         gl::CopyBufferSubData(gl::COPY_READ_BUFFER, gl::COPY_WRITE_BUFFER, 0, 0, static_cast<gl::GLsizeiptr>(arenaUsed_ * sizeof(std::uint16_t)));
         gl::DeleteBuffers(1, &idArenaBuffer_);
@@ -809,6 +978,14 @@ std::uint32_t WorldRenderer::stampOf(ChunkPos pos) const {
     return it == editStamps_.end() ? 0 : it->second;
 }
 
+std::uint64_t WorldRenderer::chunkIdentity(ChunkPos pos) const {
+    if (level_.chunk(pos) == nullptr) return 0;
+    const auto it = chunkIds_.find(pos);
+    return it == chunkIds_.end() ? 0 : it->second;
+}
+
+std::uint32_t WorldRenderer::chunkEditStamp(ChunkPos pos) const { return stampOf(pos); }
+
 bool WorldRenderer::neighborsLoaded(ChunkPos pos) const {
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
@@ -843,11 +1020,13 @@ void WorldRenderer::collectPipelineStats() {
 }
 
 void WorldRenderer::requestChunk(ChunkPos pos, float priority, bool forTheLods) {
+    static_cast<void>(priority);  // (the pool works it out from the place, again each time the player moves)
     chunkRequested_.insert(pos);
     ++generating_;
     // (read here, on the main thread: a fill chunk is how far the LODs ask beyond the chunks)
     const int fillRadius = lodFillRadius_.load();
-    pool_.submit(priority, [this, pos, forTheLods, fillRadius] {
+    // (a fill chunk keeps its place behind every chunk the player needs)
+    pool_.submitAt(pos.x, pos.z, playerChunkX_.load(), playerChunkZ_.load(), forTheLods ? kFillPriority : 0.0f, [this, pos, forTheLods, fillRadius] {
         std::shared_ptr<Chunk> chunk;
         const int dx = pos.x - playerChunkX_.load();
         const int dz = pos.z - playerChunkZ_.load();
@@ -903,8 +1082,12 @@ void WorldRenderer::requestChunk(ChunkPos pos, float priority, bool forTheLods) 
                 chunk = overworld_->generate(pos.x, pos.z, extras);
                 addStageTime(kStageTerrain, started);
                 started = std::chrono::steady_clock::now();
-                if (decorate_) decorate_(*chunk, pos.x, pos.z, extras);
-                else if (decorator_) decorator_->decorate(*chunk, pos.x, pos.z, extras);
+                if (decorate_) {
+                    decorate_(*chunk, pos.x, pos.z, extras);
+                    if (build_) build_(*chunk, pos.x, pos.z);  // (the Nether's fortress and the End's city: the window path does this too)
+                } else if (decorator_) {
+                    decorator_->decorate(*chunk, pos.x, pos.z, extras);
+                }
                 addStageTime(kStageDecorate, started);
                 auto grid = std::make_shared<BiomeGrid>();
                 std::copy(extras.biomes.ids.begin(), extras.biomes.ids.end(), grid->ids.begin());
@@ -950,7 +1133,7 @@ void WorldRenderer::requestLight(ChunkPos pos, bool force) {
     ++lighting_;
     LightInput snapshot = snapshotLightInput(level_, pos.x, pos.z);
     snapshot.skylight = skylight_;
-    pool_.submit(priority, [this, pos, stamp, input = std::move(snapshot)] {
+    auto job = [this, pos, stamp, input = std::move(snapshot)] {
         const auto started = std::chrono::steady_clock::now();
         LightResult result{pos, stamp, computeChunkLight(input)};
         addStageTime(kStageLight, started);
@@ -959,7 +1142,9 @@ void WorldRenderer::requestLight(ChunkPos pos, bool force) {
             lightResults_.push_back(std::move(result));
         }
         --lighting_;
-    });
+    };
+    if (force) pool_.submit(priority, std::move(job));
+    else pool_.submitAt(pos.x, pos.z, playerChunkX_.load(), playerChunkZ_.load(), -0.5f, std::move(job));
 }
 
 void WorldRenderer::remeshAll() {
@@ -975,6 +1160,7 @@ void WorldRenderer::remeshAll() {
 void WorldRenderer::setSmoothLighting(bool on) {
     if (on == smoothLighting_) return;
     smoothLighting_ = on;
+    if (lod_) lod_->setSmoothLighting(on);
     remeshAll();
 }
 
@@ -1014,26 +1200,32 @@ void WorldRenderer::requestSectionMesh(const SectionKey& key, float priority) {
     const std::uint32_t gen = ++meshGen_[key];
     ++meshing_;
     meshPending_.insert(key);  // until its result is applied (uploadMesh): what sectionReady() looks at
-    pool_.submit(priority, [this, key, gen, stamp = stampOf({key.x, key.z}), around = snapshotNeighborhood(level_, key.x, key.y, key.z)] {
-        MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}};
+    const bool keepFar = remote_;  // server-pushed chunks may arrive before playerChunkX_/Z_ catches up to a teleport
+    auto job = [this, key, gen, keepFar, merge = iris_ == nullptr, stamp = stampOf({key.x, key.z}), around = snapshotNeighborhood(level_, key.x, key.y, key.z)] {
+        MeshResult result{key, stamp, {}, 0, 0, 0, gen, {}, {}, kVisibilityOpen, {}, false};
         const int ddx = key.x - playerChunkX_.load();
         const int ddz = key.z - playerChunkZ_.load();
         const int far = wantedRadius_.load() + 3;
-        if (ddx * ddx + ddz * ddz <= far * far || inZoom({key.x, key.z}, true)) {
+        if (keepFar || ddx * ddx + ddz * ddz <= far * far || inZoom({key.x, key.z}, true)) {
             auto started = std::chrono::steady_clock::now();
-            SectionMesh mesh = meshSection(around, models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_);
+            SectionMesh mesh = meshSection(around, models_, key.x * 16, kMinY + key.y * 16, key.z * 16, smoothLighting_, cutoutLeaves_, merge);
             addStageTime(kStageMesh, started);
             result.visibility = mesh.visibility;
             started = std::chrono::steady_clock::now();
             packMesh(result, std::move(mesh));
             addStageTime(kStagePack, started);
+        } else {
+            result.skipped = true;
         }
         {
             std::lock_guard<std::mutex> lock(resultsMutex_);
             meshResults_.push_back(std::move(result));
         }
         --meshing_;
-    });
+    };
+    // (a negative priority is a redo after a new light: it stays in front wherever the player goes)
+    if (priority < 0.0f) pool_.submit(priority, std::move(job));
+    else pool_.submitAt(key.x, key.z, playerChunkX_.load(), playerChunkZ_.load(), 0.0f, std::move(job));
 }
 
 void WorldRenderer::requestMeshes(ChunkPos pos) {
@@ -1053,6 +1245,9 @@ void WorldRenderer::requestMeshes(ChunkPos pos) {
 void WorldRenderer::acceptChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk, std::shared_ptr<worldgen::LodChunkSummary> summary) {
     // A chunk from a server comes with the light the server worked out, so there is nothing to light here (requestLight leaves it alone).
     const bool litByServer = chunk->light != nullptr;
+    const bool replaced = level_.chunk(pos) != nullptr;
+    if (replaced) dropSections(pos);  // clear stale section meshes and meshRequested_ so a resent chunk remeshes cleanly
+    chunkIds_[pos] = nextChunkId_++;
     level_.putChunk(pos, std::move(chunk));
     if (summary) publishRealSummary(pos, std::move(summary));
     // This chunk may complete the surroundings of itself and of its eight neighbours: they can be lit now, and a chunk that already has its light can be meshed.
@@ -1060,7 +1255,19 @@ void WorldRenderer::acceptChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk, std:
         for (int dx = -1; dx <= 1; ++dx) {
             const ChunkPos p{pos.x + dx, pos.z + dz};
             requestLight(p, false);
-            if (litByServer && level_.chunk(p) != nullptr && neighborsLit(p)) requestMeshes(p);
+            if (litByServer && level_.chunk(p) != nullptr && neighborsLit(p)) {
+                if (replaced && (dx != 0 || dz != 0) && (dx == 0 || dz == 0)) {
+                    const Chunk* neighbour = level_.chunk(p);
+                    const int ndx = p.x - playerChunkX_.load(), ndz = p.z - playerChunkZ_.load();
+                    const float priority = static_cast<float>(ndx * ndx + ndz * ndz);
+                    for (int sy = 0; sy < kSectionCount; ++sy) {
+                        if (!neighbour->sections[static_cast<std::size_t>(sy)]) continue;
+                        const SectionKey key{p.x, p.z, sy};
+                        if (meshRequested_.contains(key)) requestSectionMesh(key, priority);
+                    }
+                }
+                requestMeshes(p);
+            }
         }
     }
 }
@@ -1165,15 +1372,25 @@ void WorldRenderer::dropSections(ChunkPos pos) {
         }
     }
     editStamps_.erase(pos);
+    chunkIds_.erase(pos);
     lightStamps_.erase(pos);
     lightRequested_.erase(pos);
 }
 
 void WorldRenderer::uploadMesh(MeshResult&& result) {
     const ChunkPos pos{result.key.x, result.key.z};
-    if (level_.chunk(pos) == nullptr || result.stamp != stampOf(pos) || !meshRequested_.contains(result.key)) return;  // stale
-    if (const auto g = meshGen_.find(result.key); g != meshGen_.end() && g->second != result.gen) return;           // a newer request is on its way
+    if (level_.chunk(pos) == nullptr || !meshRequested_.contains(result.key)) return;
+    if (result.stamp != stampOf(pos)) {  // stale
+        retryEditRemesh(result.key, result.gen);  // (a section that an edit batch gave to a worker is asked for again, not left as it was)
+        return;
+    }
+    if (const auto g = meshGen_.find(result.key); g != meshGen_.end() && g->second != result.gen) return;  // a newer request is on its way
+    editRemesh_.erase(result.key);
     meshPending_.erase(result.key);  // the latest request for this section is back (even if it has nothing to draw)
+    if (result.skipped) {  // skipped while out of range: clear meshRequested_ so returning into range can mesh it later
+        meshRequested_.erase(result.key);
+        return;
+    }
 
     auto existing = sections_.find(result.key);
     if (result.vertices.empty()) {  // nothing to see here any more
@@ -1191,8 +1408,12 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
     const auto verts = static_cast<std::uint32_t>(result.vertices.size());
     // Reuse the section's arena space if it still fits; otherwise free it and take a fresh (bigger) region. A mesh that became much
     // smaller (a section that went far away lost its inner leaf faces) gives the extra room back too.
-    if (s.arenaVerts < verts || (s.arenaVerts > 256 && verts + verts / 2 < s.arenaVerts)) {
+    // Direct3D 9: always append. A managed buffer remembers one single "dirty" range, from the lowest byte written to the highest: rewriting an old
+    // region and appending at the end in the same frame sends everything in between to the card again (tens or hundreds of MB).
+    const bool appendOnly = gfxActiveApi() == GraphicsApi::Direct3D9;
+    if (appendOnly || s.arenaVerts < verts || (s.arenaVerts > 256 && verts + verts / 2 < s.arenaVerts)) {
         if (s.arenaVerts > 0) arenaFree(s.arenaBase, s.arenaVerts);
+        s.arenaVerts = 0;  // (so that a compaction inside arenaAllocate() does not move the region just freed)
         s.arenaBase = arenaAllocate(verts);
         s.arenaVerts = verts;
     }
@@ -1202,7 +1423,7 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
     const auto bytes = static_cast<gl::GLsizeiptr>(verts) * static_cast<gl::GLsizeiptr>(sizeof(MeshVertex));
     static const bool directUpload = std::getenv("FALCON_DIRECT_UPLOAD") != nullptr;  // (the old way, to compare)
     gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
-    if (directUpload) {
+    if (directUpload || appendOnly) {  // (Direct3D 9 has no GPU copy between buffers: a staging buffer only adds a CPU copy)
         gl::BufferSubData(gl::ARRAY_BUFFER, static_cast<gl::GLintptr>(s.arenaBase) * static_cast<gl::GLintptr>(sizeof(MeshVertex)), bytes, result.vertices.data());
     } else {
         if (stagingBuffer_ == 0) gl::GenBuffers(1, &stagingBuffer_);
@@ -1216,7 +1437,7 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
         if (idArenaBuffer_ == 0) {
             gl::GenBuffers(1, &idArenaBuffer_);
             gl::BindBuffer(gl::ARRAY_BUFFER, idArenaBuffer_);
-            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(std::uint16_t)), nullptr, gl::DYNAMIC_DRAW);
+            gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(arenaCapacity_ * sizeof(std::uint16_t)), nullptr, gl::STATIC_DRAW);
             setupArenaVao();
         }
         gl::BindBuffer(gl::ARRAY_BUFFER, idArenaBuffer_);
@@ -1228,17 +1449,18 @@ void WorldRenderer::uploadMesh(MeshResult&& result) {
     s.translucentVertices = result.translucentVertices;
     s.opaqueGroups = result.opaqueGroups;
     s.cutoutGroups = result.cutoutGroups;
-    s.visibleOpaqueVertices = s.opaqueVertices;
-    s.visibleCutoutVertices = s.cutoutVertices;
-    s.facingMask = 0xFFFFFFFFu;
-    s.cpuVerts = std::move(result.vertices);
+    s.hasEndPortal = endPortalLayer_ >= 0 && std::any_of(result.vertices.begin(), result.vertices.end(), [this](const MeshVertex& v) {
+        return v.layer == endPortalLayer_ || v.layer == endGatewayLayer_;
+    });
     meshBytes_ += static_cast<std::size_t>(verts) * sizeof(MeshVertex);
     quadsTotal_ += verts / 4;
 }
 
 void WorldRenderer::setLodStore(const std::filesystem::path& worldDirectory) {
+    lodRoot_ = worldDirectory;
     std::string error;
-    if (!lodStore_.open(worldDirectory, lodStore_.writable(), error)) {
+    lodStore_.close();
+    if (!lodStore_.open(worldDirectory, lodWritable_, error)) {
         falcon::log::line("lod store: %s\n", error.c_str());
         return;
     }
@@ -1246,6 +1468,7 @@ void WorldRenderer::setLodStore(const std::filesystem::path& worldDirectory) {
 }
 
 void WorldRenderer::setLodStoreWritable(bool writable) {
+    lodWritable_ = writable;
     lodStore_.setWritable(writable && lodStore_.readable());
 }
 
@@ -1264,9 +1487,39 @@ void WorldRenderer::setLods(const LodSettings& settings) {
             trees.resize(overworld_->biomes().size());
             for (std::size_t i = 0; i < trees.size(); ++i) trees[i] = decorator_->treeFacts(static_cast<worldgen::BiomeId>(i));
         }
-        lod_ = std::make_unique<LodRenderer>(overworld_, std::move(trees), overworld_->seed(), pool_, models_);
+        // A data pack's ground is drawn with the blocks its own surface rules name: their pictures are looked up here, on this
+        // thread, and the LOD workers only read the table.
+        std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers;
+        if (overworld_->options().dataPacks) {
+            worldgen::LodChunkSummary probe{};
+            auto table = std::make_shared<std::unordered_map<std::uint16_t, std::pair<std::uint16_t, std::uint16_t>>>();
+            for (const Block block : overworld_->surfaceBlocks()) {
+                for (worldgen::LodRealColumn& column : probe.columns) column = {};
+                worldgen::LodRealColumn& one = *std::begin(probe.columns);
+                one.topBlock = static_cast<std::uint16_t>(stateId(block));
+                resolveLodLayers(probe, models_);
+                (*table)[one.topBlock] = {one.topLayer, one.sideLayer};
+            }
+            layers = [table](Block block) {
+                const auto it = table->find(static_cast<std::uint16_t>(stateId(block)));
+                return it != table->end() ? it->second : std::pair<std::uint16_t, std::uint16_t>{};
+            };
+        }
+        lod_ = std::make_unique<LodRenderer>(overworld_, std::move(trees), overworld_->seed(), pool_, models_, std::move(layers));
+        if (decorator_ && overworld_->options().dataPacks) {
+            const std::shared_ptr<const Features> features = decorator_->featureTable();
+            if (features && features->hasSkyIslands()) {
+                lod_->setIslands([features](int chunkX, int chunkZ, std::vector<std::array<int, 3>>& blocks) {
+                    std::vector<Features::Write> writes;
+                    features->skyIslands(chunkX, chunkZ, writes);
+                    blocks.reserve(writes.size());
+                    for (const Features::Write& w : writes) blocks.push_back({w.x, w.y, w.z});
+                });
+            }
+        }
     }
     if (lod_) lod_->setSettings(lodSettings_);
+    if (lod_) lod_->setSmoothLighting(smoothLighting_);
 
     // The real summaries are made by the chunk workers only while the LODs are on; turning them off gives the memory
     // back and makes every LOD tile predicted again.
@@ -1293,7 +1546,8 @@ LodRenderer::Bench WorldRenderer::lodBench(double camX, double camZ, int nearChu
 }
 
 void WorldRenderer::update(double playerX, double playerZ, int renderDistance, double uploadBudgetMs) {
-    if (lod_ && lodSettings_.enabled) lod_->update(playerX, playerZ, renderDistance, uploadBudgetMs * 0.5);
+    if (lod_ && lodSettings_.enabled) lod_->update(playerX, playerZ, renderDistance, uploadBudgetMs * 0.5, lodZoom_, zoomRequest_.dirX, zoomRequest_.dirZ,
+                                                  zoomRequest_.halfAngle > 5.0f ? zoomRequest_.halfAngle - 5.0f : 60.0f);  // (setZoom's angle has 5 degrees over)
     const int pcx = chunkOf(static_cast<int>(std::floor(playerX)));
     const int pcz = chunkOf(static_cast<int>(std::floor(playerZ)));
     playerChunkX_ = pcx;
@@ -1313,7 +1567,23 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         std::lock_guard<std::mutex> lock(resultsMutex_);
         done.swap(chunkResults_);
     }
-    for (ChunkResult& r : done) {
+    // Taking a chunk in (and a light, below) queues more work from this thread: no more of it in one frame than the upload budget, at least one.
+    auto acceptStarted = std::chrono::steady_clock::now();
+    const auto overBudget = [&](std::size_t handled) {
+        return handled > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - acceptStarted).count() >= uploadBudgetMs;
+    };
+    std::size_t handled = 0;
+    for (; handled < done.size() && !overBudget(handled); ++handled) {
+        ChunkResult& r = done[handled];
+        if (r.chunk == nullptr && r.summary != nullptr && lod_ != nullptr) {
+            // A structure-only summary (the LOD building overlay): it decorates a blank chunk, so it must never be
+            // put into the level as a real chunk. Hand its summary to the LOD store directly (and leave any real
+            // chunk request for the same place alone).
+            resolveLodLayers(*r.summary, models_);
+            lodStore_.write(r.pos, r.summary);
+            lod_->submitRealChunk(r.pos, std::shared_ptr<const worldgen::LodChunkSummary>(std::move(r.summary)));
+            continue;
+        }
         chunkRequested_.erase(r.pos);
         if (r.chunk == nullptr) {
             if (lodFill_.erase(r.pos) > 0) ++fillDone;  // (a fill chunk the worker dropped counts as done)
@@ -1347,37 +1617,45 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         }
     }
 
-    // A server's chunks that came (and the ones it says to forget).
+    if (handled < done.size()) {  // the rest waits for the next frame, in front of what came since
+        std::lock_guard<std::mutex> lock(resultsMutex_);
+        chunkResults_.insert(chunkResults_.begin(), std::make_move_iterator(done.begin() + static_cast<std::ptrdiff_t>(handled)), std::make_move_iterator(done.end()));
+    }
+
+    // A server's chunks, unloads, and light updates, applied in exact packet arrival order so a forget followed by
+    // a fresh chunk for the same coordinates in the same frame never deletes the new chunk.
     if (remote_) {
-        std::vector<std::pair<ChunkPos, std::shared_ptr<Chunk>>> arrived;
-        std::vector<ChunkPos> forgotten;
-        std::vector<std::pair<ChunkPos, ChunkLightPatch>> relit;
+        std::vector<RemoteEvent> events;
         {
             std::lock_guard<std::mutex> lock(remoteMutex_);
-            arrived.swap(remoteChunks_);
-            forgotten.swap(remoteForgets_);
-            relit.swap(remoteLights_);
+            events.swap(remoteEvents_);
         }
-        for (auto& [pos, chunk] : arrived) {
-            if (chunk == nullptr) {  // forgetAllChunks: the old world is gone
-                std::vector<ChunkPos> all;
-                for (const auto& [loaded, held] : level_.chunks()) all.push_back(loaded);
-                for (const ChunkPos& old : all) {
-                    dropSections(old);
-                    level_.removeChunk(old);
+        for (RemoteEvent& ev : events) {
+            switch (ev.kind) {
+                case RemoteEvent::Kind::ForgetAll: {
+                    std::vector<ChunkPos> all;
+                    for (const auto& [loaded, held] : level_.chunks()) all.push_back(loaded);
+                    for (const ChunkPos& old : all) {
+                        dropSections(old);
+                        level_.removeChunk(old);
+                    }
+                    realSummaries_.clear();
+                    realDirty_.clear();
+                    if (lod_) lod_->clearRealChunks();
+                    break;
                 }
-                realSummaries_.clear();
-                realDirty_.clear();
-                if (lod_) lod_->clearRealChunks();
-                continue;
+                case RemoteEvent::Kind::Chunk:
+                    if (ev.chunk) acceptChunk(ev.pos, std::move(ev.chunk));
+                    break;
+                case RemoteEvent::Kind::Forget:
+                    dropSections(ev.pos);
+                    level_.removeChunk(ev.pos);
+                    break;
+                case RemoteEvent::Kind::Light:
+                    applyServerLight(ev.pos, ev.light);
+                    break;
             }
-            acceptChunk(pos, std::move(chunk));
         }
-        for (const ChunkPos& pos : forgotten) {
-            dropSections(pos);
-            level_.removeChunk(pos);
-        }
-        for (const auto& [pos, patch] : relit) applyServerLight(pos, patch);
     }
 
     // Light the workers finished.
@@ -1386,7 +1664,13 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         std::lock_guard<std::mutex> lock(resultsMutex_);
         lit.swap(lightResults_);
     }
-    for (LightResult& r : lit) applyLight(std::move(r));
+    acceptStarted = std::chrono::steady_clock::now();
+    std::size_t relitCount = 0;
+    for (; relitCount < lit.size() && !overBudget(relitCount); ++relitCount) applyLight(std::move(lit[relitCount]));
+    if (relitCount < lit.size()) {
+        std::lock_guard<std::mutex> lock(resultsMutex_);
+        lightResults_.insert(lightResults_.begin(), std::make_move_iterator(lit.begin() + static_cast<std::ptrdiff_t>(relitCount)), std::make_move_iterator(lit.end()));
+    }
 
     // A few real summaries that an edit (or turning the LODs on) made stale are built again each frame: the scan is
     // cheap but not free, and a batch of edits must not make one frame do hundreds of them.
@@ -1400,6 +1684,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         }
     }
 
+    if (moved) pool_.reprioritize(pcx, pcz);
     if (moved && !remote_) {
         // Ask for every missing chunk in range (a ring wider than the drawn one, so the drawn chunks have their
         // neighbours), nearest first; the pool keeps them in that order.
@@ -1458,7 +1743,9 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
         const int fillRadius = lodFillRadius_.load();
         // (At the Low strength no tile reads real columns (LodRenderer::snapshotReal wants the finest cell to be one block), so the
         // fill would generate chunks that nothing keeps: it is off until the strength is Medium or Full, like the summaries.)
-        if (fillRadius > 0 && lod_ != nullptr && lodSettings_.enabled && lodRealWanted_.load() && !remote_) {
+        // (a scan walks up to thousands of places: after one that found nothing to do, the next few frames skip it)
+        if (lodFillRest_ > 0) --lodFillRest_;
+        else if (fillRadius > 0 && lod_ != nullptr && lodSettings_.enabled && lodRealWanted_.load() && !remote_) {
             const int generateRadius = streamRadius(renderDistance);
             // A tile needs a window of its own, so the fill only tiles when the game's model is available; without the feature
             // table a chunk is made on its own, the old way (requestChunk's `forTheLods`).
@@ -1466,6 +1753,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
             const std::shared_ptr<const worldgen::OverworldGenerator> generator = overworld_;
             const bool tiled = features != nullptr && generator != nullptr;
             int asked = 0, read = 0;
+            bool regionRead = false;
             // Whether the fill wants this chunk, and the store's part of it: a region is read whole the first time one of its
             // chunks is asked for, and what it holds goes into the LOD store, so those chunks are not made again.
             const auto wantedFillChunk = [&](const ChunkPos& pos) {
@@ -1473,11 +1761,14 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                 if (lod_->hasRealChunk(pos)) return false;  // its columns are already in the LOD store
                 const auto [regionX, regionZ] = world::LodStore::regionOfChunk(pos);
                 const long long regionKey = (static_cast<long long>(regionX) << 32) | static_cast<unsigned int>(regionZ);
-                if (lodRegionsRead_.insert(regionKey).second) {
+                if (!lodRegionsRead_.contains(regionKey)) {
+                    if (regionRead) return false;  // one region file a frame: it is read and decoded on this thread
+                    regionRead = true;
+                    lodRegionsRead_.insert(regionKey);
                     bool hadFile = false;
                     for (auto& stored : lodStore_.readRegionOf(pos, hadFile)) {
                         const ChunkPos at = stored->pos;
-                        lod_->submitRealChunk(at, std::move(stored));
+                        lod_->submitRealChunk(at, withThisSessionsPictures(*stored, models_));
                         ++lodFillRead_;
                         ++read;
                     }
@@ -1523,7 +1814,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                 ++lodFillTileJobs_;
                 ++generating_;
                 const auto build = build_;
-                pool_.submit(static_cast<float>(o.d2) + 1.0e6f, [this, positions = std::move(positions), features, generator, build] {
+                pool_.submit(static_cast<float>(o.d2) + kFillPriority, [this, positions = std::move(positions), features, generator, build] {
                     // This tile's own window, thrown away with the job: its terrain and its passes are the tile's alone.
                     ProtoWindow window(*features, *generator);
                     std::vector<std::shared_ptr<Chunk>> made(positions.size());
@@ -1537,10 +1828,12 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                             if (slot != wanted.end()) made[slot->second] = std::move(f.chunk);
                         }
                     }
-                    std::lock_guard<std::mutex> lock(resultsMutex_);
+                    // Finished off outside the lock: the main thread takes it every frame, and used to wait for all of this.
+                    std::vector<ChunkResult> results;
+                    results.reserve(positions.size());
                     for (std::size_t i = 0; i < positions.size(); ++i) {
                         if (!made[i]) {  // (not finished after all: the main thread lets the fill ask for it again)
-                            chunkResults_.push_back(ChunkResult{positions[i], nullptr, nullptr});
+                            results.push_back(ChunkResult{positions[i], nullptr, nullptr});
                             continue;
                         }
                         if (build) build(*made[i], positions[i].x, positions[i].z);  // the buildings, as every other chunk
@@ -1550,7 +1843,11 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
                             summary = std::make_shared<worldgen::LodChunkSummary>(
                                 worldgen::buildLodChunkSummary(*made[i], positions[i], static_cast<std::uint32_t>(++gLodRealVersion)));
                         }
-                        chunkResults_.push_back(ChunkResult{positions[i], std::move(made[i]), std::move(summary)});
+                        results.push_back(ChunkResult{positions[i], std::move(made[i]), std::move(summary)});
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(resultsMutex_);
+                        for (ChunkResult& r : results) chunkResults_.push_back(std::move(r));
                     }
                     --generating_;
                     --lodFillTileJobs_;
@@ -1558,6 +1855,7 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
             }
             // How fast the fill goes: the chunks are made by the same workers (behind every real chunk), so this is the
             // machine's own rate; the store's share is a file read a chunk. Printed every few seconds and once at the end.
+            if (asked == 0 && !regionRead) lodFillRest_ = 15;
             fillAsked += asked;
             fillRead += read;
             const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - fillLogged).count();
@@ -1578,10 +1876,89 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
             }
         }
     }
+    // The buildings of the seed in the LODs: the chunks a structure reaches are decorated blank (no terrain generated) and
+    // their building surface is kept as a partial summary; the columns it does not touch stay predicted. A handful a
+    // frame, nearest first, behind the chunks the player needs and ahead of the terrain fill.
+    if (lod_ != nullptr && lodSettings_.enabled && lodRealWanted_.load() && !remote_ && structures_ != nullptr && lodSettings_.detail != kLodDetailLow) {
+        const int scanRadius = std::min(lodSettings_.radiusChunks, 384);
+        // Looking for the buildings of a few hundred chunks round takes a third of a second (each asks the generator for its height and biome), so a
+        // worker looks and this thread takes the list when it is there.
+        if (lodStructureScan_ != nullptr && lodStructureScan_->done.load()) {
+            lodStructureQueue_ = std::move(lodStructureScan_->chunks);
+            lodStructureNext_ = 0;
+            lodStructureScan_.reset();
+            if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) falcon::log::line("lod structures: %zu chunks within %d chunks of (%d, %d)\n", lodStructureQueue_.size(), scanRadius, lodStructureCenterX_, lodStructureCenterZ_);
+        }
+        if (lodStructureScan_ == nullptr &&
+            (lodStructureRadius_ != scanRadius || std::abs(pcx - lodStructureCenterX_) > 32 || std::abs(pcz - lodStructureCenterZ_) > 32)) {
+            lodStructureCenterX_ = pcx;
+            lodStructureCenterZ_ = pcz;
+            lodStructureRadius_ = scanRadius;
+            lodStructureScan_ = std::make_shared<LodStructureScan>();
+            pool_.submit(5.0e5f, [scan = lodStructureScan_, structures = structures_, pcx, pcz, scanRadius] {
+                scan->chunks = structures->lodChunks(pcx, pcz, scanRadius, 24, 768);
+                scan->done.store(true);
+            });
+        }
+        int askedStructures = 0;
+        bool regionRead = false;
+        while (lodStructureNext_ < lodStructureQueue_.size() && askedStructures < 8) {
+            const ChunkPos pos = lodStructureQueue_[lodStructureNext_++];
+            if (lodStructureAsked_.contains(pos) || level_.chunk(pos) != nullptr) continue;
+            if (chunkRequested_.contains(pos) || lodFill_.contains(pos)) continue;
+            if (lod_->hasRealChunk(pos)) { lodStructureAsked_.insert(pos); continue; }
+            const auto [regionX, regionZ] = world::LodStore::regionOfChunk(pos);
+            const long long regionKey = (static_cast<long long>(regionX) << 32) | static_cast<unsigned int>(regionZ);
+            if (!lodRegionsRead_.contains(regionKey)) {
+                if (regionRead) { --lodStructureNext_; break; }  // one region file a frame
+                regionRead = true;
+                lodRegionsRead_.insert(regionKey);
+                bool hadFile = false;
+                for (auto& stored : lodStore_.readRegionOf(pos, hadFile)) {
+                    const ChunkPos at = stored->pos;
+                    lod_->submitRealChunk(at, withThisSessionsPictures(*stored, models_));
+                    ++lodFillRead_;
+                }
+                if (lod_->hasRealChunk(pos)) { lodStructureAsked_.insert(pos); continue; }
+            }
+            lodStructureAsked_.insert(pos);
+            ++generating_;
+            ++askedStructures;
+            const Structures* structures = structures_;
+            pool_.submitAt(pos.x, pos.z, pcx, pcz, 5.0e5f, [this, pos, structures] {
+                Chunk blank;
+                if (structures != nullptr) structures->decorateLod(blank, pos.x, pos.z);
+                auto summary = std::make_shared<worldgen::LodChunkSummary>(worldgen::buildLodChunkSummary(blank, pos, static_cast<std::uint32_t>(++gLodRealVersion)));
+                bool any = false;
+                for (const worldgen::LodRealColumn& column : summary->columns) {
+                    if (column.topBlock != 0) {
+                        any = true;
+                        break;
+                    }
+                }
+                ChunkResult result{pos, nullptr, nullptr};
+                if (any) {
+                    if (std::getenv("FALCON_STRUCTURE_LOG") != nullptr) {
+                        int columns = 0;
+                        for (const worldgen::LodRealColumn& column : summary->columns) columns += column.topBlock != 0 ? 1 : 0;
+                        falcon::log::line("lod structure chunk %d %d: %d columns\n", pos.x, pos.z, columns);
+                    }
+                    result.summary = std::move(summary);
+                }
+                {
+                    std::lock_guard<std::mutex> lock(resultsMutex_);
+                    chunkResults_.push_back(std::move(result));
+                }
+                --generating_;
+            });
+        }
+    }
     // The LOD folder: what the fill has made goes to disk, one region a frame at most and on this thread, so a region is
     // never written by two jobs at once (a region file is rewritten whole, so the last writer would win). A region holds
     // 256 chunks; the fill touches one every few seconds, so this costs a few milliseconds now and then.
-    if (lodStore_.pendingRegions() > 0) {
+    // A region is rewritten whole (and read back at the next chunk that falls in it), so not every frame: the changes of two seconds go out together.
+    if (lodStore_.pendingRegions() > 0 && std::chrono::steady_clock::now() - lodRegionWritten_ >= std::chrono::seconds(2)) {
+        lodRegionWritten_ = std::chrono::steady_clock::now();
         if (auto region = lodStore_.takeRegion()) world::LodStore::writeRegionFile(*region);
     }
     if (statTick_ % 90 == 0) arenaMaybeShrink();  // (every second or two: after a lower render distance the buffer gets smaller)
@@ -1626,12 +2003,20 @@ void WorldRenderer::update(double playerX, double playerZ, int renderDistance, d
 
 void WorldRenderer::receiveChunk(ChunkPos pos, std::shared_ptr<Chunk> chunk) {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteChunks_.emplace_back(pos, std::move(chunk));
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::Chunk;
+    ev.pos = pos;
+    ev.chunk = std::move(chunk);
+    remoteEvents_.push_back(std::move(ev));
 }
 
 void WorldRenderer::receiveLight(ChunkPos pos, const ChunkLightPatch& patch) {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteLights_.emplace_back(pos, patch);
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::Light;
+    ev.pos = pos;
+    ev.light = patch;
+    remoteEvents_.push_back(std::move(ev));
 }
 
 // The server sent the light of a few sections of a chunk again: put them in its light and mesh the sections that changed, as a light job would.
@@ -1665,9 +2050,17 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
     // dimension's fill from starting.
     lodFillTiles_.clear();
     lodFillTileJobs_ = 0;
+    structures_ = world.structures;
+    lodStructureQueue_.clear();
+    lodStructureScan_.reset();  // (a search of the other world that is still running is nobody's any more)
+    lodStructureNext_ = 0;
+    lodStructureAsked_.clear();
+    lodStructureCenterX_ = lodStructureCenterZ_ = 1 << 30;
+    lodStructureRadius_ = -1;
     lightRequested_.clear();
     lightStamps_.clear();
     editStamps_.clear();
+    chunkIds_.clear();
     meshRequested_.clear();
     meshPending_.clear();
     meshGen_.clear();
@@ -1683,30 +2076,40 @@ void WorldRenderer::enterDimension(DimensionWorld world) {
     decorate_ = std::move(world.decorate);
     pipelineFeatures_ = std::move(world.features);
     build_ = std::move(world.build);
+    structures_ = world.structures;
     resetPipeline();  // (this dimension's proto-chunks; the workers were stopped above)
     edits_ = std::move(world.edits);
     skylight_ = world.skylight;
     lodsAllowed_ = world.lods;
+    dimension_ = world.dimension;
     realSummaries_.clear();
     realDirty_.clear();
     lodRealWanted_ = false;
-    if (lod_) lod_->clearRealChunks();
-    if (!lodsAllowed_) {
-        lod_.reset();
-        lodSettings_.enabled = false;
+    lod_.reset();  // (another dimension's generator, ground and LOD store: the tiles are made again)
+    if (!lodRoot_.empty() && lodsAllowed_) {
+        lodStore_.close();
+        const std::filesystem::path dir = lodRoot_ / (dimension_ == 1 ? "nether" : dimension_ == 2 ? "end" : "");
+        std::string lodError;
+        if (!lodStore_.open(dir, lodWritable_, lodError)) falcon::log::line("lod store: %s\n", lodError.c_str());
     }
+    if (!lodsAllowed_) lodSettings_.enabled = false;
     lastChunkX_ = 1 << 30;  // (the next update() loads round the player again)
     lastChunkZ_ = 1 << 30;
 }
 
 void WorldRenderer::forgetAllChunks() {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteChunks_.emplace_back(ChunkPos{0, 0}, nullptr);  // (a chunk that is not there: everything before it goes)
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::ForgetAll;
+    remoteEvents_.push_back(std::move(ev));
 }
 
 void WorldRenderer::forgetChunk(ChunkPos pos) {
     std::lock_guard<std::mutex> lock(remoteMutex_);
-    remoteForgets_.push_back(pos);
+    RemoteEvent ev;
+    ev.kind = RemoteEvent::Kind::Forget;
+    ev.pos = pos;
+    remoteEvents_.push_back(std::move(ev));
 }
 
 float WorldRenderer::loadProgress(int radius) const {

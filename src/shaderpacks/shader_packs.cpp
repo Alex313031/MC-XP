@@ -148,6 +148,25 @@ const ShaderPackInfo* ShaderPacks::find(const std::string& id) const {
     return nullptr;
 }
 
+std::vector<std::string> ShaderPacks::shaderFiles(const ShaderPackInfo& pack) const {
+    std::vector<std::string> out;
+    const std::string prefix = pack.root + "shaders/";
+    if (pack.isZip) {
+        if (const auto zip = ZipArchive::open(pack.path)) {
+            for (const std::string& name : zip->names()) {
+                if (name.starts_with(prefix) && !name.ends_with('/')) out.push_back(name.substr(pack.root.size()));
+            }
+        }
+    } else {
+        std::error_code ec;
+        for (auto it = std::filesystem::recursive_directory_iterator(pack.path / prefix, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            if (it->is_regular_file(ec)) out.push_back("shaders/" + it->path().lexically_relative(pack.path / prefix).generic_string());
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
 bool ShaderPacks::has(const ShaderPackInfo& pack, const std::string& entry) const {
     const std::string inside = pack.root + entry;
     std::error_code ec;
@@ -304,8 +323,53 @@ bool ShaderPacks::remove(const std::string& id, std::string& error) {
 }
 
 std::optional<std::string> ShaderPacks::readShaderFile(const ShaderPackInfo& pack, const std::string& path) const {
-    if (auto text = readText(pack, path)) return text;
-    return std::nullopt;
+    auto text = readText(pack, path);
+    if (!text) return std::nullopt;
+    const auto ends = [&path](const char* suffix) { return path.ends_with(suffix); };
+    if (ends(".glsl") || ends(".vsh") || ends(".fsh") || ends(".gsh") || ends(".csh") || ends(".inc") || ends(".settings")) {
+        const auto values = chosen(pack);
+        if (!values.empty()) return applyShaderOptions(*text, values);
+    }
+    return text;
+}
+
+std::map<std::string, std::string> ShaderPacks::chosen(const ShaderPackInfo& pack) const {
+    if (const auto it = chosen_.find(pack.id); it != chosen_.end()) return it->second;
+    std::map<std::string, std::string>& values = chosen_[pack.id];
+    std::ifstream in(directory_ / (pack.id + ".txt"));
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::size_t eq = line.find('=');
+        if (eq != std::string::npos && !line.empty() && line[0] != '#') values[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    return values;
+}
+
+void ShaderPacks::choose(const ShaderPackInfo& pack, const std::map<std::string, std::string>& values) {
+    chosen_[pack.id] = values;
+    const std::filesystem::path file = directory_ / (pack.id + ".txt");
+    std::error_code ec;
+    if (values.empty()) {
+        std::filesystem::remove(file, ec);
+        return;
+    }
+    std::ofstream out(file, std::ios::trunc);
+    for (const auto& [name, value] : values) out << name << '=' << value << '\n';
+}
+
+std::vector<ShaderOption> ShaderPacks::options(const ShaderPackInfo& pack) const {
+    std::vector<std::pair<std::string, std::string>> files;
+    for (const std::string& path : shaderFiles(pack)) {
+        if (path.ends_with(".glsl") || path.ends_with(".vsh") || path.ends_with(".fsh") || path.ends_with(".gsh") || path.ends_with(".csh") ||
+            path.ends_with(".inc") || path.ends_with(".settings")) {
+            if (auto text = readText(pack, path)) files.emplace_back(path, std::move(*text));
+        }
+    }
+    // (the settings files first: that is the order a pack means its options to be read in)
+    std::stable_partition(files.begin(), files.end(), [](const auto& file) { return file.first.find("setting") != std::string::npos; });
+    auto lang = readText(pack, "shaders/lang/en_us.lang");
+    if (!lang) lang = readText(pack, "shaders/lang/en_US.lang");
+    return parseShaderOptions(files, readText(pack, "shaders/shaders.properties").value_or(""), lang.value_or(""));
 }
 
 }  // namespace falcon

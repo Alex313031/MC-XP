@@ -1,6 +1,10 @@
+#include "falcon/gfx/gfx_backend.hpp"
+#include "falcon/render/hand_renderer.hpp"
 #include "falcon/render/world_renderer.hpp"
 #include "falcon/gfx/iris_pipeline.hpp"
 #include "falcon/jvm/vm.hpp"
+#include "falcon/util/distance_sort.hpp"
+#include "falcon/util/facing_runs.hpp"
 #include "falcon/util/log.hpp"
 #include "world_renderer_internal.hpp"
 
@@ -60,11 +64,19 @@ float WorldRenderer::farPlaneFor(int radiusChunks, double cameraY) {
     return std::max({256.0f, across, diagonal});
 }
 
+float WorldRenderer::sharedFarPlane(int radiusChunks, double cameraY) const {
+    const float chunks = farPlaneFor(radiusChunks, cameraY);
+    return packLodBlocks_ > 0.0f ? std::max(chunks, packLodBlocks_ * 1.5f + 4096.0f) : chunks;
+}
+
 void WorldRenderer::render(const Camera& camera, int framebufferWidth, int framebufferHeight, int renderDistance, const std::function<void()>& afterOpaque) {
     measureGpu(true);
     models_.animate(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() * 20.0);  // water, lava and fire move
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(drawRadius(renderDistance), camera.y);
+    // A shader pack shades the LODs with everything else (IrisPipeline::useLod), from one depth buffer: the projection has to reach them.
+    const bool packLods = lod_ != nullptr && lodSettings_.enabled && iris_ != nullptr && iris_->geometryActive() && iris_->lodActive();
+    packLodBlocks_ = packLods ? std::min(static_cast<float>(lodSettings_.radiusChunks) * 16.0f, 131072.0f) : 0.0f;
+    const float farPlane = sharedFarPlane(drawRadius(renderDistance), camera.y);
     // The near plane follows the far one, but only from high above the world, which is where the far plane grows with the
     // camera's height: the depth buffer's precision at 300 blocks is about (300^2 / (near * 2^24)), so with the 5 cm near
     // plane of the ground it falls to a fifth of a block and two surfaces a snow layer apart (0.125 blocks) fight — the
@@ -76,7 +88,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     lastViewProj_ = viewProj;
     lastFarPlane_ = farPlane;
     const auto checkWorldGl = [](const char* where) {
-        if (std::getenv("FALCON_GL_CHECK") == nullptr) return;
+        static const bool check = std::getenv("FALCON_GL_CHECK") != nullptr;
+        if (!check) return;
         if (const gl::GLenum error = gl::GetError(); error != 0) falcon::log::line("[world] OpenGL error 0x%04X after %s\n", error, where);
     };
 
@@ -84,7 +97,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // horizon is drawn at all: the world is drawn over the clear colour. Without LODs or a shader pack (the common path) it is drawn AFTER the opaque
     // terrain with the depth test on instead, so the pixels the terrain covers never shade it (only the visible sky is drawn).
     const bool lodsOn = lod_ != nullptr && lodSettings_.enabled;
-    const bool deferSky = skyVisible_ && !lodsOn && iris_ == nullptr && useMultiDraw_;
+    // (every path without a shader pack: the sky shader is not cheap, and on a card without multi-draw it was run on every pixel of the screen)
+    const bool deferSky = skyVisible_ && !lodsOn && iris_ == nullptr;
     const auto drawSky = [&] {
     if (skyVisible_ && !(iris_ != nullptr && iris_->active() && iris_->drawSky(framebufferWidth, framebufferHeight))) {
     sky_.use();
@@ -110,13 +124,21 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::Uniform4f(skyGlow_, skyState_.glow[0], skyState_.glow[1], skyState_.glow[2], skyState_.glow[3]);
         gl::Uniform1f(skyMoon_, skyState_.moonPhase);
     }
-    celestial_.bind(0);  // the sun and the moon
+    // (stars below nothing marks the End: the shader draws the game's sky picture, which stands where the sun and moon's does elsewhere)
+    if (skyState_.endSky && !underwater_ && endSky_.id() != 0) {
+        gl::Uniform1f(skyStars_, -1.0f);
+        gl::ActiveTexture(gl::TEXTURE0);
+        gl::BindTexture(gl::TEXTURE_2D, endSky_.id());
+    } else {
+        celestial_.bind(0);  // the sun and the moon
+    }
     gl::Uniform1i(skyCelestial_, 0);
     gl::BindVertexArray(emptyVao_);
     gl::DrawArrays(gl::TRIANGLES, 0, 3);
     }
     };
-    if (!deferSky) {
+    const bool skyAfterLods = skyVisible_ && lodsOn && iris_ == nullptr;
+    if (!deferSky && !skyAfterLods) {
         gl::Disable(gl::DEPTH_TEST);
         gl::Disable(gl::CULL_FACE);
         gl::Disable(gl::BLEND);
@@ -294,7 +316,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     }
 
     // The levels of detail beyond the loaded chunks, in a pass of their own; then the depth is cleared, so the chunks are drawn over them whatever the LODs predicted.
-    if (lodsOn) {
+    if (lodsOn && !packLods) {
         const std::array<float, 3> fogColor = underwater_ ? waterFogColor_ : skyState_.horizon;
         const std::array<float, 2> envFog = underwater_ ? std::array<float, 2>{waterFogStart_, waterFogEnd_} : std::array<float, 2>{envFogStart_, envFogEnd_};
         models_.uploadPending();  // the pictures the LODs use may be new
@@ -302,6 +324,14 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         // (The chunks that are drawn: the circle of the render distance, and a ring round it while a zoom is up, see drawable(); the LODs are left out of as much of it as is really there.)
         lod_->render(view, camera.fov, aspect, camera.x, camera.y, camera.z, renderDistance, fogColor, envFog, lightmapTex_, drawRadius(renderDistance), playerChunkX_.load(), playerChunkZ_.load(),
                      chunkCircleReady(zoomReach_ > 0 ? renderDistance + 2 : renderDistance));
+        if (skyAfterLods) {
+            gl::Enable(gl::DEPTH_TEST);
+            gl::DepthFunc(gl::LEQUAL);
+            gl::DepthMask(gl::FALSE_);
+            gl::Disable(gl::CULL_FACE);
+            gl::Disable(gl::BLEND);
+            drawSky();
+        }
         gl::DepthMask(1);
         gl::Clear(gl::DEPTH_BUFFER_BIT);
     }
@@ -356,6 +386,19 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
         gl::ActiveTexture(gl::TEXTURE0);
         gl::Uniform1i(u.lightmap, 2);
+        // The End portals' two textures (units 3 and 4) and the game time that scrolls their layers.
+        if (endSky_.id() != 0 && endPortal_.id() != 0) {
+            gl::ActiveTexture(gl::TEXTURE0 + 3);
+            gl::BindTexture(gl::TEXTURE_2D, endSky_.id());
+            gl::ActiveTexture(gl::TEXTURE0 + 4);
+            gl::BindTexture(gl::TEXTURE_2D, endPortal_.id());
+            gl::ActiveTexture(gl::TEXTURE0);
+            gl::Uniform1i(u.endSky, 3);
+            gl::Uniform1i(u.endPortal, 4);
+        }
+        gl::Uniform1f(u.endTime, endPortalTime_);
+        gl::Uniform1f(u.endPortalLayer, static_cast<float>(endPortalLayer_));
+        gl::Uniform1f(u.endGatewayLayer, static_cast<float>(endGatewayLayer_));
         gl::Uniform1f(u.instanced, 0.0f);
         if (u.alphaCut >= 0) gl::Uniform1f(u.alphaCut, 0.0f);  // (the discard-free variant has no such uniform)
         gl::Uniform1f(u.gamma, brightness_);
@@ -404,7 +447,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                        visible_.end());
     }
     if (occlusionNow) {  // (draw the nearest sections first, so the depth test rejects the hidden pixels of the ones behind)
-        std::sort(visible_.begin(), visible_.end(), [](const VisibleSection& a, const VisibleSection& b) { return a.distance2 < b.distance2; });
+        sortByDistance(visible_, visibleScratch_);
     }
     visibleChunksValid_ = false;  // isChunkVisible() builds the set from visible_ when it is first asked
     // Water and the like are drawn farthest first (they blend over what is behind them).
@@ -426,37 +469,39 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
     // shifted and quads that sit inside their block). Back faces were thrown away after the vertex work before; now they cost nothing.
     // `emit(first, length)` gets each run of vertices (in the section's part) that is to be drawn.
     static const bool everything = std::getenv("FALCON_NO_FACING_CULL") != nullptr;  // (for checking that the picture is the same without it)
+    // Ground plants beyond the Plant Distance are left out, chunk by chunk.
+    const int cameraChunkX = chunkOf(static_cast<int>(std::floor(camera.x))), cameraChunkZ = chunkOf(static_cast<int>(std::floor(camera.z)));
+    const auto plantsShown = [&](const VisibleSection& v) {
+        const int dx = v.chunkX - cameraChunkX, dz = v.chunkZ - cameraChunkZ;
+        return plantDistance_ <= 0 || dx * dx + dz * dz <= plantDistance_ * plantDistance_;
+    };
+    // The vertices of the plants at the end of the cutout part that are not to be drawn.
+    const auto hiddenPlants = [&](const VisibleSection& v) { return plantsShown(v) ? 0 : v.section->cutoutGroups[kPlantFacing]; };
+    // Small gaps are drawn through (see forEachVisibleRun). Direct3D 11 makes one draw call of every command of a multi-draw, so there a command costs more.
+    const std::uint32_t gapLimit = everything ? 0u : gfxActiveApi() == GraphicsApi::Direct3D11 ? 2048u : 256u;
     const auto forEachRun = [&](const VisibleSection& v, const std::array<int, kFacingGroups>& groups, const auto& emit) {
-        bool seen[kFacingGroups];
-        for (int g = 0; g < kFacingGroups; ++g) {
+        std::array<bool, kFacingGroups> seen{};
+        for (std::size_t g = 0; g < kFacingGroups; ++g) {
             const int face = kFacingGroupFace[g];
-            seen[g] = everything || face == kFacingGroups - 1 ||
+            seen[g] = everything || face >= kFaceCount ||
                       (face == 0 ? v.ox < 1.0f : face == 1 ? v.ox > -17.0f : face == 2 ? v.oy < 1.0f : face == 3 ? v.oy > -17.0f : face == 4 ? v.oz < 1.0f : v.oz > -17.0f);
+            if (face == kPlantFacing && !plantsShown(v)) seen[g] = false;
         }
-        std::uint32_t offset = 0, runStart = 0, runLength = 0;
-        const auto flush = [&] {
-            if (runLength == 0) return;
-            emit(runStart, runLength);
-            runLength = 0;
-        };
-        for (int g = 0; g < kFacingGroups; ++g) {
-            const auto count = static_cast<std::uint32_t>(groups[static_cast<std::size_t>(g)]);
-            if (count == 0) continue;
-            if (seen[g]) {
-                if (runLength == 0) runStart = offset;
-                runLength += count;
-            } else {
-                flush();
-            }
-            offset += count;
-        }
-        flush();
+        // (hidden plants are at the very end, after the last run: no gap limit brings them back)
+        forEachVisibleRun(groups, seen, gapLimit, emit);
     };
 
     // Drawing the opaque part, the cutout part (leaves, plants, glass: texels with less than half alpha are discarded - the game's own
     // threshold for its cutout terrain, RenderPipelines ALPHA_CUTOUT_THRESHOLD_CUTOUT_TERRAIN, which the mip levels' alpha is made to agree
     // with) and then water and other see-through blocks, back to front, blended and without writing depth. Their faces are seen from both
     // sides (the underside of the sea surface): the mesher makes that surface a second, reversed quad, so back faces stay culled.
+    // The portal variant of the world shader only for a frame that shows a portal (Direct3D's own shaders have no portal in them).
+    const bool endPortal = glApi_ && std::any_of(visible_.begin(), visible_.end(), [](const VisibleSection& v) { return v.section->hasEndPortal; });
+    if (endPortal != portalBound_) {
+        selectWorldPrograms(endPortal);
+        world_.use();
+        bindTerrainState(uni_);
+    }
     gl::Uniform1f(uni_.gamma, brightness_);
     gl::Uniform1f(uni_.fade, 1.0f);
     if (chunkFadeSeconds_ > 0.0f) {  // a section that has just been built fades in, and while any does, the sections are drawn one at a time (each with its own fade)
@@ -472,66 +517,6 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             }
         }
     }
-    // While the Chunk Fade is on, the sections that are mid-fade are left out of the multi-draw batch and drawn one by one afterwards (see below): everything else keeps the
-    // fast path.
-    // The face groups visible from the camera (the groups of directions that turn away are not drawn; the section's vertices
-    // are kept with the visible groups first, reordered only when the camera crosses one of its planes).
-    static const bool everyFacing = std::getenv("FALCON_NO_FACING_CULL") != nullptr;
-    const auto facingMaskOf = [&](const VisibleSection& v) {
-        unsigned mask = 0;
-        for (int g = 0; g < kFacingGroups; ++g) {
-            const int face = kFacingGroupFace[g];
-            const bool seen = everyFacing || face == kFacingGroups - 1 ||
-                              (face == 0 ? v.ox < 1.0f : face == 1 ? v.ox > -17.0f : face == 2 ? v.oy < 1.0f : face == 3 ? v.oy > -17.0f : face == 4 ? v.oz < 1.0f : v.oz > -17.0f);
-            if (seen) mask |= 1u << g;
-        }
-        return mask;
-    };
-    std::vector<MeshVertex> reorderScratch;
-    const auto reorderSection = [&](GpuSection& s, unsigned mask, bool mergeParts) {
-        const int total = s.opaqueVertices + s.cutoutVertices;
-        if (total <= 0 || static_cast<int>(s.cpuVerts.size()) < total) {
-            s.facingMask = mask;
-            return;
-        }
-        reorderScratch.resize(static_cast<std::size_t>(total));
-        const auto groupStart = [](const std::array<int, kFacingGroups>& groups, int g) {
-            int sum = 0;
-            for (int i = 0; i < g; ++i) sum += groups[static_cast<std::size_t>(i)];
-            return sum;
-        };
-        int to = 0;
-        const auto copyGroups = [&](int base, const std::array<int, kFacingGroups>& groups, int want, int& visibleOut) {
-            for (int g = 0; g < kFacingGroups; ++g) {
-                if (((mask >> g) & 1u) != static_cast<unsigned>(want)) continue;
-                const int count = groups[static_cast<std::size_t>(g)];
-                if (count <= 0) continue;
-                std::memcpy(reorderScratch.data() + to, s.cpuVerts.data() + base + groupStart(groups, g), static_cast<std::size_t>(count) * sizeof(MeshVertex));
-                to += count;
-                if (want == 1) visibleOut += count;
-            }
-        };
-        if (mergeParts) {  // (one draw holds the visible opaque and cutout vertices together: their visible parts come first)
-            s.visibleOpaqueVertices = 0;
-            s.visibleCutoutVertices = 0;
-            copyGroups(0, s.opaqueGroups, 1, s.visibleOpaqueVertices);
-            copyGroups(s.opaqueVertices, s.cutoutGroups, 1, s.visibleCutoutVertices);
-            int hidden = 0;
-            copyGroups(0, s.opaqueGroups, 0, hidden);
-            copyGroups(s.opaqueVertices, s.cutoutGroups, 0, hidden);
-        } else {
-            s.visibleOpaqueVertices = 0;
-            s.visibleCutoutVertices = 0;
-            copyGroups(0, s.opaqueGroups, 1, s.visibleOpaqueVertices);
-            copyGroups(0, s.opaqueGroups, 0, s.visibleOpaqueVertices);
-            copyGroups(s.opaqueVertices, s.cutoutGroups, 1, s.visibleCutoutVertices);
-            copyGroups(s.opaqueVertices, s.cutoutGroups, 0, s.visibleCutoutVertices);
-        }
-        gl::BindBuffer(gl::ARRAY_BUFFER, arenaBuffer_);
-        gl::BufferSubData(gl::ARRAY_BUFFER, static_cast<gl::GLintptr>(s.arenaBase) * static_cast<gl::GLintptr>(sizeof(MeshVertex)),
-                          static_cast<gl::GLsizeiptr>(total) * static_cast<gl::GLsizeiptr>(sizeof(MeshVertex)), reorderScratch.data());
-        s.facingMask = mask;
-    };
     // A shader pack's own programs over the chunks: its shadow map first, then the gbuffers the pack
     // shades from. The game's world shader is left out (the pack replaces it), and one section is
     // drawn at a time because the pack is told where it is.
@@ -544,7 +529,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 drawArenaElements(v.section->translucentVertices / 4 * 6, static_cast<gl::GLint>(v.section->arenaBase) + v.section->opaqueVertices + v.section->cutoutVertices, arenaBuffer_);
                 return;
             }
-            const int vertices = v.section->opaqueVertices + v.section->cutoutVertices;
+            const int vertices = v.section->opaqueVertices + v.section->cutoutVertices - hiddenPlants(v);
             if (vertices == 0) return;
             drawArenaElements(static_cast<gl::GLsizei>(vertices / 4 * 6), static_cast<gl::GLint>(v.section->arenaBase), arenaBuffer_);
         };
@@ -583,6 +568,26 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::Enable(gl::CULL_FACE);
         gl::CullFace(gl::BACK);
         for (const VisibleSection& v : visible_) drawSection(v, false);
+        // The far terrain, through the same programs and into the same depth: after the chunks, with their circle cut out of it, so the
+        // pack lights, fogs and reflects it like any ground. It casts no shadows (the shadow map does not reach it).
+        const auto drawPackLods = [&](bool water) {
+            const int holeRadius2 = chunkCircleReady(zoomReach_ > 0 ? renderDistance + 2 : renderDistance);
+            if (!iris_->useLod(water, lod_->floorLayer(), static_cast<float>(playerChunkX_.load() * 16 - camera.x), static_cast<float>(playerChunkZ_.load() * 16 - camera.z),
+                               static_cast<float>(holeRadius2))) {
+                return;
+            }
+            const LodRenderer::PackDraw pack{&viewProj, [this](float x, float y, float z, float cell) { iris_->setLodTile(x, y, z, cell); }};
+            lod_->setPackDraw(&pack);
+            lod_->render(view, camera.fov, aspect, camera.x, camera.y, camera.z, renderDistance, skyState_.horizon, {envFogStart_, envFogEnd_}, lightmapTex_, drawRadius(renderDistance),
+                         playerChunkX_.load(), playerChunkZ_.load(), holeRadius2);
+            lod_->setPackDraw(nullptr);
+        };
+        if (packLods) {
+            models_.uploadPending();
+            drawPackLods(false);
+            gl::BindVertexArray(arenaVao_);
+            gl::Enable(gl::CULL_FACE);
+        }
         // The pack's clouds go over the opaque world (they read its depth and shadows) and before
         // deferred, so the pack's own post chain treats them like the rest of the gbuffers.
         if (!packCloudVertices.empty()) iris_->drawClouds(cloudTexture_.id(), packCloudVertices.data(), packCloudVertices.size());
@@ -590,9 +595,13 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         // deferred: after every opaque gbuffer (entities included) and before the translucent layer,
         // as Iris runs it; depthtex1 is the opaque depth while the water writes its own.
         iris_->runDeferred();
-        gl::BindVertexArray(arenaVao_);
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+        if (packLods) {  // the far sea, over its floor (it writes depth: the floor under it is what the pack sees through the water)
+            drawPackLods(true);
+            gl::Enable(gl::BLEND);
+        }
+        gl::BindVertexArray(arenaVao_);
         if (iris_->useTerrain(true)) {
             gl::Enable(gl::CULL_FACE);  // (the underside of the sea surface is already a reversed quad in the mesh)
             gl::DepthMask(gl::FALSE_);  // (as Iris: what is behind the water stays visible through it)
@@ -606,12 +615,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         gl::Enable(gl::CULL_FACE);
     } else if (useMultiDraw_) {
         // Every pass's commands are made first and sent to the GPU in one go; then each pass is one call.
-        // Each visible section's vertices are kept with the groups that face the camera first (reordered only when the camera
-        // crosses one of the section's planes), so the whole opaque part and the whole cutout part are one command each.
-        for (const VisibleSection& v : visible_) {
-            const unsigned mask = facingMaskOf(v);
-            if (v.section->facingMask != mask) reorderSection(*const_cast<GpuSection*>(v.section), mask, false);
-        }
+        // A section gives one command for each run of quads that face the camera.
         commands_.clear();
         commandOffsets_.clear();
         const auto add = [&](const VisibleSection& v, std::uint32_t indexCount, std::int32_t baseVertex, float fade, float alphaCut) {
@@ -622,19 +626,24 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             commandOffsets_.push_back(fade);
             commandOffsets_.push_back(alphaCut);
         };
+        const auto addRuns = [&](const VisibleSection& v, const std::array<int, kFacingGroups>& groups, std::uint32_t base, float fade, float alphaCut, std::size_t* counted) {
+            forEachRun(v, groups, [&](std::uint32_t first, std::uint32_t length) {
+                add(v, length / 4 * 6, static_cast<std::int32_t>(base + first), fade, alphaCut);
+                if (counted != nullptr) {
+                    quads += length / 4;
+                    *counted += length / 4;
+                }
+            });
+        };
+        const auto cutoutBase = [](const GpuSection& s) { return s.arenaBase + static_cast<std::uint32_t>(s.opaqueVertices); };
         for (const VisibleSection& v : visible_) {
-            if (v.section->visibleOpaqueVertices == 0 || v.section->fade < 1.0f) continue;  // (a section that is fading is drawn apart)
-            add(v, static_cast<std::uint32_t>(v.section->visibleOpaqueVertices / 4 * 6), static_cast<std::int32_t>(v.section->arenaBase), 1.0f, 0.0f);
-            quads += static_cast<std::size_t>(v.section->visibleOpaqueVertices / 4);
-            quadsOpaque += static_cast<std::size_t>(v.section->visibleOpaqueVertices / 4);
+            if (v.section->opaqueVertices == 0 || v.section->fade < 1.0f) continue;  // (a section that is fading is drawn apart)
+            addRuns(v, v.section->opaqueGroups, v.section->arenaBase, 1.0f, 0.0f, &quadsOpaque);
         }
         const std::size_t cutoutBegin = commands_.size();
         for (const VisibleSection& v : visible_) {
-            if (v.section->visibleCutoutVertices == 0 || v.section->fade < 1.0f) continue;
-            add(v, static_cast<std::uint32_t>(v.section->visibleCutoutVertices / 4 * 6),
-                static_cast<std::int32_t>(v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices)), 1.0f, 0.5f);
-            quads += static_cast<std::size_t>(v.section->visibleCutoutVertices / 4);
-            quadsCutout += static_cast<std::size_t>(v.section->visibleCutoutVertices / 4);
+            if (v.section->cutoutVertices == 0 || v.section->fade < 1.0f) continue;
+            addRuns(v, v.section->cutoutGroups, cutoutBase(*v.section), 1.0f, 0.5f, &quadsCutout);
         }
         const std::size_t translucentBegin = commands_.size();
         for (const VisibleSection* v : translucentOrder_) {
@@ -652,13 +661,8 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
             for (const VisibleSection& v : visible_) {
                 if (v.section->fade >= 1.0f) continue;
                 const float fade = v.section->fade;
-                if (v.section->visibleOpaqueVertices > 0) {
-                    add(v, static_cast<std::uint32_t>(v.section->visibleOpaqueVertices / 4 * 6), static_cast<std::int32_t>(v.section->arenaBase), fade, 0.0f);
-                }
-                if (v.section->visibleCutoutVertices > 0) {
-                    add(v, static_cast<std::uint32_t>(v.section->visibleCutoutVertices / 4 * 6),
-                        static_cast<std::int32_t>(v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices)), fade, 0.5f);
-                }
+                addRuns(v, v.section->opaqueGroups, v.section->arenaBase, fade, 0.0f, nullptr);
+                addRuns(v, v.section->cutoutGroups, cutoutBase(*v.section), fade, 0.5f, nullptr);
                 if (v.section->translucentVertices > 0) {
                     add(v, static_cast<std::uint32_t>(v.section->translucentVertices / 4 * 6),
                         static_cast<std::int32_t>(v.section->arenaBase) + v.section->opaqueVertices + v.section->cutoutVertices, fade, 0.01f);
@@ -739,6 +743,7 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         }
         if (afterOpaque) {
             afterOpaque();
+            world_.use();  // (the entities leave their own shader bound: the water is drawn with the terrain's)
             bindTerrainState(uni_);
             gl::BindVertexArray(arenaVaoInstanced_);
             gl::Uniform1f(uni_.instanced, 1.0f);
@@ -758,20 +763,16 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
         // colour step use the discard-free variant exactly as the batch above does (see there).
         gl::BindVertexArray(arenaVao_);  // (every section's mesh lives in the one arena buffer: the vertex array is bound once)
         if (combineOpaqueCutout_) {
-            // Direct3D 9 has no multi-draw and is slow at a draw call per run: each section's visible opaque and cutout
-            // vertices are put first (reordered only when the camera crosses one of its planes) and drawn in one alpha-tested
-            // call (opaque texels are opaque, so the threshold leaves them be), then its translucent part in one more.
-            for (const VisibleSection& v : visible_) {
-                const unsigned mask = facingMaskOf(v);
-                if (v.section->facingMask != mask) reorderSection(*const_cast<GpuSection*>(v.section), mask, true);
-            }
+            // Direct3D 9 has no multi-draw and is slow at a draw call per run: each section's opaque and cutout vertices are drawn whole in one
+            // alpha-tested call (opaque texels are opaque, so the threshold leaves them be; the card culls the back faces), then its translucent part in one more.
             world_.use();
             bindTerrainState(uni_);
             gl::BindVertexArray(arenaVao_);
             gl::Uniform1f(uni_.alphaCut, 0.5f);
-            for (const VisibleSection& v : visible_) {
-                const int visibleVertices = v.section->visibleOpaqueVertices + v.section->visibleCutoutVertices;
-                if (visibleVertices == 0) continue;
+            const auto drawWhole = [&](const VisibleSection& v) {
+                const int cutout = v.section->cutoutVertices - hiddenPlants(v);
+                const int visibleVertices = v.section->opaqueVertices + cutout;
+                if (visibleVertices == 0) return;
                 gl::Uniform3f(uni_.offset, v.ox, v.oy, v.oz);
                 const bool fadingIn = v.section->fade < 1.0f;
                 if (fadingIn) {
@@ -781,73 +782,112 @@ void WorldRenderer::render(const Camera& camera, int framebufferWidth, int frame
                 }
                 drawArenaElements(static_cast<gl::GLsizei>(visibleVertices / 4 * 6), static_cast<gl::GLint>(v.section->arenaBase), arenaBuffer_);
                 quads += static_cast<std::size_t>(visibleVertices / 4);
-                quadsOpaque += static_cast<std::size_t>(v.section->visibleOpaqueVertices / 4);
-                quadsCutout += static_cast<std::size_t>(v.section->visibleCutoutVertices / 4);
+                quadsOpaque += static_cast<std::size_t>(v.section->opaqueVertices / 4);
+                quadsCutout += static_cast<std::size_t>(cutout / 4);
                 ++drawCalls;
                 ++drawCommands;
                 if (fadingIn) {
                     gl::Uniform1f(uni_.fade, 1.0f);
                     gl::Disable(gl::BLEND);
                 }
+            };
+            // The sections that are fading in blend over what is behind them, so they come after the sky.
+            for (const VisibleSection& v : visible_) {
+                if (!deferSky || v.section->fade >= 1.0f) drawWhole(v);
+            }
+            if (deferSky) {
+                gl::Enable(gl::DEPTH_TEST);
+                gl::DepthFunc(gl::LEQUAL);
+                gl::DepthMask(gl::FALSE_);
+                gl::Disable(gl::CULL_FACE);
+                gl::Disable(gl::BLEND);
+                drawSky();
+                if (cloudCellsBegun) {
+                    gl::Enable(gl::DEPTH_TEST);
+                    gl::DepthFunc(gl::LEQUAL);
+                    sprites_.end(true);
+                }
+                gl::DepthMask(gl::TRUE_);
+                world_.use();
+                bindTerrainState(uni_);
+                gl::BindVertexArray(arenaVao_);
+                gl::Uniform1f(uni_.alphaCut, 0.5f);
+                for (const VisibleSection& v : visible_) {
+                    if (v.section->fade < 1.0f) drawWhole(v);
+                }
             }
         } else {
             const TerrainUniforms* opaqueU = &uni_;
-            if (solidReady_) {
-                worldSolid_.use();
-                bindTerrainState(uniSolid_);
-                gl::BindVertexArray(arenaVao_);
-                opaqueU = &uniSolid_;
-            } else {
-                gl::Uniform1f(uni_.alphaCut, 0.0f);
-            }
-            for (const VisibleSection& v : visible_) {  // opaque, nearest first: hidden pixels are rejected early
-                if (v.section->opaqueVertices == 0) continue;
-                gl::Uniform3f(opaqueU->offset, v.ox, v.oy, v.oz);
+            const auto drawRuns = [&](const VisibleSection& v, const TerrainUniforms& u, const std::array<int, kFacingGroups>& groups, std::uint32_t base) {
+                gl::Uniform3f(u.offset, v.ox, v.oy, v.oz);
                 const bool fadingIn = v.section->fade < 1.0f;
                 if (fadingIn) {
-                    gl::Uniform1f(opaqueU->fade, v.section->fade);
+                    gl::Uniform1f(u.fade, v.section->fade);
                     gl::Enable(gl::BLEND);
                     gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
                 }
-                forEachRun(v, v.section->opaqueGroups, [&](std::uint32_t first, std::uint32_t length) {
-                    drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6), static_cast<gl::GLint>(v.section->arenaBase + first), arenaBuffer_);
+                forEachRun(v, groups, [&](std::uint32_t first, std::uint32_t length) {
+                    drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6), static_cast<gl::GLint>(base + first), arenaBuffer_);
                     quads += length / 4;
                     ++drawCalls;
                     ++drawCommands;
                 });
                 if (fadingIn) {
-                    gl::Uniform1f(opaqueU->fade, 1.0f);
+                    gl::Uniform1f(u.fade, 1.0f);
                     gl::Disable(gl::BLEND);
                 }
-            }
-            // The cutout pass keeps its alpha test (a leaf pixel has to be thrown away, not blended): its program is bound again
-            // here, since the opaque pass above drew with the discard-free one.
-            world_.use();
-            bindTerrainState(uni_);
-            gl::BindVertexArray(arenaVao_);
-            gl::Uniform1f(uni_.alphaCut, 0.5f);
-            for (const VisibleSection& v : visible_) {
-                if (v.section->cutoutVertices == 0) continue;
-                gl::Uniform3f(uni_.offset, v.ox, v.oy, v.oz);
-                if (v.section->fade < 1.0f) {
-                    gl::Uniform1f(uni_.fade, v.section->fade);
-                    gl::Enable(gl::BLEND);
-                    gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+            };
+            // With the deferred sky, the sections that are fading in wait for it: they blend over what is behind them.
+            const auto passes = [&](bool fadingTurn) {
+                const auto mine = [&](const VisibleSection& v) { return !deferSky || (v.section->fade < 1.0f) == fadingTurn; };
+                if (solidReady_) {
+                    worldSolid_.use();
+                    bindTerrainState(uniSolid_);
+                    gl::BindVertexArray(arenaVao_);
+                    opaqueU = &uniSolid_;
+                } else {
+                    world_.use();
+                    bindTerrainState(uni_);
+                    gl::BindVertexArray(arenaVao_);
+                    gl::Uniform1f(uni_.alphaCut, 0.0f);
                 }
-                forEachRun(v, v.section->cutoutGroups, [&](std::uint32_t first, std::uint32_t length) {
-                    drawArenaElements(static_cast<gl::GLsizei>(length / 4 * 6), static_cast<gl::GLint>(v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices) + first), arenaBuffer_);
-                    quads += length / 4;
-                    ++drawCalls;
-                    ++drawCommands;
-                });
-                if (v.section->fade < 1.0f) {
-                    gl::Uniform1f(uni_.fade, 1.0f);
-                    gl::Disable(gl::BLEND);
+                for (const VisibleSection& v : visible_) {  // opaque, nearest first: hidden pixels are rejected early
+                    if (v.section->opaqueVertices != 0 && mine(v)) drawRuns(v, *opaqueU, v.section->opaqueGroups, v.section->arenaBase);
                 }
+                // The cutout pass keeps its alpha test (a leaf pixel has to be thrown away, not blended): its program is bound again
+                // here, since the opaque pass above drew with the discard-free one.
+                world_.use();
+                bindTerrainState(uni_);
+                gl::BindVertexArray(arenaVao_);
+                gl::Uniform1f(uni_.alphaCut, 0.5f);
+                for (const VisibleSection& v : visible_) {
+                    if (v.section->cutoutVertices != 0 && mine(v))
+                        drawRuns(v, uni_, v.section->cutoutGroups, v.section->arenaBase + static_cast<std::uint32_t>(v.section->opaqueVertices));
+                }
+            };
+            passes(false);
+            if (deferSky) {
+                gl::Enable(gl::DEPTH_TEST);
+                gl::DepthFunc(gl::LEQUAL);
+                gl::DepthMask(gl::FALSE_);
+                gl::Disable(gl::CULL_FACE);
+                gl::Disable(gl::BLEND);
+                drawSky();
+                if (cloudCellsBegun) {
+                    gl::Enable(gl::DEPTH_TEST);
+                    gl::DepthFunc(gl::LEQUAL);
+                    sprites_.end(true);
+                }
+                gl::DepthMask(gl::TRUE_);
+                if (std::any_of(visible_.begin(), visible_.end(), [](const VisibleSection& v) { return v.section->fade < 1.0f; })) passes(true);
+                world_.use();
+                bindTerrainState(uni_);
+                gl::BindVertexArray(arenaVao_);
             }
         }
         if (afterOpaque) {
             afterOpaque();
+            world_.use();
             bindTerrainState(uni_);
             gl::BindVertexArray(arenaVao_);
         }
@@ -1053,7 +1093,7 @@ void WorldRenderer::collectVisibleByScan(const Camera& camera, const Frustum& fr
         const float cy = oy + 8.0f;
         visible_.push_back({&section, ox, oy, oz, horizontal2 + cy * cy, key.x, key.z});
     }
-    std::sort(visible_.begin(), visible_.end(), [](const VisibleSection& a, const VisibleSection& b) { return a.distance2 < b.distance2; });
+    sortByDistance(visible_, visibleScratch_);
 }
 
 // The sections that may be seen, found by walking from the camera's own section through the faces that connect. A section is reached
@@ -1235,7 +1275,7 @@ bool WorldRenderer::lightmapSkyChanged() const {
 
 void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, int framebufferHeight, int x, int y, int z) {
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+    const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
     const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
     // The lines round the block's OUTLINE shape (a torch's small post, a slab's half block, a fence's posts and rails), shifted the
     // way the block is drawn when it is a plant, and a hair bigger so the block's own faces do not hide them.
@@ -1312,7 +1352,7 @@ void WorldRenderer::drawSelection(const Camera& camera, int framebufferWidth, in
 void WorldRenderer::drawDebugLines(const Camera& camera, int framebufferWidth, int framebufferHeight, const std::vector<DebugLine>& lines) {
     if (lines.empty()) return;
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+    const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
     const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
     // The size of a pixel at one block from the eyes, for the lines that are more than a pixel wide.
     const float pixel = 2.0f * std::tan(camera.fov * 0.5f * 0.017453292f) / static_cast<float>(std::max(1, framebufferHeight));
@@ -1453,7 +1493,7 @@ void WorldRenderer::drawModGeometry(const Camera& camera, int framebufferWidth, 
     }
     if (!triangles[0].empty() || !triangles[1].empty()) {
         const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-        const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+        const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
         const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
         gl::Enable(gl::BLEND);
         gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
@@ -1493,7 +1533,7 @@ void WorldRenderer::drawBreakOverlay(const Camera& camera, int framebufferWidth,
     const OutlineShape& outline = blockOutlines().shape(block);
     if (outline.boxes.empty()) return;
     const float aspect = static_cast<float>(framebufferWidth) / static_cast<float>(std::max(1, framebufferHeight));
-    const float farPlane = farPlaneFor(std::max(lastRadius_, zoomReach_), camera.y);
+    const float farPlane = sharedFarPlane(std::max(lastRadius_, zoomReach_), camera.y);
     const Matrix4f viewProj = perspective(camera.fov, aspect, 0.05f, farPlane) * cameraView(camera);
     double offsetX = 0.0, offsetZ = 0.0;
     if (blockRegistry().state(block).has(kStateHasOffset)) {
@@ -1613,25 +1653,93 @@ void meshToStream(const Matrix4f& model, const MeshVertex* vertices, std::size_t
         out.push_back(point);
     }
 }
+
+// The same stream for a model drawn with a block-entity sheet: its UVs are the native picture's 0..1
+// coordinates and its picture is a plain 2D texture, not a layer of the block atlas. MeshVertex keeps no
+// normal, so each quad's normal is taken from its transformed corners.
+void sheetToStream(const Matrix4f& model, const MeshVertex* vertices, std::size_t count, float alpha, std::vector<IrisCloudVertex>& out) {
+    out.reserve(out.size() + count);
+    const float* m = model.m.data();
+    const auto place = [&](const MeshVertex& v) {
+        const float x = static_cast<float>(v.x) * (1.0f / kMeshScale), y = static_cast<float>(v.y) * (1.0f / kMeshScale), z = static_cast<float>(v.z) * (1.0f / kMeshScale);
+        return std::array<float, 3>{m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]};
+    };
+    for (std::size_t base = 0; base < count; base += 4) {
+        const std::size_t n = std::min<std::size_t>(4, count - base);
+        std::array<std::array<float, 3>, 4> pos{};
+        for (std::size_t i = 0; i < n; ++i) pos[i] = place(vertices[base + i]);
+        std::array<float, 3> normal{0.0f, 1.0f, 0.0f};
+        if (n >= 3) {
+            const auto crossOf = [&](const std::array<float, 3>& b, const std::array<float, 3>& c) {
+                const float ax = b[0] - pos[0][0], ay = b[1] - pos[0][1], az = b[2] - pos[0][2];
+                const float bx = c[0] - pos[0][0], by = c[1] - pos[0][1], bz = c[2] - pos[0][2];
+                return std::array<float, 3>{ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx};
+            };
+            std::array<float, 3> c = crossOf(pos[1], pos[2]);
+            float len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+            if (len < 1e-12f) {
+                c = crossOf(pos[1], pos[3]);
+                len = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+            }
+            if (len > 1e-12f) normal = {c[0] / len, c[1] / len, c[2] / len};
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const MeshVertex& v = vertices[base + i];
+            IrisCloudVertex point{};
+            point.position[0] = pos[i][0];
+            point.position[1] = pos[i][1];
+            point.position[2] = pos[i][2];
+            point.uv[0] = static_cast<float>(v.u) * (1.0f / kMeshScale);
+            point.uv[1] = static_cast<float>(v.v) * (1.0f / kMeshScale);
+            for (int k = 0; k < 3; ++k) point.normal[k] = normal[static_cast<std::size_t>(k)];
+            const float shade = static_cast<float>(v.shade) * (1.0f / 255.0f);
+            point.color[0] = static_cast<float>(v.r) * (1.0f / 255.0f) * shade;
+            point.color[1] = static_cast<float>(v.g) * (1.0f / 255.0f) * shade;
+            point.color[2] = static_cast<float>(v.b) * (1.0f / 255.0f) * shade;
+            point.color[3] = alpha;
+            point.light[0] = static_cast<float>(v.block & 15) * (1.0f / 15.0f);
+            point.light[1] = static_cast<float>(v.sky & 15) * (1.0f / 15.0f);
+            out.push_back(point);
+        }
+    }
+}
 }  // namespace
 
 void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
-                             const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog) {
+                             const std::array<float, 3>& fogColor, const std::array<float, 2>& fogRange, const std::array<float, 2>& envFog, const TextureArray2D* texture,
+                             const EntitySheet* sheet) {
     const std::size_t quads = std::min(vertices.size() / 4, kMaxQuadsPerSection);
     if (quads == 0) return;
     // A pack that draws this kind of geometry itself is handed the model in its own vertex stream:
     // camera-relative, with the atlas coordinates, the tint and the light of the vertices.
     if (packKind != IrisObject::Basic && iris_ != nullptr && iris_->objectActive(packKind)) {
         std::vector<IrisCloudVertex> stream;
-        meshToStream(model, vertices.data(), quads * 4, 1.0f, stream, iris_);
+        if (sheet != nullptr) sheetToStream(model, vertices.data(), quads * 4, 1.0f, stream);
+        else meshToStream(model, vertices.data(), quads * 4, 1.0f, stream, iris_);
         std::vector<IrisCloudVertex> triangles;
         triangles.reserve(quads * 6);
         for (std::size_t q = 0; q < quads; ++q) {
             for (const std::size_t corner : {0u, 1u, 2u, 0u, 2u, 3u}) triangles.push_back(stream[q * 4 + corner]);
         }
         // (the block atlas is what the pack's `texture` is for these: the model's own layer and uv are
-        // already turned into atlas coordinates in meshToStream)
-        if (iris_->drawObjects(packKind, 0, triangles.data(), triangles.size())) return;
+        // already turned into atlas coordinates in meshToStream; an entity sheet brings its own 2D picture)
+        const gl::GLuint picture = sheet != nullptr ? sheet->image.id() : 0;
+        if (iris_->drawObjects(packKind, picture, triangles.data(), triangles.size())) return;
+    }
+    // The world's array sampler has one square layer per picture; an entity sheet's native picture is padded at the
+    // top-left of its layer, so its UVs are shrunk to the part that holds the picture.
+    std::vector<MeshVertex> scaled;
+    const std::vector<MeshVertex>* source = &vertices;
+    if (sheet != nullptr) {
+        scaled.assign(vertices.begin(), vertices.begin() + static_cast<std::ptrdiff_t>(quads * 4));
+        const float us = static_cast<float>(sheet->width) / static_cast<float>(sheet->array.size());
+        const float vs = static_cast<float>(sheet->height) / static_cast<float>(sheet->array.size());
+        for (MeshVertex& v : scaled) {
+            v.u = static_cast<std::int16_t>(std::lround(static_cast<float>(v.u) * us));
+            v.v = static_cast<std::int16_t>(std::lround(static_cast<float>(v.v) * vs));
+            v.layer = 0;
+        }
+        source = &scaled;
     }
     if (heldVao_ == 0) {
         gl::GenVertexArrays(1, &heldVao_);
@@ -1646,7 +1754,7 @@ void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObj
     }
     models_.uploadPending();
     world_.use();
-    gl::UniformMatrix4fv(uni_.viewProj, 1, 0, mvp.m.data());
+gl::UniformMatrix4fv(uni_.viewProj, 1, 0, mvp.m.data());
     gl::Uniform3f(uni_.offset, 0.0f, 0.0f, 0.0f);
     gl::Uniform3f(uni_.fogColor, fogColor[0], fogColor[1], fogColor[2]);
     gl::Uniform2f(uni_.fogRange, fogRange[0], fogRange[1] > fogRange[0] ? 1.0f / (fogRange[1] - fogRange[0]) : 0.0f);
@@ -1654,17 +1762,22 @@ void WorldRenderer::drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObj
     gl::Uniform1f(uni_.gamma, brightness_);
     gl::Uniform1f(uni_.alphaCut, 0.1f);
     gl::Uniform1f(uni_.fade, 1.0f);
-    models_.bindTextures(0);
+    if (sheet != nullptr) sheet->array.bind(0);
+    else if (texture) texture->bind(0);
+    else models_.bindTextures(0);
     gl::Uniform1i(uni_.tex, 0);
     gl::Uniform1i(uni_.heldLight, 1);      // (the sampler must not share unit 0 with the block textures, used or not)
     gl::Uniform1f(uni_.heldOn, 0.0f);      // the held item is lit by its own vertices, not by the volume (its positions are model space)
+
     if (lightmapStale()) updateLightmap();
     gl::ActiveTexture(gl::TEXTURE0 + 2);
     gl::BindTexture(gl::TEXTURE_2D, lightmapTex_);
     gl::ActiveTexture(gl::TEXTURE0);
-    gl::Uniform1i(uni_.lightmap, 2);
+gl::Uniform1i(uni_.lightmap, 2);
     gl::Uniform1f(uni_.instanced, 0.0f);
-    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(quads * 4 * sizeof(MeshVertex)), vertices.data(), gl::STREAM_DRAW);
+    // The array sampler clamps the pack's atlas index to layer zero for a single-layer entity sheet.
+
+    gl::BufferData(gl::ARRAY_BUFFER, static_cast<gl::GLsizeiptr>(quads * 4 * sizeof(MeshVertex)), source->data(), gl::STREAM_DRAW);
     gl::DrawElements(gl::TRIANGLES, static_cast<gl::GLsizei>(quads * 6), gl::UNSIGNED_INT, nullptr);
     gl::BindVertexArray(0);
 }

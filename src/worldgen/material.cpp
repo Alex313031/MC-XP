@@ -287,4 +287,67 @@ void MaterialSystem::buildSurface(Workspace& ws, const SurfaceTarget& t) const {
     }
 }
 
+Block MaterialSystem::topBlock(Workspace& ws, int x, int y, int z, BiomeId biome, int waterLevel, int gradX, int gradZ) const {
+    const Impl& m = *impl_;
+    if (!ws.impl_ || ws.impl_->systemId != m.id) {
+        ws.impl_ = std::make_shared<Workspace::Impl>();
+        ws.impl_->systemId = m.id;
+        ws.impl_->volumes.resize(m.volumeSlots.size());
+        for (std::size_t i = 0; i < m.volumeSlots.size(); ++i) {  // (no ore vein is looked for up here: all zero)
+            ws.impl_->volumes[i].assign(static_cast<std::size_t>(std::max(0, m.volumeSlots[i].size)) * 256u, 0.0f);
+        }
+        ws.impl_->condStamp.assign(m.conds.size(), 0);
+        ws.impl_->condValue.assign(m.conds.size(), 0.0);
+        ws.impl_->condPossible.assign(m.conds.size(), 1);
+    }
+    Workspace::Impl& w = *ws.impl_;
+    std::fill(w.condStamp.begin(), w.condStamp.end(), 0u);
+
+    struct OneBiome final : BiomeLookup {
+        BiomeId id = 0;
+        BiomeId biomeAt(int, int, int) override { return id; }
+        [[nodiscard]] bool mayContain(const std::array<std::uint64_t, 4>& set) const override { return ((set[id >> 6] >> (id & 63)) & 1u) != 0; }
+    } lookup;
+    lookup.id = biome;
+    for (std::size_t i = 0; i < m.conds.size(); ++i) {
+        if (m.conds[i].kind == CondKind::Biome) w.condPossible[i] = lookup.mayContain(m.conds[i].biomes) ? 1 : 0;
+    }
+    SurfaceTarget target;
+    target.chunkX = x >> 4;
+    target.chunkZ = z >> 4;
+    target.biomes = &lookup;
+
+    Impl::Ctx c;
+    c.m = &m;
+    c.ws = &w;
+    c.t = &target;
+    c.lx = x & 15;
+    c.lz = z & 15;
+    c.x = x;
+    c.y = y;
+    c.z = z;
+    c.gradX = gradX;
+    c.gradZ = gradZ;
+    c.surfaceDepth = surfaceDepth(x, z);
+    c.minSurface = y - 8;
+    c.above = 1;
+    c.below = 64;
+    c.waterHeight = waterLevel > y + 1 ? waterLevel : std::numeric_limits<int>::min();
+    c.columnStamp = 1;
+    c.blockStamp = 1;
+    const Block r = m.run(c);
+    return r != kNone ? r : m.defaultBlock;
+}
+
+std::vector<Block> MaterialSystem::ruleBlocks() const {
+    std::vector<Block> out{impl_->defaultBlock};
+    for (const RuleNode& rule : impl_->rules) {
+        if (rule.kind == RuleKind::BlockResult) out.push_back(rule.block);
+        if (rule.kind == RuleKind::Bandlands) out.insert(out.end(), impl_->bands.begin(), impl_->bands.end());
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 }  // namespace falcon::worldgen

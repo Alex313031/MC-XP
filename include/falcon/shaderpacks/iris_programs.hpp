@@ -47,7 +47,13 @@ struct IrisProgram {
 struct IrisTexture {
     std::string stage;    // "", "gbuffers", "deferred", "composite", "shadow", ...
     std::string sampler;  // "noise", "gaux4", "colortex3", ...
-    Image image;
+    Image image;          // a PNG, decoded
+    // Or one of these. A picture of the game's own ("minecraft:textures/..."; "dynamic/lightmap_1" is the light map):
+    std::string resource;
+    // ... or raw numbers ("file.bin TEXTURE_3D R8 64 64 64 RED UNSIGNED_BYTE"), which an "image." line also makes (all zero: nothing writes it).
+    std::vector<unsigned char> raw;
+    std::string internalFormat, pixelFormat, pixelType;
+    int width = 0, height = 0, depth = 0;  // depth 0: a flat picture
 };
 
 // The lines of shaders.properties this renderer acts on: which programs run, which outputs blend,
@@ -99,7 +105,7 @@ struct IrisProperties {
 // fixed-function names old packs write (gl_Vertex, ftransform, texture2D, ...), then the pack.
 // `sprite` selects the standard Iris vertex stream (at_pos/at_uv/at_color/at_normal/at_light)
 // instead of the game's packed chunk stream: the clouds, weather and every non-chunk gbuffer.
-[[nodiscard]] std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite = false);
+[[nodiscard]] std::string irisProgramSource(const IrisProgram& program, bool vertex, bool sprite = false, bool lod = false);
 
 // The vertex shader Iris gives a full-screen program: the quad covering the screen, with the
 // texture coordinates and flat values (`upVec`, `sunVec`, ...) the pack's fragment shader reads.

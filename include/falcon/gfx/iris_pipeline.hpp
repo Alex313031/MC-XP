@@ -6,12 +6,36 @@
 #include "falcon/shaderpacks/iris_uniforms.hpp"
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace falcon {
+
+// Transparent hashing for uniform names: a lookup by const char* or string_view never builds a
+// temporary std::string (the per-pass uniform lookup runs a hundred times a pass, every frame).
+struct IrisStringHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view text) const noexcept { return std::hash<std::string_view>{}(text); }
+};
+struct IrisStringEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+};
+
+// One uniform of a pass's program: where it is, and the last value written there. A pass drawn many
+// times in one frame (every mob, every LOD tile, every entity layer) sends each uniform once and
+// then only what has changed.
+struct IrisUniformValue {
+    gl::GLint location = -1;
+    unsigned char kind = 0;  // 0: never written (a freshly linked program owns 0 in every uniform)
+    float last[16] = {};
+};
 
 // What a frame gives the shaders of an Iris/OptiFine pack.
 struct IrisFrame {
@@ -20,12 +44,15 @@ struct IrisFrame {
     std::array<float, 3> camera{};
     std::array<float, 3> fogColor{};
     std::array<float, 3> skyColor{};
+    float viewWidth = 0.0f;    // (filled in by the pipeline, for the values packs work out from them)
+    float viewHeight = 0.0f;
     float time = 0.0f;         // seconds the world has been open
     float frameTime = 0.02f;   // seconds the last frame took
     float sunAngle = 0.0f;     // radians: 0 at sunrise, pi/2 at noon
     float shadowAngle = 0.0f;
     float rainStrength = 0.0f;
     float wetness = 0.0f;
+    float centerDistance = 1.0e9f;  // blocks to what is in the middle of the screen (for depth of field)
     float nearPlane = 0.05f;
     float farPlane = 512.0f;
     int frameCounter = 0;
@@ -34,7 +61,55 @@ struct IrisFrame {
     int eyeSkyLight = 15;
     int eyeBlockLight = 0;
     bool eyeInWater = false;
+    // The player, as Iris tells the packs: health, hunger, air and armour are fractions of their most, -1 where the game mode has no bars.
+    float health = -1.0f, maxHealth = 20.0f;
+    float hunger = -1.0f, air = -1.0f, armor = -1.0f;
+    bool sneaking = false;
+    bool sprinting = false;
+    bool onGround = true;
+    bool hideGui = false;
+    bool firstPerson = true;
 };
+
+// What Iris publishes about the player and the level that a pack reads by name (in its programs and in the expressions of shaders.properties).
+// One that is left out reads as 0, which some packs take for "about to die" or "under bedrock", so each one whose rest value is not 0 is here.
+struct IrisStateValue {
+    const char* name;
+    int size;      // 1 or 3 numbers
+    bool integer;  // an int or a bool in the program
+    float value[3];
+};
+inline std::vector<IrisStateValue> irisStateValues(const IrisFrame& f, const std::array<float, 3>& previousCamera) {
+    const auto number = [](const char* name, float v) { return IrisStateValue{name, 1, false, {v, 0.0f, 0.0f}}; };
+    const auto whole = [](const char* name, int v) { return IrisStateValue{name, 1, true, {static_cast<float>(v), 0.0f, 0.0f}}; };
+    const auto three = [](const char* name, float x, float y, float z) { return IrisStateValue{name, 3, false, {x, y, z}}; };
+    const auto fract = [](float v) { return v - std::floor(v); };
+    const float* m = f.view.m.data();  // (the view matrix's third row is the way back from the eye)
+    return {number("currentPlayerHealth", f.health),
+            number("maxPlayerHealth", f.maxHealth),
+            number("currentPlayerHunger", f.hunger),
+            number("maxPlayerHunger", 20.0f),
+            number("currentPlayerAir", f.air),
+            number("maxPlayerAir", 300.0f),
+            number("currentPlayerArmor", f.armor),
+            number("maxPlayerArmor", 50.0f),
+            whole("is_sneaking", f.sneaking ? 1 : 0),
+            whole("is_sprinting", f.sprinting ? 1 : 0),
+            whole("is_on_ground", f.onGround ? 1 : 0),
+            whole("hideGUI", f.hideGui ? 1 : 0),
+            whole("isRightHanded", 1),
+            whole("firstPersonCamera", f.firstPerson ? 1 : 0),
+            whole("hasSkylight", 1),
+            whole("bedrockLevel", -64),
+            whole("heightLimit", 384),
+            whole("logicalHeightLimit", 384),
+            number("cloudHeight", 192.33f),
+            number("eyeAltitude", f.camera[1]),
+            three("eyePosition", f.camera[0], f.camera[1], f.camera[2]),
+            three("cameraPositionFract", fract(f.camera[0]), fract(f.camera[1]), fract(f.camera[2])),
+            three("previousCameraPositionFract", fract(previousCamera[0]), fract(previousCamera[1]), fract(previousCamera[2])),
+            three("playerLookVector", -m[2], -m[6], -m[10])};
+}
 
 // One quad vertex of a pack's non-chunk geometry (the clouds, the weather, the entities, the hand):
 // camera-relative, with the pack's standard attribute stream. (The hand is drawn with the hand's own
@@ -172,6 +247,11 @@ public:
     // Binds the program the chunks are drawn with next (gbuffers_terrain, or gbuffers_water for the
     // translucent layer; the shadow program in the shadow pass).
     bool useTerrain(bool translucent);
+    // The far terrain through the pack's own terrain and water programs (LodRenderer::render hands each tile over). useLod: the ground (with a
+    // floor under the sea) or the sea; holeX/holeZ/holeRadius2: the circle of chunks to leave out, as LodRenderer::render takes it.
+    [[nodiscard]] bool lodActive() const { return terrain_.program != 0 && lodTerrain_.program != 0; }
+    bool useLod(bool water, float floorLayer, float holeX, float holeZ, float holeRadius2);
+    void setLodTile(float x, float y, float z, float cell);
     bool useShadow(bool translucent);
     // Where the section being drawn is, relative to the camera (the pack's chunkOffset).
     void setChunkOffset(float x, float y, float z);
@@ -206,7 +286,18 @@ private:
         bool srgb = false;          // the program's //sRGB (its outputs are sRGB-encoded)
         int entityId = -1;          // what gbuffers_entities' `entityId` is for this run
         int stage = 0;              // the renderStage this pass is drawn with (MC_RENDER_STAGE_*)
-        std::map<std::string, gl::GLint> uniforms;  // every uniform location, looked up once
+        // (flat hash: looked up for every uniform of every pass, every frame, without an allocation)
+        std::unordered_map<std::string, IrisUniformValue, IrisStringHash, IrisStringEqual> uniforms;
+        unsigned mipmaps = 0;       // colortexNMipmapEnabled: the buffers this pass reads smaller levels of
+        std::set<std::string> compared;  // the shadow maps it declares as sampler2DShadow
+        // (Frequently written uniforms, kept by location so the per-section draw loop does not hash)
+        gl::GLint chunkOffsetLocation = -1;
+        gl::GLint lodCellLocation = -1;
+        gl::GLint lodPassLocation = -1;
+        gl::GLint lodFloorLocation = -1;
+        gl::GLint lodWaterIdLocation = -1;
+        gl::GLint lodHoleLocation = -1;
+        unsigned attachedGeneration = 0;  // when fbo's attachments last matched the colortex textures
         Timing timing;              // (FALCON_IRIS_PROFILE)
     };
 
@@ -229,13 +320,24 @@ private:
     void release();
     void ensureTargets(int width, int height);
     void ensureFbo(Pass& pass);
+    void setCompare(const Pass& pass, const char* name) const;
     void ensureAlt(Target& target);
     void clearColortex(const std::array<bool, 16>& mask);
     void runFullscreenPass(Pass& pass, const IrisFrame& frame, bool toScreen);
+    void printPassStats(const Pass& pass, bool toScreen, int width, int height);
+    void printSceneStats(const char* when);
+    int statsFrame_ = 0;
+    int statsStep_ = 10;
+    unsigned int statsFbo_ = 0;
     void runSetupPasses();
     void runBeginPasses();
-    bool buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite = false);
-    void bindTextures(const Pass& pass);
+    bool buildPass(const IrisProgram& program, Pass& pass, std::string& error, bool fullscreen, bool sprite = false, bool lod = false);
+    void bindTextures(Pass& pass);
+    // The samplers a pack named itself (customTexture.<name>, image.<name>), from texture unit `unit` on.
+    void bindNamedTextures(Pass& pass, int unit);
+    // The target a texture of the pack's was made for (a few are 3D).
+    [[nodiscard]] gl::GLenum targetOf(gl::GLuint texture) const { return volumes_.contains(texture) ? gl::TEXTURE_3D : gl::TEXTURE_2D; }
+    std::set<gl::GLuint> volumes_;
     void setUniforms(Pass& pass, const IrisFrame& frame, bool shadow = false);
     void setChunkOffsetOf(const Pass& pass);
     void ensureAtlas(const BlockAtlasLayers& atlas);
@@ -247,7 +349,7 @@ private:
     void setSrgb(bool on) const;
     void drawFullscreen();
     void presentColortex0(int width, int height);
-    [[nodiscard]] gl::GLint uniform(const Pass& pass, const std::string& name) const;
+    [[nodiscard]] gl::GLint uniform(const Pass& pass, std::string_view name) const;
     [[nodiscard]] gl::GLuint textureOf(const std::string& sampler) const;
     [[nodiscard]] gl::GLuint customTextureOf(const std::string& passName, const std::string& sampler) const;
     // (FALCON_IRIS_PROFILE: a GPU query around a pass; a query still in flight is not started again)
@@ -260,6 +362,7 @@ private:
         std::string stage;
         std::string sampler;
         gl::GLuint texture = 0;
+        int game = 0;  // or a picture of the game's: 1 the light map, 2 the block atlas
     };
 
     // The per-object programs, in the order of IrisObject.
@@ -268,6 +371,7 @@ private:
 
     std::vector<Pass> passes_;
     std::vector<CustomTexture> customTextures_;
+    unsigned written_ = 0;  // colortex buffers a screen pass has drawn into this frame: they are no longer a pack picture
     std::array<Pass, kObjectCount> objects_{};
     IrisProperties properties_;
     // The hand's own view: modelView and projection for a gbuffers_hand program (see setObjectView).
@@ -288,6 +392,7 @@ private:
     // old picture and must be cleared before the new frame. A buffer only a disabled program writes
     // is cleared too, so a pass that samples it reads black rather than whatever the driver left.
     std::array<bool, 16> colortexWritten_{};
+    unsigned colortexGeneration_ = 1;  // bumped whenever a ping-pong swap moves a colortex texture
     std::map<std::string, Target> targets_;  // depthtex*, shadowtex*, shadowcolor*, noisetex
     std::array<Target, 2> shadowColorFormat_{};  // the formats shadowcolor0/1 were declared with
     gl::GLuint sceneFbo_ = 0;
@@ -309,10 +414,15 @@ private:
     Pass skytextured_;   // gbuffers_skytextured: the sun and the moon as two quads
     Pass terrain_;       // gbuffers_terrain: the solid and cutout blocks
     Pass water_;         // gbuffers_water: the translucent blocks
+    Pass lodTerrain_;    // the same two programs over the far terrain's vertices
+    Pass lodWater_;
+    gl::GLuint lodAtlas_ = 0;  // one texel a layer: the picture's average colour
     Pass clouds_;        // gbuffers_clouds: the clouds the game's own cloud quads are drawn through
     Pass shadow_;        // shadow: the shadow map
     Pass shadowWater_;   // shadow_water, when the pack has one
     IrisFrame frame_;
+    // irisStateValues(frame_, previousCamera_): the same for every pass of a frame, made once.
+    std::vector<IrisStateValue> stateValues_;
     // The frame before this one: gbufferPreviousModelView/Projection and previousCameraPosition,
     // which a pack's temporal effects (TAA, motion blur) and its clouds' drift are built on.
     Matrix4f previousView_ = Matrix4f::identity();
@@ -324,7 +434,8 @@ private:
     Matrix4f shadowViewInverse_ = Matrix4f::identity();
     Matrix4f shadowProjectionInverse_ = Matrix4f::identity();
     std::vector<IrisComputedValue> computed_;
-    std::vector<double> computedNow_;
+    std::vector<std::array<double, 4>> computedNow_;
+    float centerDepth_ = -1.0f;  // centerDepthSmooth, eased from frame to frame
     Matrix4f shadowView_ = Matrix4f::identity();
     Matrix4f shadowProjection_ = Matrix4f::identity();
     gl::GLuint shadowFbo_ = 0;

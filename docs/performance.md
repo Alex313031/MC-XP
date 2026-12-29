@@ -96,8 +96,12 @@ for the generator alone, on one thread or many, with no window.
 The frame thread does about 2 ms of work a frame on both; the Vulkan layer costs about 0.3 ms a frame more than the OpenGL driver. Pipelines are not the cost (six were made in
 a world run, 0.14 to 0.7 ms each: the driver keeps its own cache). What was: the upload arena gave back every chunk bigger than a normal one after each frame, so when meshes
 streamed in each big upload was a `vkAllocateMemory` and a map a few frames later, again and again; p99 CPU per frame was 16 to 39 ms against OpenGL's 4 to 6. Chunks are
-now kept until they have been unused for about ten seconds: p99 5.2 ms. A thread for submitting and presenting was not added: with 2 ms of CPU against 4 ms of GPU per frame there
-is little to overlap, and presenting cannot be measured with a window that is never shown.
+now kept until they have been unused for about ten seconds: p99 5.2 ms. Presenting has a thread of its own since 2026-12-28 (acquire, copy, submit, present: about 0.45 ms a frame on the
+frame thread before; `FALCON_VK_NO_PRESENT_THREAD=1` puts it back there), and only the copy onto the window waits for the window's image, not the whole frame.
+Render distance 24 with LODs at 1920 x 1080 on the RX 580: 7.3 to 8.0 ms a frame threaded, 8.2 without, OpenGL 7.3; p99 19 to 23 ms against 26 (noisy: the card changes its clocks).
+To measure this, `FALCON_PRESENT_HIDDEN=1` makes a hidden window present as a shown one does (without it a hidden Vulkan run shows nothing at all), with
+`FALCON_NO_PACING=1` and `FALCON_FRAME_AHEAD=2` for both APIs. A shown window was not measured.
+
 ## The LODs: making the distant world
 
 `--lod-bench <chunks>` times making every tile the quadtree wants for a radius, with no frame, no queue and no GPU (the columns read are the noise and the biome,
@@ -207,3 +211,39 @@ Profiled with `FALCON_SAMPLE=<file>` on the hidden `--bench 8` flight at render 
 Benchmark (same 8 s flight, VSync off, hidden window): CPU per frame p50 3.2 ms before these changes, 1.4-1.5 ms after; the run made
 4,500 frames instead of 2,100. The `FALCON_SAMPLE` sampler itself slows the measured run (it suspends threads every quarter millisecond),
 so compare unprofiled runs.
+
+## Slow PCs (2026-12-21)
+
+* **Worker priority on Linux.** `lowerCurrentThreadPriority` did nothing outside Windows; the chunk and LOD workers now run at a niceness of 5. Measured with a
+  synthetic load (not the game): a thread needing 6 ms of CPU every 16.7 ms beside busy workers, on 1 CPU (1 worker) and 2 CPUs (3 workers), took 11.9 ms at the
+  median and 15.4 ms at the 95th percentile with equal priority, 7.8 ms and 11.3-11.4 ms with the niceness.
+* **First start.** With 4 hardware threads or fewer, or under 7 GiB of RAM, and no saved render distance, the game starts with the Fast preset (no LODs, render
+  distance 8). Saved settings are never changed. Not measured in the game.
+
+## Merging faces whose light changes one way (2026-12-21)
+
+A cube face whose four corners are not alike used to be drawn alone. When its light changes across one direction only (the occlusion along the foot of a wall), it
+now merges along the other, and the shade and light at every cell corner are the same as before. Opaque quads over 40 synthetic sections of each kind (not game
+terrain): rolling hills 14 227 to 13 089 (-8 %), walls and overhangs 6 760 to 2 800 (-59 %), random noise 213 934 to 212 015 (-1 %). Blocks drawn as models
+(among them those with several random variants) do not take part.
+
+## Mesher CPU (2026-12-21)
+
+The greedy mask is no longer cleared before every slice (the merge leaves it empty), vertex rounding is inline, and the face loop walks the section by strides.
+`meshSection` over 24 synthetic sections (grass, dirt, stone, water, noisy sky light; not game terrain): 119.6 M to 100.0 M instructions (callgrind, -16 %), about
+430 to 355 us a section in alternated timed runs. The meshes are byte for byte the same. This is worker-thread time: chunks appear sooner, the frame itself is
+not shorter.
+
+## Visible section order (2026-12-23)
+
+With occlusion culling on, the visible sections are sorted nearest first every frame. From 2048 sections up (a render distance of about 20 or more) this is now a
+radix sort on the distance (`util/distance_sort.hpp`). In a synthetic timing of the sort alone, 5532 sections (render distance 32) took 150-250 µs with `std::sort` and
+40-50 µs with the radix sort; at 8 and 16 the sort is 3-15 µs and is left as it was. Not measured in the game.
+
+## Mesh copy, plant distance and autosave (2026-12-23)
+
+* The renderer no longer keeps a copy of every section's mesh in memory. It was used to put the quads that face the camera first; now a section gives one draw
+  command for each run of them (1 to 3 where it gave one, with small hidden gaps drawn through). The memory saved is about the F3 "meshes" figure. Not measured in the game.
+* **Limit Plant Distance** / **Plant Distance** (Video Settings, off by default): grass, ferns, flowers and ground foliage sit at the end of each section's cutout
+  quads and are left out beyond that many chunks, with no remeshing. Not measured in the game.
+* The five-minute autosave copies what it needs on the frame thread and writes the files on a thread of its own. Leaving the world and `/save-all` still write at once.

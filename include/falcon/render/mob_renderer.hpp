@@ -38,20 +38,28 @@ struct MobPose {
     int blockLight = 0;                           // gbuffers_entities program reads as the light map
     float hurt = 0.0f;   // 0..1: how red the mob is from a blow (it fades in half a second)
     float death = 0.0f;  // ticks since it died (0: alive): it falls over on its side
+    float flapTime = 0.0f;  // the Ender Dragon's wing beat (EnderDragon.flapTime, eased from oFlapTime)
     float swell = 0.0f;  // a creeper about to go off: how far its fuse has come, 0..1
     // An animal that has not grown up: its own model and picture (<model>_baby) and half the size (AgeableMob's 0.5).
     bool baby = false;
+    int variant = 0;  // which of the type's pictures (an axolotl's colour, a frog's climate)
+    float action = 0.0f;  // how far into the species' own pose it is (Mob::action)
     float scale = 1.0f;
     bool tamed = false;                 // a tamed wolf wears the game's tame picture
+    bool saddled = false;               // a horse, a donkey, a mule, a pig or a strider with a saddle on
+    bool ridden = false;                // with a rider: a saddled horse's reins show
+    std::string coat, markings;         // a horse's or a llama's own picture, and what is painted over it (under textures/entity/, no ".png"); "" for the usual
+    std::string bodyArmor;              // a horse armour's material (entity/equipment/horse_body/<material>), "" for none
     bool sheared = false;               // a shorn sheep has no fleece to draw
     std::uint32_t woolColor = 0xF9FFFE;  // the dye a sheep's fleece is tinted with (DyeColor's white until it is dyed)
+    std::uint32_t collarColor = 0xB02E26;  // a tamed wolf's or cat's collar (red until it is dyed)
     // A boat: how far each paddle has rowed (radians, AbstractBoat.getRowingTime), left then right; 0 for a paddle at rest.
     std::array<float, 2> paddleRowing{};
     // A boat that has just been hit rocks about its length by this many degrees (AbstractBoatRenderer's hurtTime shake).
     float boatShake = 0.0f;
     // What it wears, head, chest, legs, feet: the item's name ("iron_helmet"), "" for an empty slot. Drawn as the mob's own armour layers (the
     // game's "minecraft:<model>#helmet" ... in entity-models.json) in the body's pose, with the game's armour pictures
-    // (textures/entity/equipment/humanoid/iron). What it holds in its hand is **not** drawn: the mob renderer has no item-model path (docs/GAMEPLAY.md).
+    // (textures/entity/equipment/humanoid/iron). What it holds is mainHand, below.
     std::array<std::string, 4> armor;
     // What it holds in its main hand (the item's name, "" for nothing): a skeleton's bow, a zombie's sword, an armored stand's item. The renderer
     // reports where the main arm is (MobHands) and the caller draws the item there with HandRenderer::renderItemInHand.
@@ -101,6 +109,15 @@ public:
     // is drawn with: a glow item frame draws what it holds at full brightness (ItemFrameRenderer's 0xF000F0).
     void renderItemFrame(const Matrix4f& viewProj, const std::array<double, 3>& cam, bool glow, const std::array<double, 3>& position, float yaw, const Texture2D* icon, int rotation,
                          const std::array<float, 3>& light, const std::array<float, 3>* itemLight = nullptr);
+    // Food cooking on a campfire (CampfireRenderer): the item's picture lying flat, 0.375 square, in one of the four corners of the block at
+    // `cell`. `facing` is the campfire's own (0 south, 1 west, 2 north, 3 east) and `slot` which of its four places it is.
+    void renderCampfireItem(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<int, 3>& cell, int facing, int slot, const Texture2D& icon,
+                            const std::array<float, 3>& light);
+    // The wall of the world border (WorldBorderRenderer): the game's forcefield picture, added onto what is behind it. `corners` are
+    // x, y, z (relative to the camera), u, v, four to a tile; `colour` is already faded by the distance.
+    void renderBorderWall(const Matrix4f& viewProj, const std::vector<std::array<float, 5>>& corners, const std::array<float, 3>& colour);
+    // A lead's rope (LeashFeatureRenderer): a sagging brown strip from `from` to `to` in the world, every other length of it darker.
+    void renderLead(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::array<double, 3>& from, const std::array<double, 3>& to, const std::array<float, 3>& light);
     // A painting: the picture ("kebab": textures/painting/kebab.png) on a square of widthBlocks x heightBlocks, its middle at `position`, facing `yaw` (0 is south).
     void renderPainting(const Matrix4f& viewProj, const std::array<double, 3>& cam, const std::string& name, int widthBlocks, int heightBlocks, const std::array<double, 3>& position, float yaw,
                         const std::array<float, 3>& light);
@@ -128,21 +145,29 @@ private:
         bool ok = false;
         EntityPart model;
         std::optional<EntityPart> wool;  // a sheep's fleece, a second model on top
+        std::optional<EntityPart> outer;  // a slime's see-through shell
+        std::unique_ptr<Texture2D> outerTexture;  // its own picture, when it is not the body's (a breeze's wind)
         std::optional<EntityPart> small;  // an armor stand's small model
+        std::optional<EntityPart> saddle;  // the saddle's own model, over the body
+        std::unique_ptr<Texture2D> saddleTexture;
+        std::optional<EntityPart> bodyArmor;  // a horse's armour layer
+        bool bodyArmorTried = false;
         std::array<std::optional<EntityPart>, 4> armorLayers;  // head, chest, legs, feet: the model's own armour layers, read when first worn
         std::array<bool, 4> armorTried{};
-        std::unique_ptr<Texture2D> texture, woolTexture;
+        std::unique_ptr<Texture2D> texture, woolTexture, collarTexture;
         std::unique_ptr<Texture2D> tameTexture;  // a tamed wolf's own picture (its variant's tame asset)
         char kind = 's';
         float scale = 1.0f;
     };
     // The model and picture of a type, or of a baby of it ("<model>_baby", drawn at half the size).
-    Loaded& load(const std::string& type, bool baby);
+    Loaded& load(const std::string& type, bool baby, int variant);
     // One of the armour layers of a model (the game's "minecraft:<model>#helmet" ...), read the first time a mob of that type wears that piece.
     // Null when the game's model file has no such layer.
     const EntityPart* armorLayer(Loaded& loaded, const std::string& type, std::size_t piece, const std::string& armorItem);
     // The picture of an armour layer ("humanoid"/"humanoid_leggings") for a material ("iron"); null when the game has none.
     const Texture2D* armorTexture(const std::string& layer, const std::string& material);
+    // A picture under textures/entity/ by its path, read once; a foal's if it has one. Null when there is none.
+    const Texture2D* entityPicture(const std::string& path, bool baby);
 
     const ResourceManager* resources_ = nullptr;
     std::filesystem::path dataDir_;
@@ -162,6 +187,8 @@ private:
     std::map<std::string, std::unique_ptr<Texture2D>> paintingTextures_;  // by file name; null for one the game does not have
     std::array<std::unique_ptr<Texture2D>, 2> fireTextures_;              // the game's two fire pictures (block/fire_0 and block/fire_1): the flames of a burning mob
     bool fireTried_ = false;
+    std::unique_ptr<Texture2D> forcefieldTexture_;  // misc/forcefield, the world border's wall
+    bool forcefieldTried_ = false;
     std::unique_ptr<Texture2D> hookTexture_;  // a white pixel, for the bobber's and the line's faces (they are coloured by uTint, not by a picture)
     std::unique_ptr<Texture2D> orbTexture_;   // the game's textures/entity/experience/experience_orb.png: sixteen pictures of one orb
     bool orbTried_ = false;

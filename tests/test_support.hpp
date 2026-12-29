@@ -10,6 +10,15 @@
 #include <ws2tcpip.h>
 #undef near  // <windef.h> defines these two as empty macros; the helper below is called near()
 #undef far
+#undef small  // <rpcndr.h> defines small as char; local variables use that name
+#ifdef FAR  // keep Winsock's FD_* macros well-formed after removing the lowercase macros
+#undef FAR
+#define FAR
+#endif
+#ifdef NEAR
+#undef NEAR
+#define NEAR
+#endif
 #endif
 
 #include "falcon/assets/nbt.hpp"
@@ -233,6 +242,7 @@ void test_now_playing_toast();
 void test_zip_archive();
 void test_glsl_preprocessor();
 void test_shader_pack_layouts();
+void test_shader_pack_profiles();
 void test_iris_computed_values();
 void test_iris_program_flags();
 void test_iris_block_ids();
@@ -250,6 +260,7 @@ void test_languages();
 void test_graphics_api_setting();
 void test_gamemode_switcher_logic();
 void test_chunk_cache();
+void test_modest_pc();
 void test_game_options_round_trip();
 void test_select_world_layout();
 void test_level_summary();
@@ -282,6 +293,8 @@ void test_block_registry();
 void test_world_storage();
 void test_terrain();
 void test_mesher();
+void test_distance_sort();
+void test_facing_runs();
 void test_player_input_and_walking();
 void test_player_jump_and_fall();
 void test_player_flying();

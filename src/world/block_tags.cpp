@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/world/block_tags.hpp"
 
 #include <nlohmann/json.hpp>
@@ -15,9 +16,15 @@ std::string withoutNamespace(std::string name) {
     return name;
 }
 
+// data/minecraft/tags/block/<tag>.json, or the same under the tag's own namespace (a data pack's).
+std::filesystem::path tagFile(const std::filesystem::path& minecraftDir, const std::string& tag) {
+    if (tag.find(':') == std::string::npos) return minecraftDir / (tag + ".json");
+    return worldgen::dataFile(minecraftDir.parent_path().parent_path().parent_path(), "tags/block", tag);
+}
+
 void collect(const std::filesystem::path& dir, const BlockRegistry& registry, const std::string& tag, std::vector<std::uint8_t>& out, std::set<std::string>& seen) {
     if (!seen.insert(tag).second) return;
-    std::ifstream in(dir / (tag + ".json"));
+    std::ifstream in(tagFile(dir, tag));
     if (!in) return;
     const nlohmann::json doc = nlohmann::json::parse(in, nullptr, /*allow_exceptions=*/false);
     if (!doc.is_object() || !doc.contains("values") || !doc["values"].is_array()) return;
@@ -63,7 +70,7 @@ const std::vector<std::uint8_t>& BlockTags::directMembers(const std::string& tag
     auto it = directCache_.find(tag);
     if (it != directCache_.end()) return it->second;
     std::vector<std::uint8_t> out(registry_.blocks().size(), 0);
-    std::ifstream in(dir_ / (tag + ".json"));
+    std::ifstream in(tagFile(dir_, tag));
     if (in) {
         const nlohmann::json doc = nlohmann::json::parse(in, nullptr, /*allow_exceptions=*/false);
         if (doc.is_object() && doc.contains("values") && doc["values"].is_array()) {

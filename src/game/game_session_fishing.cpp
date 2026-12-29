@@ -109,6 +109,7 @@ void GameSession::reelInFishingRod(ItemStack& stack) {
         if (!stack.enchantments.empty()) {
             if (const EnchantmentRegistry* registry = enchantments()) luck += enchantmentEffectValue(stack, "fishing_luck_bonus", *registry);
         }
+        if (loot_) loot_->setEnchantments(enchantments());
         if (loot_) caught = loot_->roll("gameplay/fishing", rng_, luck, hook.openWater, stack);
         const double dx = player_.x - hook.x, dy = player_.y - hook.y, dz = player_.z - hook.z;
         const double lift = std::sqrt(std::sqrt(dx * dx + dy * dy + dz * dz)) * 0.08;  // (the game's arc towards the player)
@@ -128,8 +129,8 @@ void GameSession::reelInFishingRod(ItemStack& stack) {
     if (!creative() && wear > 0 && !stack.isEmpty() && stack.isDamageable()) {
         stack.damage += wear;
         if (stack.damage >= stack.maxDamage()) {  // worn out: it breaks, with its sound
+            breakItem(stack.type());  // worn out
             stack = ItemStack();
-            playWorldSound("entity.item.break", SoundSource::Players, 0.8f, 0.8f + 0.4f * randomFloat());
         }
     }
 }

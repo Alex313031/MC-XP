@@ -34,7 +34,8 @@ struct AppHooks {
     std::function<void(const std::string& json)> emit;  // an event for the UI. Called from worker threads: the window marshals it.
     std::function<void(bool running)> gameRunning;       // the game started / stopped (the window minimises itself meanwhile)
     std::function<void()> quit;                          // the UI asked to close
-    std::function<void()> minimize;                      // the UI asked to minimize
+    std::function<void()> minimize;
+    std::function<void()> maximize;                      // the UI asked to minimize
     std::function<void()> startDrag;                     // titlebar drag started
     // Microsoft's sign-in page in a window of the launcher: opens startUrl, and calls done(address, "") with the first address that begins with
     // redirectPrefix (the window is closed), or done("", "cancelled") when the player closes the window, or done("", reason) when it cannot be
@@ -50,7 +51,7 @@ struct AppHooks {
 //                                            signin: Microsoft account (its own page in a window of the launcher); home: signed in, ownership checked, Launch
 //
 // Messages (JSON {"id", "method", "params"}; the answer is {"id", "ok", "result" | "error"}):
-//   uiReady, getState, signIn, cancelSignIn, signOut, recheck, launch, cancelLaunch, retrySetup, openUrl{url}, openFolder{which}, setSetting{key,value}, quit
+//   uiReady, getState, signIn, cancelSignIn, signOut, recheck, launch, cancelLaunch, retrySetup, openUrl{url}, openFolder{which}, setSetting{key,value}, minimize, maximize, quit
 //   searchMods{query,loader,offset}, installMod{projectId,title,loader}: the Mods tab (Modrinth). They need the network, which the window's thread must not wait for, so handleMessage returns
 //   at once with an empty string and the answer ({"id", "ok", ...}, the same form) is sent through hooks.emit when it is there. state.mods holds the mods that are installed.
 class App {
@@ -68,6 +69,7 @@ public:
 
 private:
     void uiReady();
+    void readGameOptions();
     void beginBoot();
     // The folder the client is given as --data: this version's own when its tables are installed, else another complete
     // version's folder already in this launcher's game directory (the 26.4 assets with the 26.3 world data while 26.4's

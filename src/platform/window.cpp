@@ -13,7 +13,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <uxtheme.h>  // (MARGINS)
+#include <dwmapi.h>
 #include <timeapi.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -43,28 +44,6 @@ void onGlfwError(int code, const char* description) {
 #ifdef _WIN32
 // Borderless windows (--borderless): the window has no frame, so there is nothing to grab. The top edge answers Windows' "what is under the
 // mouse" with "the title bar", which lets the person move the window by it. Not while the window is fullscreen.
-// The window manager's functions (dwmapi.dll, Windows Vista and later) are looked up when they are first wanted, not linked: a program that imports from a DLL
-// the system does not have is not started at all, and Windows XP has no such DLL. There they do nothing and say so.
-using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-using DwmExtendFrameIntoClientAreaFn = HRESULT(WINAPI*)(HWND, const MARGINS*);
-
-HMODULE dwmLibrary() {
-    static const HMODULE library = LoadLibraryW(L"dwmapi.dll");
-    return library;
-}
-
-HRESULT dwmSetWindowAttribute(HWND hwnd, DWORD attribute, LPCVOID value, DWORD size) {
-    static const auto fn = dwmLibrary() != nullptr
-        ? reinterpret_cast<DwmSetWindowAttributeFn>(reinterpret_cast<void*>(GetProcAddress(dwmLibrary(), "DwmSetWindowAttribute"))) : nullptr;
-    return fn != nullptr ? fn(hwnd, attribute, value, size) : E_NOTIMPL;
-}
-
-HRESULT dwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS* margins) {
-    static const auto fn = dwmLibrary() != nullptr
-        ? reinterpret_cast<DwmExtendFrameIntoClientAreaFn>(reinterpret_cast<void*>(GetProcAddress(dwmLibrary(), "DwmExtendFrameIntoClientArea"))) : nullptr;
-    return fn != nullptr ? fn(hwnd, margins) : E_NOTIMPL;
-}
-
 WNDPROC g_originalProc = nullptr;
 bool g_dragStrip = false;
 
@@ -86,9 +65,9 @@ void makeBorderless(HWND hwnd) {
     g_originalProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&borderlessProc)));
     g_dragStrip = true;
     const MARGINS margins{1, 1, 1, 1};  // (keeps the window's shadow, which a frameless window would otherwise lose)
-    dwmExtendFrameIntoClientArea(hwnd, &margins);
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
     const DWORD rounded = 2;  // DWMWCP_ROUND: Windows 11 rounds the corners
-    dwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &rounded, sizeof(rounded));
+    DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &rounded, sizeof(rounded));
 }
 #endif
 
@@ -100,8 +79,8 @@ void useDarkTitleBar([[maybe_unused]] GLFWwindow* window) {
     // The attribute number is 20 from Windows 10 build 18985 on; builds 17763-18362 used 19 for the same thing.
     constexpr DWORD kImmersiveDarkMode = 20;
     constexpr DWORD kImmersiveDarkModeBefore20H1 = 19;
-    if (FAILED(dwmSetWindowAttribute(hwnd, kImmersiveDarkMode, &dark, sizeof(dark)))) {
-        dwmSetWindowAttribute(hwnd, kImmersiveDarkModeBefore20H1, &dark, sizeof(dark));
+    if (FAILED(DwmSetWindowAttribute(hwnd, kImmersiveDarkMode, &dark, sizeof(dark)))) {
+        DwmSetWindowAttribute(hwnd, kImmersiveDarkModeBefore20H1, &dark, sizeof(dark));
     }
 #endif
 }
@@ -149,7 +128,7 @@ Window::Window(int width, int height, const std::string& title, bool background,
         } else {
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             handle_ = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
-            if (handle_ != nullptr && gfxStart(api, handle_, !background, !background, reason)) {
+            if (handle_ != nullptr && gfxStart(api, handle_, !background || std::getenv("FALCON_PRESENT_HIDDEN") != nullptr, !background, reason)) {
                 api_ = api;
                 backendOwned_ = true;
             } else {
@@ -160,7 +139,9 @@ Window::Window(int width, int height, const std::string& title, bool background,
         }
     }
 
-    if (handle_ == nullptr) {
+    // (FALCON_NO_OPENGL: behaves as on a PC whose OpenGL does not work, to try the fallbacks)
+    const bool noOpenGl = std::getenv("FALCON_NO_OPENGL") != nullptr;
+    if (handle_ == nullptr && !noOpenGl) {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
         // OpenGL 4.5 first: its multi-draw-indirect lets the world be drawn in a few calls instead of thousands. Everything the game uses is
         // part of 3.3 core, so a graphics driver that cannot do 4.5 gets a 3.3 context and the game draws sections one by one (FALCON_GL33
@@ -191,9 +172,62 @@ Window::Window(int width, int height, const std::string& title, bool background,
             }
             if (!want31) break;
         }
+        // First launch asks for plain OpenGL: OpenGL 4.5 or 3.3 when the driver makes one, and OpenGL 3.1 (the same renderer in its older-shader mode)
+        // when it does not. Say so in the log when that fallback was needed.
+        if (api == GraphicsApi::OpenGL && api_ == GraphicsApi::OpenGL31 && apiNote_.empty()) {
+            apiNote_ = "opengl 3.3 could not be created: drawing with opengl31";
+        }
+    }
+    // The entry points are loaded here: a driver that makes a context but lacks functions counts as not working too.
+    std::string openGlFailure = "no OpenGL 3.1 or newer context could be made";
+    if (handle_ != nullptr && !backendOwned_) {
+        try {
+            glfwMakeContextCurrent(handle_);
+            gl::requestOpenGl31(api_ == GraphicsApi::OpenGL31);
+            gl::load();
+        } catch (const std::exception& e) {
+            openGlFailure = e.what();
+            glfwMakeContextCurrent(nullptr);
+            glfwDestroyWindow(handle_);
+            handle_ = nullptr;
+        }
+    }
+    // Neither the chosen API nor OpenGL works: Direct3D 9 (Windows), then the processor.
+    if (handle_ == nullptr) {
+        gl::requestOpenGl31(false);
+        std::string tried;
+        for (const GraphicsApi fallback : {GraphicsApi::Direct3D9, GraphicsApi::Software}) {
+            if (fallback == api && fallback != GraphicsApi::Software) continue;  // (already tried)
+            std::string reason;
+            if (!gfxBackendUsable(fallback, &reason)) continue;
+            glfwDefaultWindowHints();
+            if (startHidden || background) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            if (borderless_) glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+            if (background) glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            handle_ = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+#if defined(__linux__)
+            // The software renderer shows its picture through X11: on a Wayland desktop, start again on XWayland.
+            if (handle_ != nullptr && fallback == GraphicsApi::Software && glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) {
+                glfwDestroyWindow(handle_);
+                glfwTerminate();
+                glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+                handle_ = glfwInit() == GLFW_TRUE ? glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr) : nullptr;
+            }
+#endif
+            if (handle_ != nullptr && gfxStart(fallback, handle_, !background, !background, reason)) {
+                api_ = fallback;
+                backendOwned_ = true;
+                apiNote_ = "opengl cannot be used (" + openGlFailure + "): drawing with " + std::string(graphicsApiId(fallback));
+                break;
+            }
+            tried += " " + std::string(graphicsApiId(fallback)) + ": " + reason + ".";
+            if (handle_ != nullptr) glfwDestroyWindow(handle_);
+            handle_ = nullptr;
+        }
         if (handle_ == nullptr) {
             glfwTerminate();
-            throw std::runtime_error("failed to create a window with an OpenGL 3.1 or newer context");
+            throw std::runtime_error("no renderer could be started: " + openGlFailure + "." + tried);
         }
     }
     useDarkTitleBar(handle_);  // before the window is first shown, so the title bar never flashes light
@@ -201,10 +235,7 @@ Window::Window(int width, int height, const std::string& title, bool background,
     if (borderless_) makeBorderless(glfwGetWin32Window(handle_));
 #endif
     if (!backendOwned_) {
-        glfwMakeContextCurrent(handle_);
         glfwSwapInterval(background ? 0 : 1);
-        gl::requestOpenGl31(api_ == GraphicsApi::OpenGL31);
-        gl::load();
         refreshOpenGlCaps();  // (the backend rows: multi-draw, instancing and the timer, as this driver has them)
         gfxSetActiveApi(api_);
     }
@@ -362,6 +393,11 @@ void Window::setCursorCaptured(bool captured) {
     captured_ = captured;
     haveLastCursor_ = false;  // the next delta starts from here
     glfwSetInputMode(handle_, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+#ifdef _WIN32
+    // GLFW reports raw motion as supported on every Windows, but Windows 2000 has no Raw Input, and turning it on there would leave the mouse dead.
+    static const bool hasRawInput = GetProcAddress(GetModuleHandleW(L"user32.dll"), "RegisterRawInputDevices") != nullptr;
+    if (!hasRawInput) return;
+#endif
     if (glfwRawMouseMotionSupported() == GLFW_TRUE) glfwSetInputMode(handle_, GLFW_RAW_MOUSE_MOTION, captured ? GLFW_TRUE : GLFW_FALSE);
     // On Wayland, GLFW (3.4 to at least 3.5.1) runs a timer for animated cursors that puts the window's cursor image back every few ms
     // without looking at the cursor mode, and it starts that timer for any theme cursor with a frame delay, even a single frame. With a

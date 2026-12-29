@@ -41,40 +41,58 @@ void InventoryScreen::drawLabels(GuiGraphics& g, int, int) {
 
 void InventoryScreen::init() {
     ContainerScreen::init();
+    // InventoryMenu: the grid is slots 1-4, the player's own 36 are 9-44.
+    book_.bind(menu(), InventoryMenu::kCraftStart, InventoryMenu::kInvStart, InventoryMenu::kHotbarEnd, session().recipeBookState(), services_.font, services_.language);
     layout();
 }
 
 void InventoryScreen::layout() { leftPos_ = book_.screenLeft(width_, imageWidth_); }
 
 void InventoryScreen::drawBackground(GuiGraphics& g, int mouseX, int mouseY) {
-    book_.drawPage(g, session().itemIcons(), session().inventory(), services_.language, width_, height_, mouseX, mouseY, session().advancedTooltips());
+    book_.drawPage(g, session().itemIcons(), width_, height_, mouseX, mouseY, session().advancedTooltips());
     g.blit(g.textures().get("gui/container/inventory.png"), leftPos_, topPos_, 0.0f, 0.0f, imageWidth_, imageHeight_, 256, 256);
     session().drawPlayerPreview(g, leftPos_ + 26, topPos_ + 8, leftPos_ + 75, topPos_ + 78, 30.0f, static_cast<float>(mouseX), static_cast<float>(mouseY));  // InventoryScreen: box (26, 8)-(75, 78), scale 30
     book_.drawButton(g, bookButtonX(), bookButtonY(), mouseX, mouseY);
 }
 
+void InventoryScreen::drawOverSlots(GuiGraphics& g, int mouseX, int mouseY) {
+    book_.drawOverSlots(g, session().itemIcons(), leftPos_, topPos_, mouseX, mouseY, session().advancedTooltips());
+}
+
+bool InventoryScreen::hasClickedOutside(double x, double y) const {
+    return ContainerScreen::hasClickedOutside(x, y) && !book_.insidePage(width_, height_, x, y);
+}
+
 bool InventoryScreen::mouseClicked(double x, double y, int button) {
-    if (button == 0) {
-        if (insideBookButton(x, y)) {
-            book_.toggle(session().inventory());
-            layout();
-            return true;
-        }
-        if (book_.clickedPage(x, y, width_, height_, session().inventoryMenu().craftSlots(), [this] { session().inventoryMenu().slotsChanged(); }, session().inventory())) {
-            return true;
-        }
+    const bool covered = book_.visible() && book_.narrow(width_);
+    if (!covered && button == 0 && insideBookButton(x, y)) {
+        book_.toggle();
+        layout();
+        ignoreNextRelease();
+        return true;
+    }
+    if (book_.clicked(x, y, button, navigator_.isShiftDown())) {
+        ignoreNextRelease();
+        return true;
     }
     return ContainerScreen::mouseClicked(x, y, button);
 }
 
-bool InventoryScreen::mouseScrolled(double x, double y, double dy) {
-    if (book_.scrolledPage(x, y, dy, width_, height_)) return true;
-    return ContainerScreen::mouseScrolled(x, y, dy);
+bool InventoryScreen::keyPressed(int key, int mods) {
+    if (book_.keyPressed(key, mods, bound("key.chat", key))) {
+        layout();
+        return true;
+    }
+    return ContainerScreen::keyPressed(key, mods);
+}
+
+void InventoryScreen::charTyped(unsigned int codePoint) {
+    if (!book_.charTyped(codePoint)) ContainerScreen::charTyped(codePoint);
 }
 
 void InventoryScreen::slotClicked(const SlotView* view, int slotId, int button, ClickType type) {
     ContainerScreen::slotClicked(view, slotId, button, type);
-    book_.refresh(session().inventory());  // (what can be made changed with what moved)
+    book_.slotClicked(slotId);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

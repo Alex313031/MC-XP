@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
             char* token = std::getenv("FALCON_MC_TOKEN");
             options.accessToken = token != nullptr ? token : "";
 #ifdef _WIN32
-            _putenv("FALCON_MC_TOKEN=");  // (an empty value removes the variable; not _putenv_s, which the C library of Windows XP does not have)
+            _putenv("FALCON_MC_TOKEN=");  // (an empty value removes the variable. Not _putenv_s: the msvcrt.dll of Windows XP does not have it)
 #else
             if (token != nullptr) std::memset(token, 0, std::strlen(token));  // (/proc/<pid>/environ shows this very memory, which unsetenv alone leaves as it is)
             unsetenv("FALCON_MC_TOKEN");

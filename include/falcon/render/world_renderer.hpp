@@ -40,6 +40,7 @@ struct WorldSubmit;
 
 class ProtoWindow;  // world/proto_window.hpp: the chunk pipeline that finishes a chunk with its neighbours' decoration
 class Features;     // world/features.hpp: the placed features the window runs
+struct EntitySheet; // render/hand_renderer.hpp: a block-entity picture (native 2D and padded array)
 
 // Where the player's eyes are and what they look at.
 struct Camera {
@@ -119,7 +120,8 @@ class IrisPipeline;
 class WorldRenderer {
 public:
     // `overworld`: the game-exact generator (null: the simple built-in terrain, which Superflat always uses).
-    WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr);
+    WorldRenderer(BlockModels& models, std::int64_t seed, TerrainStyle style, unsigned workerThreads, std::shared_ptr<const worldgen::OverworldGenerator> overworld = nullptr,
+                  const std::filesystem::path& dataRoot = {});  // the world's data (with its data packs); empty: the game's own
     ~WorldRenderer();
     WorldRenderer(const WorldRenderer&) = delete;
     WorldRenderer& operator=(const WorldRenderer&) = delete;
@@ -129,6 +131,7 @@ public:
     struct DimensionWorld {
         std::shared_ptr<const worldgen::OverworldGenerator> generator;
         std::shared_ptr<const Decorator> decorator;  // (the Overworld's: what the LODs read the trees from)
+        const Structures* structures = nullptr;      // the dimension's buildings, for the LOD structure overlay
         std::function<void(Chunk&, int, int, const worldgen::ChunkExtras&)> decorate;  // what finishes a chunk after its terrain (null: the decorator's)
         // The window's decoration for this dimension (world/proto_window.hpp): its feature table, and the buildings that go
         // on a finished chunk (null: the chunks are decorated the old one-chunk way by `decorate`, or by the decorator).
@@ -136,11 +139,16 @@ public:
         std::function<void(Chunk&, int, int)> build;
         std::shared_ptr<WorldEdits> edits;
         bool skylight = true;
-        bool lods = false;  // levels of detail beyond the chunks (only the Overworld has them)
+        bool lods = false;  // levels of detail beyond the chunks (every generated dimension, not a server's world)
+        int dimension = 0;  // 0 Overworld, 1 Nether, 2 End: the LODs' own store and style
     };
     void enterDimension(DimensionWorld world);
     [[nodiscard]] Level& level() { return level_; }
     [[nodiscard]] const Level& level() const { return level_; }
+    // A number that is new every time a chunk is loaded at this place (0 while no chunk is loaded there), and the stamp of the
+    // edits made to it. Block-entity renderers cache what they found in a chunk and rescan it when either changes.
+    [[nodiscard]] std::uint64_t chunkIdentity(ChunkPos pos) const;
+    [[nodiscard]] std::uint32_t chunkEditStamp(ChunkPos pos) const;
     [[nodiscard]] const TerrainGenerator& generator() const { return generator_; }
     // Where a new player stands, and the height of the ground in a column, from whichever generator makes the chunks.
     [[nodiscard]] TerrainGenerator::Spawn findSpawn() const;
@@ -176,6 +184,12 @@ public:
     }
     // The sky of this moment (world/day_cycle.hpp): its colours, the sun, the moon, the stars, and how much of the sky's light the night takes away. Call every frame.
     void setSky(const daycycle::Sky& sky) { skyState_ = sky; }
+    // The level's game time in ticks (GlobalSettingsUniform: GameTime = (ticks % 24000) / 24000): scrolls the End portal's starfield.
+    void setGameTime(double ticks);
+    // The level's total game time in ticks (Level.getGameTime), not wrapped to a day: block-entity animations
+    // (banners waving, conduits, wind) run on it. Set every frame.
+    void setLevelGameTime(double ticks) { levelGameTime_ = ticks; }
+    [[nodiscard]] double levelGameTime() const { return levelGameTime_; }
     // Which parts of the sky are drawn (the Sky page of Video Settings). With the sky off nothing above the horizon is drawn at all, and the world is drawn over the clear
     // colour. The sun and the moon are two pictures in one texture that the sky samples: turning one off rebuilds that texture without it, so the sky's shader (and its Vulkan
     // twin) is the same either way. Call whenever an option changes; a call with the same values does nothing.
@@ -244,15 +258,22 @@ public:
     // How many of the worker threads make chunks (the rest sleep): all of them while the world loads, fewer while it is played.
     void setActiveWorkers(unsigned n) { pool_.setActive(n); }
     [[nodiscard]] unsigned activeWorkers() const { return pool_.activeCount(); }
+    // Drops queued work and waits for the jobs running (the session calls this before it lets anything the workers read go, at the end of a world).
+    void shutdownWorkers() {
+        pool_.clear();
+        pool_.waitIdle();
+    }
     void reloadChunks() { remeshAll(); }  // F3 + A: every section is built again
     // The Leaves video option: true draws leaves see-through (Cutout), false solid (Opaque). Re-meshes the world on a change.
     void setCutoutLeaves(bool on);
-    // Which graphics API this renderer draws with: the discard-free variants of the world shader (the opaque pass's early-Z work)
-    // are built on the APIs whose shader translators know the NO_ALPHA_TEST variant (OpenGL, Direct3D 11/12), not on Vulkan
-    // (whose twins are precompiled without it) or Direct3D 9 (its separate variants do not pick up the right uniforms). Direct3D 9
-    // also has no multi-draw: one section is drawn at a time, with opaque and cutout combined (see the one-section path).
+    // Ground plants are drawn out to this many chunks only; 0: as far as everything else.
+    void setPlantDistance(int chunks) { plantDistance_ = chunks; }
+    // Which graphics API this renderer draws with: the variants of the world shader (the opaque pass without a discard, for early-Z; the
+    // End portal's) are built on the APIs that know them, which is all but Direct3D 9 (its separate variants do not pick up the right
+    // uniforms). Direct3D 9 also has no multi-draw: one section is drawn at a time, with opaque and cutout combined (see the one-section path).
     void setGraphicsApi(GraphicsApi api) {
-        glApi_ = api == GraphicsApi::OpenGL || api == GraphicsApi::OpenGL31 || api == GraphicsApi::Direct3D11 || api == GraphicsApi::Direct3D12;
+        glApi_ = api == GraphicsApi::OpenGL || api == GraphicsApi::OpenGL31 || api == GraphicsApi::Direct3D11 || api == GraphicsApi::Direct3D12 || api == GraphicsApi::Vulkan ||
+                 api == GraphicsApi::Software;
         combineOpaqueCutout_ = api == GraphicsApi::Direct3D9;
     }
     // The world's edits: every block changed through setBlock() is recorded in them, and every chunk made (again) has its edits put back before it is
@@ -266,7 +287,8 @@ public:
     // (the hand of a first-person view is at the camera, where the fog never reaches it anyway).
     void drawHeld(const Matrix4f& mvp, const Matrix4f& model, IrisObject packKind, const std::vector<MeshVertex>& vertices,
                   const std::array<float, 3>& fogColor = {0.0f, 0.0f, 0.0f}, const std::array<float, 2>& fogRange = {1.0e9f, 2.0e9f},
-                  const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f});
+                  const std::array<float, 2>& envFog = {1.0e9f, 2.0e9f}, const TextureArray2D* texture = nullptr,
+                  const EntitySheet* sheet = nullptr);
     // The quads with a picture on them (the clouds, the rain, a mob's shadow), for something else that draws into the world with its own matrix: a
     // text display pushes the font's glyph quads through it, one billboard at a time (begin, the quads, end).
     [[nodiscard]] SpriteRenderer& sprites() { return sprites_; }
@@ -276,6 +298,8 @@ public:
     [[nodiscard]] const Matrix4f& viewProjection() const { return lastViewProj_; }
     // The far plane the last frame was drawn with (a shader pack's depth reconstruction needs it).
     [[nodiscard]] float farPlane() const { return lastFarPlane_; }
+    // How far the LODs reach (blocks) while a shader pack draws them, else 0: the pack's `far` and every projection reach out to it.
+    [[nodiscard]] float packLodBlocks() const { return packLodBlocks_; }
     // A shader pack whose gbuffers and shadow programs draw the chunks instead of the game's own
     // world shader (nullptr: the game's).
     void setIris(IrisPipeline* pipeline);
@@ -300,11 +324,16 @@ public:
     // drawn as real chunks (the ones beyond the render distance; the rest is as it was). `dirX`, `dirZ`: where the camera looks (horizontally), `halfAngleDegrees`: how wide
     // the cone is on each side. Call it every frame; a reach of 0 (or no further than the render distance) ends it, and the chunks go back to the cache.
     void setZoom(double x, double z, float dirX, float dirZ, float halfAngleDegrees, int reachChunks);
+    // How many times the view is zoomed in (1: the normal view; the spyglass is 10, Falcon Extras' zoom key 2..10): the LODs are chosen by the cells' size on the
+    // screen, so the zoomed view refines them further out, and the first tiles built are the ones in the cone looked through (setZoom's direction).
+    void setLodZoom(float zoom) { lodZoom_ = zoom > 1.0f ? zoom : 1.0f; }
     // How far, in chunks, the world is drawn as chunks now: the render distance, or the reach of the zoom's cone when that is further.
     [[nodiscard]] int drawRadius(int renderDistance) const { return renderDistance > zoomReach_ ? renderDistance : zoomReach_; }
     // The far plane of the chunks' pictures: across, the render distance (and a bit more); up and down, the farthest the world goes from the eyes. A camera at y 430 looks at chunks
     // 360 blocks below it, which a far plane of the render distance alone cut off (with LODs on, a hole in the ground under the player).
     [[nodiscard]] static float farPlaneFor(int radiusChunks, double cameraY);
+    // The same, out to the LODs when a shader pack draws them: they share the chunks' depth then, so everything must be projected alike.
+    [[nodiscard]] float sharedFarPlane(int radiusChunks, double cameraY) const;
     // 0..1: how much of the area within `radius` chunks is generated and meshed. 1 means everything is on screen.
     [[nodiscard]] float loadProgress(int radius) const;
     // How far one chunk is, for the loading screen's chunk map (main thread).
@@ -385,13 +414,8 @@ private:
         int translucentVertices = 0;
         // How many vertices of the opaque and of the cutout part face each way (east, west, up, down, south, north, other): the parts are
         // stored in that order, so the draw can skip the directions that turn away from the camera.
-        std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};  // in the canonical (mesh) group order
-        // With multi-draw the section's vertices are put in the order of the groups that face the camera first, so one command
-        // draws the opaque part and one the cutout part (the hidden groups sit behind them in the same buffer). The CPU copy
-        // is kept in the canonical order to reorder again when the camera crosses one of the section's planes.
-        std::vector<MeshVertex> cpuVerts;
-        int visibleOpaqueVertices = 0, visibleCutoutVertices = 0;
-        unsigned facingMask = 0xFFFFFFFFu;
+        std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};  // vertices per group, in mesh order
+        bool hasEndPortal = false;  // holds an End portal or gateway face
         // The Chunk Fade option: a section that has just been built is drawn blended, from nothing (fade 0) to itself (1) over that many seconds.
         bool fadeSeen = false;    // it has been through a frame since it was built
         float fade = 1.0f;
@@ -413,6 +437,7 @@ private:
         std::array<int, kFacingGroups> opaqueGroups{}, cutoutGroups{};
         std::uint64_t visibility = kVisibilityOpen;  // how the faces of the section connect (occlusion culling)
         std::vector<std::uint16_t> entityIds;        // the pack's mc_Entity id per vertex, in the same order as vertices
+        bool skipped = false;                        // worker skipped meshing because the section moved out of range
     };
     struct ChunkResult {
         ChunkPos pos;
@@ -442,6 +467,10 @@ private:
     void uploadMesh(MeshResult&& result);
     void dropSections(ChunkPos pos);
     void meshNow(const SectionKey& key);
+    // The same section, made by a worker thread (for the end of a big batch). The old mesh is drawn until the new one is back; if an edit in the same chunk
+    // makes that mesh stale (the stamp is per chunk), retryEditRemesh asks again, and after a few tries makes it here and now, so no section is left old.
+    void meshLater(const SectionKey& key);
+    void retryEditRemesh(const SectionKey& key, std::uint32_t gen);
     [[nodiscard]] std::uint32_t stampOf(ChunkPos pos) const;
     void destroySection(GpuSection& section);
     void measureGpu(bool begin);
@@ -479,7 +508,8 @@ private:
     // alpha-tested program as it always did.
     ShaderProgram worldSolid_;
     bool solidReady_ = false;
-    bool glApi_ = true;  // the graphics API this renderer draws with (setGraphicsApi): the variants above need OpenGL
+    bool glApi_ = true;  // whether the API this renderer draws with has the world shader's variants (setGraphicsApi)
+    int plantDistance_ = 0;
     bool combineOpaqueCutout_ = false;  // (Direct3D 9: one alpha-tested draw per section for the solid and cutout blocks together)
     ShaderProgram sky_;
     ShaderProgram lines_;
@@ -488,6 +518,11 @@ private:
     Texture2D celestial_;     // the sun and the eight faces of the moon, one under another (each 32 x 32): the sky draws them from it
     Image celestialImage_;    // the atlas the texture above was made from: setSkyElements puts the sun or the moon back into it
     bool celestialSun_ = true, celestialMoon_ = true;
+    Texture2D endSky_;        // environment/end_sky.png and entity/end_portal/end_portal.png: the End portals' starfield
+    Texture2D endPortal_;
+    float endPortalTime_ = 0.0f;  // GameTime, 0..1
+    double levelGameTime_ = 0.0;  // total game time in ticks, for block-entity animations
+    int endPortalLayer_ = -1, endGatewayLayer_ = -1;  // the atlas layers the starfield is painted on (-1: the atlas stand-in)
     bool skyVisible_ = true, skyStarsOn_ = true;
     gl::GLint crackViewProj_ = -1, crackTex_ = -1;
     gl::GLuint crackVao_ = 0, crackVbo_ = 0;
@@ -496,8 +531,14 @@ private:
     struct TerrainUniforms {
         gl::GLint viewProj = -1, offset = -1, fogColor = -1, fogRange = -1, alphaCut = -1, tex = -1, gamma = -1, fade = -1;
         gl::GLint envFog = -1, heldLight = -1, heldOrigin = -1, heldOn = -1, instanced = -1, lightmap = -1;
+        gl::GLint endSky = -1, endPortal = -1, endTime = -1, endPortalLayer = -1, endGatewayLayer = -1;
     };
     TerrainUniforms uni_, uniSolid_;
+    // The same two programs with the End portals' starfield compiled in (made when a portal first comes into view).
+    ShaderProgram portalWorld_, portalWorldSolid_;
+    TerrainUniforms portalUni_, portalUniSolid_;
+    bool portalReady_ = false, portalBound_ = false;
+    void selectWorldPrograms(bool endPortal);
     TerrainUniforms queryUniforms(const ShaderProgram& program) const;
     void ensureVariantPrograms();  // the discard-free and depth-only world programs, made on the first frame they are needed (OpenGL only)
     bool underwater_ = false;
@@ -587,19 +628,42 @@ private:
     // The world's LOD columns on disk (world/lod_store.hpp): the fill writes what it makes here and reads it back next
     // time, so a place is generated once.
     world::LodStore lodStore_;
+    std::filesystem::path lodRoot_;       // the world folder the store is opened under (the LOD folder of each dimension sits in it)
+    bool lodWritable_ = false;
+    int dimension_ = 0;
     long lodFillRead_ = 0;  // summaries the fill took from the store instead of generating (main thread only)
     // The regions of the LOD folder the fill has already read, this session: a region is read once, whole, and its chunks
     // are then in the LOD store like any other.
+    int lodFillRest_ = 0;  // frames before the LOD fill scans again
+    const Structures* structures_ = nullptr;  // the buildings of the open dimension (null: none)
+    struct LodStructureScan {
+        std::vector<ChunkPos> chunks;  // written by the worker, read once done
+        std::atomic<bool> done{false};
+    };
+    std::shared_ptr<LodStructureScan> lodStructureScan_;  // the search for structures now running (null: none)
+    std::vector<ChunkPos> lodStructureQueue_;  // structure chunks still to make for the LODs, nearest first
+    std::size_t lodStructureNext_ = 0;
+    std::unordered_set<ChunkPos, ChunkPosHash> lodStructureAsked_;  // chunks already asked for or known empty
+    int lodStructureCenterX_ = 1 << 30, lodStructureCenterZ_ = 1 << 30, lodStructureRadius_ = -1;
+    std::chrono::steady_clock::time_point lodRegionWritten_{};  // the last LOD region file written during play
     std::unordered_set<long long> lodRegionsRead_;
     std::unordered_set<ChunkPos, ChunkPosHash> lightRequested_;                // light job asked for, not applied yet
     std::unordered_map<ChunkPos, std::uint32_t, ChunkPosHash> lightStamps_;     // latest light request of each chunk
     std::unordered_map<ChunkPos, std::uint32_t, ChunkPosHash> editStamps_;
+    std::unordered_map<ChunkPos, std::uint64_t, ChunkPosHash> chunkIds_;
+    std::uint64_t nextChunkId_ = 1;
     int batchDepth_ = 0;
+    std::unordered_map<SectionKey, int, SectionKeyHash> editRemesh_;  // sections whose remesh after a batch is with a worker, and how many times it came back stale
+    struct RemoteEvent {
+        enum class Kind : std::uint8_t { Chunk, Forget, ForgetAll, Light };
+        Kind kind = Kind::Chunk;
+        ChunkPos pos{};
+        std::shared_ptr<Chunk> chunk;
+        ChunkLightPatch light;
+    };
     bool remote_ = false;
     std::mutex remoteMutex_;
-    std::vector<std::pair<ChunkPos, std::shared_ptr<Chunk>>> remoteChunks_;
-    std::vector<std::pair<ChunkPos, ChunkLightPatch>> remoteLights_;
-    std::vector<ChunkPos> remoteForgets_;
+    std::vector<RemoteEvent> remoteEvents_;
     std::vector<SectionKey> batchTouched_;
     std::unordered_set<ChunkPos, ChunkPosHash> batchLight_;
 
@@ -644,6 +708,7 @@ private:
     };
     using ChunkSet = std::unordered_set<ChunkPos, ChunkPosHash>;
     ZoomCone zoomRequest_;
+    float lodZoom_ = 1.0f;                                // setLodZoom: how many times the view is zoomed in now (the LOD quadtree's screen-space scale)
     int zoomReach_ = 0;                                   // the reach of the cone in force, in chunks: 0 when there is none
     std::array<int, 6> zoomKey_{-1, 0, 0, 0, 0, 0};       // what the sets were made for
     std::vector<std::pair<ChunkPos, int>> zoomOrder_;     // the chunks to generate, nearest first, with their squared distance (main thread)
@@ -669,6 +734,7 @@ private:
     // Chunks that were let go of, kept compressed (a few KB each) for when the player comes back or raises the Render Distance.
     ChunkCache chunkCache_{128u * 1024u * 1024u};
     std::vector<VisibleSection> visible_;  // reused every frame
+    std::vector<VisibleSection> visibleScratch_;  // working space of sortByDistance
     std::array<double, 3> lastCameraPos_{};
     Frustum lastFrustum_{};
     // The chunks the last frame drew, made from visible_ only when isChunkVisible() asks for it (the
@@ -738,6 +804,7 @@ private:
     }
     Matrix4f lastViewProj_ = Matrix4f::identity();
     float lastFarPlane_ = 512.0f;
+    float packLodBlocks_ = 0.0f;
     IrisPipeline* iris_ = nullptr;
     // The game's own pictures of the sun and of the moon's phase, for a pack's gbuffers_skytextured
     // (its `texture`): cut from the atlas the sky draws from, made only when a pack asks for them.

@@ -33,6 +33,8 @@ bool GameSession::prepareDimension(int dimension) {
     worldgen::GeneratorOptions options;
     options.noiseSettings = dimension == 1 ? "minecraft:nether" : "minecraft:end";
     options.biomePreset = dimension == 1 ? "minecraft:nether" : "minecraft:the_end";
+    options.dataPacks = dataRoot_.parent_path().filename() == "datapacks";
+    worldgen::applyDimensionFile(dataRoot_, dimension == 1 ? "minecraft:the_nether" : "minecraft:the_end", options);
     std::string error;
     std::unique_ptr<worldgen::OverworldGenerator> generator = worldgen::OverworldGenerator::create(dataRoot_, *registry_, info_.seed, error, options);
     if (!generator) {
@@ -45,17 +47,20 @@ bool GameSession::prepareDimension(int dimension) {
     }
     dim.generator = std::move(generator);
     const worldgen::OverworldGenerator* self = dim.generator.get();
-    auto decoration = std::make_shared<const NetherDecorator>(*self, *registry_, info_.seed, dimension, dataRoot_);
+    auto decoration = std::make_shared<NetherDecorator>(*self, *registry_, info_.seed, dimension, dataRoot_);
+    dim.activateBeard = [decoration] { decoration->activateBeard(); };
     // The game's own model again (world/proto_window.hpp): one decoration pass a chunk, into the eight around it, and the
     // dimension's buildings on the chunk they belong to. The one-chunk `decorate` is kept for the tools that want a chunk on
     // its own; the client no longer calls it (it ran the nine passes of a chunk, at 116 ms against 36).
     dim.features = decoration->featureTable();
+    dim.structures = decoration->structures();
     dim.build = [decoration](Chunk& chunk, int cx, int cz) { decoration->build(chunk, cx, cz); };
     dim.decorate = [decoration](Chunk& chunk, int cx, int cz, const worldgen::ChunkExtras& extras) { decoration->decorate(chunk, cx, cz, extras); };
     dim.edits = std::make_shared<WorldEdits>();
     // What the player left there before.
     WorldSave saved;
     std::string readError;
+    finishSaving();
     if (info_.madeByFalcon && readWorldSave(dimensionSavePath(dimension), saved, *dim.edits, *registry_, readError)) {
         dim.items = std::move(saved.items);
         dim.orbs = std::move(saved.orbs);
@@ -95,19 +100,21 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
         return;
     }
     if (dimension == dimension_) return;
+    closeOpenMenuForWorldChange();  // (a window that was left open cannot follow to the other dimension)
     stashDimension();
     dimension_ = dimension;
     if (wasm::ModHost* wasmHost = wasmMods()) wasmHost->dimensionChanged(dimension_ == 1 ? "minecraft:the_nether" : dimension_ == 2 ? "minecraft:the_end" : "minecraft:overworld");
     DimensionState& dim = dims_[static_cast<std::size_t>(dimension)];
     itemEntities_.clear();
-    storages_.fromNbt(dim.containers);
-    if (dim.containers.type != NbtTag::Type::Compound) storages_.clear();
+    pickups_.clear();
+    storages_.fromNbt(dim.containers);  // (a list, as toNbt writes it; an empty or missing one clears the map in fromNbt)
     maps_.clear();
     maps_.fromNbt(dim.maps);  // (a map belongs to the level it pictures, as MapItemSavedData does)
     mapTextures_.clear();     // (the pictures drawn for the dimension that was left: their ids mean other maps here)
     cartographyZoomId_ = -1;
     lecternPos_.reset();
     bookSlot_ = -1;
+    spawnerScanned_.clear();  // (the new dimension's chunks are searched for spawners as they load)
     for (const ItemEntity& item : dim.items) itemEntities_.items().push_back(item);
     xpOrbs_.setOrbs(dim.orbs);
     displays_.setDisplays(dim.displays);
@@ -128,12 +135,19 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     WorldRenderer::DimensionWorld world;
     world.generator = dim.generator;
     world.decorator = dimension == 0 ? dim.decorator : nullptr;
+    world.structures = dimension == 0 ? (dims_[0].decorator ? dims_[0].decorator->structures() : nullptr) : dim.structures;
     world.decorate = dim.decorate;
     world.features = dim.features;
     world.build = dim.build;
     world.edits = dim.edits;
     world.skylight = dimension != 1;
-    world.lods = dimension == 0;
+    world.lods = true;  // (the Nether and the End too: every generated dimension has LODs beyond its chunks)
+    world.dimension = dimension;
+    if (dimension == 0) {  // the generator's beardifier hook is the buildings of the dimension being played
+        if (dims_[0].decorator) const_cast<Decorator&>(*dims_[0].decorator).activateBeard();
+    } else if (dim.activateBeard) {
+        dim.activateBeard();
+    }
     renderer_.enterDimension(std::move(world));
     particles_.clear();  // (they belonged to the dimension that was just left)
     renderer_.setEdits(dim.edits);
@@ -148,6 +162,7 @@ void GameSession::travelTo(int dimension, double x, double y, double z, bool por
     progress_ = smoothedProgress_ = 0.0f;
     renderer_.setActiveWorkers(loadWorkerCount());
     arrival_ = {true, dimension, portal, x, y, z};
+    spawnFixupPending_ = false;
     portalTicks_ = 0;
     portalOverlay_ = 0.0f;
     portalLocked_ = true;
@@ -232,7 +247,7 @@ daycycle::Sky GameSession::dimensionSky(const Camera& cam) const {
     } else {
         sky.horizon = {0.094f, 0.075f, 0.094f};  // #181318
         sky.zenith = {0.0f, 0.0f, 0.0f};
-        sky.stars = 0.5f;  // (the End's sky is a picture of stars and a purple haze: this is a dark sky with the stars of the night)
+        sky.endSky = true;
         sky.sunDir = {0.0f, 0.0f, 0.0f};
         sky.skyLightFactor = 0.0f;
         sky.skyLightColor = {0.675f, 0.376f, 0.804f};  // #ac60cd

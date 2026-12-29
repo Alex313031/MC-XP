@@ -5,6 +5,7 @@
 #include "falcon/world/block_position.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -36,7 +37,7 @@ struct AxisSpan {
 };
 constexpr AxisSpan kSpans[3] = {{0, 1, 15}, {1, 16, 0}, {17, 1, 0}};
 
-void fillPadded(const SectionNeighborhood& around, const BlockRegistry& registry, Padded& out) {
+void fillPadded(const SectionNeighborhood& around, const BlockRegistry& registry, const BlockRenderProvider& models, bool cutoutLeaves, Padded& out) {
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
@@ -63,6 +64,14 @@ void fillPadded(const SectionNeighborhood& around, const BlockRegistry& registry
                     }
                 }
             }
+        }
+    }
+    if (!cutoutLeaves) {
+        // Fast graphics makes leaves opaque full cubes for meshing purposes as
+        // well as for their texture. This lets neighboring leaves hide each
+        // other's faces and gives the same solid forest silhouette as vanilla.
+        for (std::size_t i = 0; i < out.blocks.size(); ++i) {
+            if (models.render(out.blocks[i]).leaves) out.flags[i] = static_cast<std::uint16_t>(out.flags[i] | kStateOpaqueCube);
         }
     }
 }
@@ -124,17 +133,24 @@ void naturalUv(int face, double x, double y, double z, double& u, double& v) {
     }
 }
 
-std::int16_t q(double v) { return static_cast<std::int16_t>(std::lround(v * kMeshScale)); }
+// std::lround (to the nearest, halves away from zero) for the small numbers of a mesh, without a call into the maths library for every part of every vertex.
+inline int roundSmall(double v) {
+    const int whole = static_cast<int>(v);
+    const double rest = v - whole;
+    return whole + static_cast<int>(rest >= 0.5) - static_cast<int>(rest <= -0.5);
+}
+
+std::int16_t q(double v) { return static_cast<std::int16_t>(roundSmall(v * kMeshScale)); }
 
 // A position, quantized to the section's 1/1024 block. A model's 0.001- or 0.002-unit offsets (the thin caps of bars, the underside
 // of a snow layer) are far below one unit, so rounding would put them exactly on the block's boundary, coplanar with the face next
 // to them: they z-fight. A coordinate that is not exactly on a block boundary but rounds to one is kept one unit away from it.
 std::int16_t qPos(double v) {
     const double scaled = v * kMeshScale;
-    const long long rounded = std::llround(scaled);
+    const int rounded = roundSmall(scaled);
     const bool onBlockEdge = rounded % kMeshScale == 0;
     const bool exactlyThere = std::abs(scaled - static_cast<double>(rounded)) < 1e-9;
-    const long long nudged = onBlockEdge && !exactlyThere ? rounded + (scaled > static_cast<double>(rounded) ? 1 : -1) : rounded;
+    const int nudged = onBlockEdge && !exactlyThere ? rounded + (scaled > static_cast<double>(rounded) ? 1 : -1) : rounded;
     return static_cast<std::int16_t>(nudged);
 }
 
@@ -149,7 +165,7 @@ MeshVertex makeVertex(double x, double y, double z, int layer, double u, double 
     m.r = static_cast<std::uint8_t>((rgb >> 16) & 0xFF);
     m.g = static_cast<std::uint8_t>((rgb >> 8) & 0xFF);
     m.b = static_cast<std::uint8_t>(rgb & 0xFF);
-    m.shade = static_cast<std::uint8_t>(std::lround(std::clamp(shade, 0.0f, 1.0f) * 255.0f));
+    m.shade = static_cast<std::uint8_t>(roundSmall(std::clamp(shade, 0.0f, 1.0f) * 255.0f));
     m.sky = static_cast<std::uint8_t>(std::clamp(sky, 0, 255));
     m.block = static_cast<std::uint8_t>(std::clamp(blockLight, 0, 255));
     m.unused1 = 0;
@@ -206,8 +222,30 @@ struct LegacyRandom {
 // different ids (leaves and a plain block of the same picture) must not merge into one quad.
 struct MaskValue {
     std::uint64_t look = 0;
-    std::uint64_t entityId = 0;
+    std::uint16_t entityId = 0;
+    // For a face whose light changes across one of its two directions only: `look` holds the light of the corners on the low side of that direction, `high`
+    // the light of the other side. Such faces merge along the other direction, where nothing changes, so the merged quad is shaded exactly as they were.
+    std::uint32_t high = 0;
+    std::uint8_t varies = 0;  // 0: flat (merges both ways), 1: changes along b (merges along a), 2: changes along a (merges along b)
     bool operator==(const MaskValue&) const = default;
+};
+
+// The greedy mask runs along Z for east/west faces and X for all others.
+// Keep both row orders so culling 16 faces at once preserves the original draw order.
+struct FaceRows {
+    unsigned alongX[kPad][kPad]{};
+    unsigned alongZ[kPad][kPad]{};
+
+    void set(int x, int y, int z) {
+        alongX[y + 1][z + 1] |= 1u << (x + 1);
+        alongZ[y + 1][x + 1] |= 1u << (z + 1);
+    }
+
+    [[nodiscard]] unsigned row(int axis, int slice, int b) const {
+        if (axis == 0) return alongZ[b + 1][slice + 1] >> 1;
+        if (axis == 1) return alongX[slice + 1][b + 1] >> 1;
+        return alongX[b + 1][slice + 1] >> 1;
+    }
 };
 
 struct Mesher {
@@ -222,6 +260,8 @@ struct Mesher {
     bool tintsReady = false;
     bool smooth = true;  // the Smooth Lighting option: per-corner light and ambient occlusion, or flat per-face light
     bool cutoutLeaves = true;  // the Leaves option: see-through (Cutout) leaves, or solid (Opaque) ones
+    // Off under a shader pack: its programs read the block pictures out of an atlas, where a quad over several blocks has no tiling and stretches one picture.
+    bool mergeFaces = true;
 
     // The tint colour a face of this state has in column (x, z) of the section: from the biomes, made on first use.
     [[nodiscard]] std::uint32_t tint(const StateRender& s, int x, int z) {
@@ -324,24 +364,47 @@ struct Mesher {
 
     // ---- greedy cube faces ----
     // A mask value: 1 | ao << 1 (3 bits) | sky sum << 4 (6 bits) | block sum << 10 (6 bits) | layer << 16 | colour << 32 | render type << 56
-    void cubeFaces() {
+    static std::uint32_t packLight(const Corner& c) {
+        return (static_cast<std::uint32_t>(c.ao) << 1) | (static_cast<std::uint32_t>(c.sky) << 4) | (static_cast<std::uint32_t>(c.block) << 10);
+    }
+    static Corner unpackLight(std::uint64_t packed) {
+        Corner c;
+        c.ao = static_cast<int>((packed >> 1) & 7);
+        c.sky = static_cast<int>((packed >> 4) & 63);
+        c.block = static_cast<int>((packed >> 10) & 63);
+        return c;
+    }
+    void cubeFaces(const FaceRows& cubes) {
+        FaceRows opaque;
+        for (int y = -1; y <= 16; ++y) {
+            for (int z = -1; z <= 16; ++z) {
+                for (int x = -1; x <= 16; ++x) {
+                    if (padded.opaque(x, y, z)) opaque.set(x, y, z);
+                }
+            }
+        }
         thread_local std::array<MaskValue, 256> mask;
+        // Where a step along x, y and z leads, in the section's own array.
+        constexpr int kOwnStride[3] = {1, 256, 16};
         for (int face = 0; face < kFaceCount; ++face) {
             const FaceSetup& f = kFaces[face];
             const int* step = kStep[face];
+            const int ownA = kOwnStride[f.a], ownB = kOwnStride[f.b];
             for (int slice = 0; slice < 16; ++slice) {
+                unsigned rows[16]{};
                 bool any = false;
-                mask.fill({});
                 for (int b = 0; b < 16; ++b) {
-                    for (int a = 0; a < 16; ++a) {
+                    const int rowStart = slice * kOwnStride[f.n] + b * ownB;
+                    unsigned visible = cubes.row(f.n, slice, b) & ~opaque.row(f.n, slice + f.normal, b);
+                    for (; visible; visible &= visible - 1) {
+                        const int a = std::countr_zero(visible);
+                        const StateRender* s = state[static_cast<std::size_t>(rowStart + a * ownA)];
+                        const auto fi = static_cast<std::size_t>(face);
                         int p[3] = {0, 0, 0};
                         p[f.n] = slice;
                         p[f.a] = a;
                         p[f.b] = b;
-                        const StateRender* s = state[static_cast<std::size_t>(SectionData::index(p[0], p[1], p[2]))];
-                        if (s == nullptr || s->kind != RenderKind::Cube) continue;
                         const int nx = p[0] + step[0], ny = p[1] + step[1], nz = p[2] + step[2];
-                        if (padded.opaque(nx, ny, nz)) continue;  // hidden by its neighbour
                         // A face between two of the same see-through block is not drawn: the second leaf of a pair (or of a
                         // glass, ice, slime... pair) hides it, and it is the bulk of a forest's geometry - a solid blob of
                         // leaves is then its outer shell only. Two different kinds of leaf hide each other's face the same
@@ -352,7 +415,7 @@ struct Mesher {
                             if (sameBlock(here, there) || (s->leaves && leavesAt(nx, ny, nz))) continue;
                         }
                         std::uint32_t rgb = 0xFFFFFF;
-                        if (s->faceTint[static_cast<std::size_t>(face)] >= 0) rgb = tint(*s, p[0], p[2]);
+                        if (s->faceTint[fi] >= 0) rgb = tint(*s, p[0], p[2]);
                         // The light at the four corners of the face. Flat ones (all four alike) may merge with their
                         // neighbours; the rest are drawn alone, with their own corners.
                         Corner c[4];
@@ -367,39 +430,57 @@ struct Mesher {
                         }
                         // Fast leaves: draw the same leaf texture solid (Opaque) instead of see-through (Cutout).
                         const RenderType rt = (!cutoutLeaves && s->leaves) ? RenderType::Opaque : s->type;
-                        const std::uint64_t look = (static_cast<std::uint64_t>(s->faceLayer[static_cast<std::size_t>(face)]) << 16) |
+                        const std::uint64_t look = (static_cast<std::uint64_t>(s->faceLayer[fi]) << 16) |
                                                    (static_cast<std::uint64_t>(rgb) << 32) | (static_cast<std::uint64_t>(rt) << 56) |
                                                    (static_cast<std::uint64_t>(s->leaves ? 1 : 0) << 58);
                         // The id the pack gives this block (block.properties): blocks that look
                         // alike but carry different ids are drawn apart, never merged.
                         const std::uint16_t id = ids == nullptr ? 0 : ids->of(padded.at(p[0], p[1], p[2]));
-                        if (flat) {
-                            mask[static_cast<std::size_t>(b * 16 + a)] =
-                                MaskValue{1ULL | (static_cast<std::uint64_t>(c[0].ao) << 1) | (static_cast<std::uint64_t>(c[0].sky) << 4) |
-                                              (static_cast<std::uint64_t>(c[0].block) << 10) | look, id};
-                            any = true;
+                        MaskValue value;
+                        value.look = 1ULL | look;
+                        value.entityId = id;
+                        if (!flat) {
+                            // Which side of a and of b each corner is on; then: do the two corners that differ in a alone agree (and in b alone)?
+                            const Corner* at[2][2] = {};
+                            for (int i = 0; i < 4; ++i) {
+                                const int* sel = kFaceCorners[face][i];
+                                at[sel[f.a]][sel[f.b]] = &c[i];
+                            }
+                            if (*at[0][0] == *at[1][0] && *at[0][1] == *at[1][1]) {
+                                value.varies = 1;
+                                value.high = packLight(*at[0][1]);
+                            } else if (*at[0][0] == *at[0][1] && *at[1][0] == *at[1][1]) {
+                                value.varies = 2;
+                                value.high = packLight(*at[1][0]);
+                            } else {  // the light changes both ways: the face is drawn alone, with its own corners
+                                emitCube(face, f, slice, a, b, 1, 1, value, c);
+                                continue;
+                            }
+                            value.look |= packLight(*at[0][0]);
                         } else {
-                            emitCube(face, f, slice, a, b, 1, 1, MaskValue{1ULL | look, id}, c);
+                            value.look |= packLight(c[0]);
                         }
+                        mask[static_cast<std::size_t>(b * 16 + a)] = value;
+                        rows[b] |= 1u << a;
+                        any = true;
                     }
                 }
-                if (any) greedy(mask, face, f, slice);
+                if (any) greedy(mask, rows, face, f, slice);
             }
         }
     }
 
-    void greedy(std::array<MaskValue, 256>& mask, int face, const FaceSetup& f, int slice) {
+    void greedy(const std::array<MaskValue, 256>& mask, unsigned (&rows)[16], int face, const FaceSetup& f, int slice) {
         for (int b = 0; b < 16; ++b) {
-            for (int a = 0; a < 16;) {
+            while (rows[b]) {
+                const int a = std::countr_zero(rows[b]);
                 const MaskValue value = mask[static_cast<std::size_t>(b * 16 + a)];
-                if (value.look == 0) {
-                    ++a;
-                    continue;
-                }
+                const int run = std::countr_one(rows[b] >> a);
                 int w = 1;
-                while (a + w < 16 && mask[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
+                while (mergeFaces && value.varies != 2 && w < run && mask[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
+                const unsigned span = ((1u << w) - 1) << a;
                 int h = 1;
-                for (; b + h < 16; ++h) {
+                for (; mergeFaces && value.varies != 1 && b + h < 16 && (rows[b + h] & span) == span; ++h) {
                     bool rowMatches = true;
                     for (int k = 0; k < w; ++k) {
                         if (mask[static_cast<std::size_t>((b + h) * 16 + a + k)] != value) {
@@ -409,16 +490,15 @@ struct Mesher {
                     }
                     if (!rowMatches) break;
                 }
-                for (int dy = 0; dy < h; ++dy) {
-                    for (int dx = 0; dx < w; ++dx) mask[static_cast<std::size_t>((b + dy) * 16 + a + dx)] = {};
+                for (int dy = 0; dy < h; ++dy) rows[b + dy] &= ~span;
+                const Corner low = unpackLight(value.look);
+                const Corner high = value.varies == 0 ? low : unpackLight(value.high);
+                Corner corners[4];
+                for (int i = 0; i < 4; ++i) {
+                    const int* sel = kFaceCorners[face][i];
+                    corners[i] = (value.varies == 1 && sel[f.b]) || (value.varies == 2 && sel[f.a]) ? high : low;
                 }
-                Corner merged;
-                merged.ao = static_cast<int>((value.look >> 1) & 7);
-                merged.sky = static_cast<int>((value.look >> 4) & 63);
-                merged.block = static_cast<int>((value.look >> 10) & 63);
-                const Corner corners[4] = {merged, merged, merged, merged};
                 emitCube(face, f, slice, a, b, w, h, value, corners);
-                a += w;
             }
         }
     }
@@ -427,7 +507,7 @@ struct Mesher {
         const int layer = static_cast<int>((value.look >> 16) & 0xFFFF);
         const std::uint32_t rgb = static_cast<std::uint32_t>((value.look >> 32) & 0xFFFFFF);
         const auto type = static_cast<RenderType>((value.look >> 56) & 3);
-        const auto id = static_cast<std::uint16_t>(value.entityId);
+        const std::uint16_t id = value.entityId;
         int lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
         lo[f.n] = hi[f.n] = f.normal > 0 ? slice + 1 : slice;
         lo[f.a] = a0;
@@ -580,7 +660,7 @@ struct Mesher {
             if (ids != nullptr) idList.push_back(id);
                     }
                 }
-                tagQuad(mesh, qrt, quad.axial ? quad.face : kAnyFacing);
+                tagQuad(mesh, qrt, s.plant && qrt == RenderType::Cutout ? kPlantFacing : quad.axial ? quad.face : kAnyFacing);
             }
         }
     }
@@ -740,9 +820,9 @@ struct Mesher {
                         }
                         const Cell value = first;
                         int w = 1;
-                        while (a + w < 16 && cells[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
+                        while (mergeFaces && a + w < 16 && cells[static_cast<std::size_t>(b * 16 + a + w)] == value) ++w;
                         int hgt = 1;
-                        for (; b + hgt < 16; ++hgt) {
+                        for (; mergeFaces && b + hgt < 16; ++hgt) {
                             bool rowMatches = true;
                             for (int k = 0; k < w; ++k) {
                                 if (cells[static_cast<std::size_t>((b + hgt) * 16 + a + k)] != value) {
@@ -839,21 +919,36 @@ std::uint64_t computeVisibility(const Padded& padded) {
 }
 }  // namespace
 
+bool isGroundPlant(std::string_view name) {
+    constexpr std::string_view kPlants[] = {
+        "short_grass", "tall_grass", "fern", "large_fern", "dead_bush", "bush", "firefly_bush", "short_dry_grass", "tall_dry_grass", "seagrass", "tall_seagrass",
+        "leaf_litter", "pink_petals", "wildflowers", "nether_sprouts", "crimson_roots", "warped_roots",
+        "dandelion", "golden_dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy",
+        "cornflower", "lily_of_the_valley", "wither_rose", "torchflower", "sunflower", "lilac", "rose_bush", "peony", "pitcher_plant", "open_eyeblossom",
+        "closed_eyeblossom"};
+    if (const auto colon = name.find(':'); colon != std::string_view::npos) name.remove_prefix(colon + 1);
+    return std::find(std::begin(kPlants), std::end(kPlants), name) != std::end(kPlants);
+}
+
+
 SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProvider& models, int originX, int originY, int originZ,
-                        bool smoothLighting, bool cutoutLeaves) {
+                        bool smoothLighting, bool cutoutLeaves, bool mergeFaces) {
     SectionMesh mesh;
     const BlockRegistry& registry = blockRegistry();
     const SectionPtr& middle = around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(0, 0, 0))];
     if (!middle) return mesh;  // an empty section has nothing to draw
     if (middle->isUniform() && registry.isAir(middle->uniform)) return mesh;
-    const auto solidOpaque = [&](const SectionPtr& s) { return s && s->isUniform() && registry.state(s->uniform).has(kStateOpaqueCube); };
+    const auto solidOpaque = [&](const SectionPtr& s) {
+        return s && s->isUniform() &&
+               (registry.state(s->uniform).has(kStateOpaqueCube) || (!cutoutLeaves && models.render(s->uniform).leaves));
+    };
     if (solidOpaque(middle) && std::all_of(around.sections.begin(), around.sections.end(), solidOpaque)) {
         mesh.visibility = 0;  // (and nothing can be seen through it)
         return mesh;          // solid rock with solid sections all around it shows nothing: most of the ground below the surface
     }
 
     thread_local Padded padded;
-    fillPadded(around, registry, padded);
+    fillPadded(around, registry, models, cutoutLeaves, padded);
     fillLight(around, originY, padded);
     mesh.visibility = computeVisibility(padded);
 
@@ -863,7 +958,9 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
     m.biomes = around.biomes.data();
     m.smooth = smoothLighting;
     m.cutoutLeaves = cutoutLeaves;
+    m.mergeFaces = mergeFaces;
     m.leavesCache_.fill(-1);
+    FaceRows cubes;
     bool anyShape = false;
     for (int i = 0; i < kSectionVolume; ++i) {
         const int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
@@ -876,14 +973,15 @@ SectionMesh meshSection(const SectionNeighborhood& around, const BlockRenderProv
         const StateRender* s = &models.render(b);
         if (s->kind == RenderKind::Nothing && (flags & kStateWater) == 0) s = nullptr;
         m.state[static_cast<std::size_t>(i)] = s;
-        if (s != nullptr && s->kind != RenderKind::Cube) anyShape = true;
+        if (s != nullptr && s->kind == RenderKind::Cube) cubes.set(x, y, z);
+        else if (s != nullptr) anyShape = true;
         if (s == nullptr && (flags & kStateWater) != 0) anyShape = true;
     }
     // Fluids first: the translucent list is drawn in this order, so ice and glass over water must come after the water. The
     // surfaces of a fluid are one plane and are merged (fluidSurfaces); its sides are per block (their heights differ).
     if (anyShape) m.fluidSurfaces();
     if (anyShape) m.shapes();
-    m.cubeFaces();
+    m.cubeFaces(cubes);
     return mesh;
 }
 
@@ -891,7 +989,7 @@ SectionNeighborhood snapshotNeighborhood(const Level& level, int chunkX, int sec
     SectionNeighborhood around;
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
-            const Chunk* chunk = level.chunk({chunkX + dx, chunkZ + dz});
+            const Chunk* chunk = level.chunkForSnapshot({chunkX + dx, chunkZ + dz});
             if (chunk != nullptr) {
                 around.biomes[static_cast<std::size_t>((dx + 1) + 3 * (dz + 1))] = chunk->biomes;
                 around.lights[static_cast<std::size_t>((dx + 1) + 3 * (dz + 1))] = chunk->light;
@@ -902,7 +1000,7 @@ SectionNeighborhood snapshotNeighborhood(const Level& level, int chunkX, int sec
                 if (sy < 0) {
                     s = uniformSection(commonBlocks().bedrock);  // the bottom of the world: its faces are never seen
                 } else if (sy < kSectionCount && chunk != nullptr) {
-                    s = chunk->sections[static_cast<std::size_t>(sy)];
+                    s = chunk->snapshotSection(static_cast<std::size_t>(sy));
                 }
                 around.sections[static_cast<std::size_t>(SectionNeighborhood::slot(dx, dy, dz))] = std::move(s);
             }

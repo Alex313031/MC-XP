@@ -91,6 +91,7 @@ Xf partTransform(const EntityPart& p) {
 struct Face {
     std::array<float, 4> x{}, y{}, z{}, u{}, v{};
     float shade = 1.0f;
+    const Image* picture = nullptr;  // what it is painted with (null: the player's skin)
 };
 
 void collect(const EntityPart& part, const Xf& parent, const Xf& toView, const std::array<bool, 7>& parts, float originX, float originY, float pixelsPerBlock,
@@ -130,6 +131,49 @@ void collect(const EntityPart& part, const Xf& parent, const Xf& toView, const s
     for (const EntityPart& child : part.children) collect(child, here, toView, parts, originX, originY, pixelsPerBlock, out);
 }
 
+// Fills the faces with a depth test, no culling, nearest texels and the picture's transparency cut out.
+void fill(Image& image, const std::vector<Face>& faces, const Image& fallback) {
+    std::vector<float> depth(static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height), -1e30f);
+    const auto texel = [](const Image& skin, float u, float v, unsigned char out[4]) {
+        const int tx = std::clamp(static_cast<int>(std::floor(u * static_cast<float>(skin.width))), 0, skin.width - 1);
+        const int ty = std::clamp(static_cast<int>(std::floor(v * static_cast<float>(skin.height))), 0, skin.height - 1);
+        const unsigned char* p = &skin.rgba[(static_cast<std::size_t>(ty) * static_cast<std::size_t>(skin.width) + static_cast<std::size_t>(tx)) * 4];
+        for (int i = 0; i < 4; ++i) out[i] = p[i];
+    };
+    const auto triangle = [&](const Face& f, int a, int b, int c) {
+        const Image& skin = f.picture != nullptr ? *f.picture : fallback;
+        const float det = (f.x[b] - f.x[a]) * (f.y[c] - f.y[a]) - (f.y[b] - f.y[a]) * (f.x[c] - f.x[a]);
+        if (std::abs(det) < 1e-6f) return;
+        const int minX = std::max(0, static_cast<int>(std::floor(std::min({f.x[a], f.x[b], f.x[c]}))));
+        const int maxX = std::min(image.width - 1, static_cast<int>(std::ceil(std::max({f.x[a], f.x[b], f.x[c]}))));
+        const int minY = std::max(0, static_cast<int>(std::floor(std::min({f.y[a], f.y[b], f.y[c]}))));
+        const int maxY = std::min(image.height - 1, static_cast<int>(std::ceil(std::max({f.y[a], f.y[b], f.y[c]}))));
+        for (int py = minY; py <= maxY; ++py) {
+            for (int px = minX; px <= maxX; ++px) {
+                const float x = static_cast<float>(px) + 0.5f, y = static_cast<float>(py) + 0.5f;
+                const float w1 = ((x - f.x[a]) * (f.y[c] - f.y[a]) - (y - f.y[a]) * (f.x[c] - f.x[a])) / det;
+                const float w2 = ((f.x[b] - f.x[a]) * (y - f.y[a]) - (f.y[b] - f.y[a]) * (x - f.x[a])) / det;
+                const float w0 = 1.0f - w1 - w2;
+                if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+                const float z = w0 * f.z[a] + w1 * f.z[b] + w2 * f.z[c];
+                const std::size_t index = static_cast<std::size_t>(py) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(px);
+                if (z < depth[index] - 1e-3f) continue;  // (a layer painted over the same face, the markings or the saddle, goes on top of it)
+                unsigned char t[4];
+                texel(skin, w0 * f.u[a] + w1 * f.u[b] + w2 * f.u[c], w0 * f.v[a] + w1 * f.v[b] + w2 * f.v[c], t);
+                if (t[3] < 128) continue;
+                depth[index] = z;
+                unsigned char* out = &image.rgba[index * 4];
+                for (int i = 0; i < 3; ++i) out[i] = static_cast<unsigned char>(std::clamp(static_cast<int>(std::lround(static_cast<float>(t[i]) * f.shade)), 0, 255));
+                out[3] = 255;
+            }
+        }
+    };
+    for (const Face& f : faces) {
+        triangle(f, 0, 1, 2);
+        triangle(f, 0, 2, 3);
+    }
+}
+
 }  // namespace
 
 std::unique_ptr<PlayerPreview> PlayerPreview::create(const ResourceManager& resources, const std::filesystem::path& dir, std::string& error) {
@@ -137,6 +181,8 @@ std::unique_ptr<PlayerPreview> PlayerPreview::create(const ResourceManager& reso
     auto model = loadEntityModel(dir, "minecraft:player#main", error);
     if (!model) return nullptr;
     out->model_ = std::move(*model);
+    out->resources_ = &resources;
+    out->dataDir_ = dir;
     std::string slimError;
     if (auto slim = loadEntityModel(dir, "minecraft:player_slim#main", slimError)) {  // (a game file that lacks it only costs the slim arms)
         out->slimModel_ = std::move(*slim);
@@ -198,47 +244,76 @@ Image PlayerPreview::render(const View& view) const {
     collect(model, Xf{}, toView, view.parts, (cx - static_cast<float>(view.x0)) * static_cast<float>(gs), (cy - static_cast<float>(view.y0)) * static_cast<float>(gs),
             pixelsPerBlock, faces);
 
-    // Fill them with a depth test, no culling, nearest texels and the skin's transparency cut out. The picture is the player's own skin when it is
-    // known, and Steve until it has been downloaded (or for a player who has none).
-    const Image& skin = view.skin != nullptr && !view.skin->empty() ? *view.skin : skin_;
-    std::vector<float> depth(static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height), -1e30f);
-    const auto texel = [&](float u, float v, unsigned char out[4]) {
-        const int tx = std::clamp(static_cast<int>(std::floor(u * static_cast<float>(skin.width))), 0, skin.width - 1);
-        const int ty = std::clamp(static_cast<int>(std::floor(v * static_cast<float>(skin.height))), 0, skin.height - 1);
-        const unsigned char* p = &skin.rgba[(static_cast<std::size_t>(ty) * static_cast<std::size_t>(skin.width) + static_cast<std::size_t>(tx)) * 4];
-        for (int i = 0; i < 4; ++i) out[i] = p[i];
+    fill(image, faces, view.skin != nullptr && !view.skin->empty() ? *view.skin : skin_);
+    return image;
+}
+
+Image PlayerPreview::renderMount(const View& view, const Mount& mount) {
+    const auto model = [this](const std::string& key) -> const std::optional<EntityPart>& {
+        auto it = mountModels_.find(key);
+        if (it == mountModels_.end()) {
+            std::string error;
+            it = mountModels_.emplace(key, loadEntityModel(dataDir_, "minecraft:" + key, error)).first;
+        }
+        return it->second;
     };
-    const auto triangle = [&](const Face& f, int a, int b, int c) {
-        const float det = (f.x[b] - f.x[a]) * (f.y[c] - f.y[a]) - (f.y[b] - f.y[a]) * (f.x[c] - f.x[a]);
-        if (std::abs(det) < 1e-6f) return;
-        const int minX = std::max(0, static_cast<int>(std::floor(std::min({f.x[a], f.x[b], f.x[c]}))));
-        const int maxX = std::min(image.width - 1, static_cast<int>(std::ceil(std::max({f.x[a], f.x[b], f.x[c]}))));
-        const int minY = std::max(0, static_cast<int>(std::floor(std::min({f.y[a], f.y[b], f.y[c]}))));
-        const int maxY = std::min(image.height - 1, static_cast<int>(std::ceil(std::max({f.y[a], f.y[b], f.y[c]}))));
-        for (int py = minY; py <= maxY; ++py) {
-            for (int px = minX; px <= maxX; ++px) {
-                const float x = static_cast<float>(px) + 0.5f, y = static_cast<float>(py) + 0.5f;
-                const float w1 = ((x - f.x[a]) * (f.y[c] - f.y[a]) - (y - f.y[a]) * (f.x[c] - f.x[a])) / det;
-                const float w2 = ((f.x[b] - f.x[a]) * (y - f.y[a]) - (f.y[b] - f.y[a]) * (x - f.x[a])) / det;
-                const float w0 = 1.0f - w1 - w2;
-                if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
-                const float z = w0 * f.z[a] + w1 * f.z[b] + w2 * f.z[c];
-                const std::size_t index = static_cast<std::size_t>(py) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(px);
-                if (z <= depth[index]) continue;
-                unsigned char t[4];
-                texel(w0 * f.u[a] + w1 * f.u[b] + w2 * f.u[c], w0 * f.v[a] + w1 * f.v[b] + w2 * f.v[c], t);
-                if (t[3] < 128) continue;
-                depth[index] = z;
-                unsigned char* out = &image.rgba[index * 4];
-                for (int i = 0; i < 3; ++i) out[i] = static_cast<unsigned char>(std::clamp(static_cast<int>(std::lround(static_cast<float>(t[i]) * f.shade)), 0, 255));
-                out[3] = 255;
-            }
+    const auto picture = [this](const std::string& path) -> const Image* {
+        auto it = mountImages_.find(path);
+        if (it == mountImages_.end()) {
+            const auto bytes = resources_->readBytes(ResourceLocation("minecraft", "textures/entity/" + path + ".png"));
+            auto image = bytes ? decodePng(*bytes) : std::nullopt;
+            it = mountImages_.emplace(path, image ? std::move(*image) : Image{}).first;
+        }
+        return it->second.empty() ? nullptr : &it->second;
+    };
+    const int gs = std::max(view.guiScale, 1);
+    Image image;
+    image.width = std::max(view.x1 - view.x0, 1) * gs;
+    image.height = std::max(view.y1 - view.y0, 1) * gs;
+    image.rgba.assign(static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4, 0);
+    const std::optional<EntityPart>& body = model(mount.type + "#main");
+    const Image* coat = picture(mount.coat);
+    if (!body || coat == nullptr) return image;
+
+    const float cx = static_cast<float>(view.x0 + view.x1) / 2.0f, cy = static_cast<float>(view.y0 + view.y1) / 2.0f;
+    const float xAngle = std::atan((cx - view.mouseX) / 40.0f), yAngle = std::atan((cy - view.mouseY) / 40.0f);
+    const float degrees = kPi / 180.0f;
+    const auto turnHead = [&](EntityPart& part) {
+        if (EntityPart* head = part.find("head_parts")) {  // (AbstractEquineModel: the neck rests at 30 degrees and follows the look)
+            head->rotation[1] = xAngle * 20.0f * degrees;
+            head->rotation[0] = (30.0f - yAngle * 20.0f) * degrees;
         }
     };
-    for (const Face& f : faces) {
-        triangle(f, 0, 1, 2);
-        triangle(f, 0, 2, 3);
+    const float scale = mount.type == "horse" ? 1.1f : mount.type == "donkey" ? 0.87f : mount.type == "mule" ? 0.92f : 1.0f;  // (the renderers' own scales)
+    const Xf entity = mul(scaling({-scale, -scale, scale}), translation({0.0f, -1.501f, 0.0f}));
+    const Xf bodyTurn = rotY(-xAngle * 20.0f * degrees);
+    const Xf pose = mul(rotZ(kPi), rotX(yAngle * 20.0f * degrees));
+    const Xf toView = mul(translation({0.0f, mount.height / 2.0f + view.offsetY, 0.0f}), mul(pose, mul(bodyTurn, entity)));
+    const float pixelsPerBlock = view.scale * static_cast<float>(gs);
+    const float originX = (cx - static_cast<float>(view.x0)) * static_cast<float>(gs), originY = (cy - static_cast<float>(view.y0)) * static_cast<float>(gs);
+    std::vector<Face> faces;
+    const auto add = [&](EntityPart part, const Image* with) {
+        if (with == nullptr) return;
+        turnHead(part);
+        const std::size_t from = faces.size();
+        collect(part, Xf{}, toView, view.parts, originX, originY, pixelsPerBlock, faces);
+        for (std::size_t i = from; i < faces.size(); ++i) faces[i].picture = with;
+    };
+    add(*body, coat);
+    if (!mount.markings.empty()) add(*body, picture(mount.markings));
+    if (!mount.armor.empty()) {
+        if (const auto& layer = model("horse_armor#main")) add(*layer, picture("equipment/horse_body/" + mount.armor));
     }
+    if (mount.saddled) {
+        if (const auto& layer = model(mount.type + "#saddle")) {
+            EntityPart saddle = *layer;
+            if (EntityPart* head = saddle.find("head_parts")) {  // EquineSaddleModel: no reins with nobody riding
+                std::erase_if(head->children, [](const EntityPart& c) { return c.name == "left_saddle_line" || c.name == "right_saddle_line"; });
+            }
+            add(std::move(saddle), picture("equipment/" + mount.type + "_saddle/saddle"));
+        }
+    }
+    fill(image, faces, *coat);
     return image;
 }
 

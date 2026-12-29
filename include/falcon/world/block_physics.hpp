@@ -79,6 +79,7 @@ public:
     struct Host {
         std::function<bool(int, int, int, Block)> setBlock;                                       // change a block (neighbours are told, the mesh is redone)
         std::function<void(const std::string&, float, float, double, double, double)> sound;     // event, volume, pitch, where
+        std::function<bool(bool tnt)> explosionDecay;                                             // the *_explosion_drop_decay game rules
         std::function<std::vector<ItemStack>(Block)> drops;                                       // what a block gives when it is destroyed
         std::function<PhysicsPlayer()> player;
         std::function<void(float)> hurtPlayer;
@@ -89,6 +90,12 @@ public:
         // What falls out of the sky on a cell right now, and of which kind (Level.isRainingAt through Biome.getPrecipitationAt): rain,
         // snow, or nothing. The snow piles up and the cauldrons fill from it (precipitationTicks). Unset: nothing falls.
         std::function<weather::Precipitation(int, int, int)> precipitation;
+        // Whether the biome is cold enough there for water to freeze (Biome.warmEnoughToRain says no). Unset: nothing freezes.
+        std::function<bool(int, int, int)> coldAt;
+        // The last hours before dawn, when turtle eggs crack readily, and the baby turtles that come out of them. Unset: they never hatch.
+        std::function<bool()> beforeDawn;
+        std::function<bool()> nightTime;  // (the hours closed eyeblossoms open in) unset: they never change
+        std::function<void(const char* species, double x, double y, double z)> hatchBaby;
         std::function<void(double, double, double)> pushPlayer;                                   // adds to the player's velocity
         // The living things near an explosion besides the player (the mobs), and what it does to one: hurt it by `damage` and add
         // (pushX, pushY, pushZ) to its velocity (Explosion.hurtEntities). Unset: a bang hurts only the player.
@@ -107,10 +114,18 @@ public:
 
     // Hooks for the world: a block was placed or changed at (x, y, z).
     void blockPlaced(int x, int y, int z);
+    // The player stands with their feet at (px, py, pz), having just fallen `fallen` blocks onto it (0 when walking): farmland is trampled,
+    // a big dripleaf begins to tip. True when the block under them became a whole one, so that they have to be stood on top of it.
+    bool playerStands(double px, double py, double pz, double fallen);
     // A neighbour of this block changed: returns what the block turns into (itself if nothing). Schedules a fall for a block that may now fall.
     using Reader = std::function<Block(int, int, int)>;
     [[nodiscard]] Block afterNeighborChange(Block block, int x, int y, int z, const Reader& at);
 
+    void updateScaffolding(int x, int y, int z);      // (scaffolding.cpp)
+    void lightningCleansCopper(int x, int y, int z);  // (block_ageing.cpp)
+    // Block.onProjectileHit for bells, TNT, campfires, candles and chorus flowers; `face` is the side struck (world/redstone.hpp: kFaceName),
+    // `hitY` the height of the hit (projectile_hits.cpp).
+    void projectileHit(int x, int y, int z, int face, double hitY, bool burning);
     // Fire. canPlaceFireAt is BaseFireBlock.canBePlacedAt: the cell is empty and a fire could stand there.
     [[nodiscard]] bool canPlaceFireAt(int x, int y, int z) const;
     [[nodiscard]] Block fireStateAt(int x, int y, int z) const;  // BaseFireBlock.getState
@@ -148,8 +163,11 @@ public:
     void setFireSpreadRadius(int blocks) { fireSpreadRadius_ = blocks; }
     [[nodiscard]] bool tntExplodes() const { return tntExplodes_; }
     [[nodiscard]] long long gameTime() const { return time_; }
+    void setBedrockBurns(bool burns) { bedrockBurns_ = burns; }  // (the End)
+    void setDifficulty(int difficulty) { difficulty_ = std::clamp(difficulty, 0, 3); }
     // The game rule randomTickSpeed (3): how many blocks of each section get a random tick every game tick.
     void setRandomTickSpeed(int speed) { randomTickSpeed_ = std::max(0, speed); }
+    void setSpreadVines(bool spread) { spreadVines_ = spread; }  // (the game rule spread_vines)
     [[nodiscard]] int randomTickSpeed() const { return randomTickSpeed_; }
     // The game rule max_snow_accumulation_height (1): how many eighths of a block of snow the sky may pile up on a column. 0 lets none
     // fall, and the tallest it can be asked for is a whole block (weather::kMaxSnowLayers).
@@ -175,6 +193,47 @@ private:
     void modGrowthRandomTick(int x, int y, int z, Block b, const ModBlockBehaviour& mod);
     // LeavesBlock.randomTick: no log within six blocks (through the leaves) and it rots away, giving what `drops` says (random_ticks.cpp).
     void decayLeaves(int x, int y, int z, Block b);
+    // Stems, vines, bamboo, kelp and mushrooms (plant_ticks.cpp). False when the block is none of them.
+    bool plantRandomTick(int x, int y, int z, Block b);
+    // Copper, ice, coral, amethyst and dripstone (block_ageing.cpp). False when the block is none of them.
+    bool ageingRandomTick(int x, int y, int z, Block b);
+    bool weatherCopper(int x, int y, int z, Block b);
+    void growAmethyst(int x, int y, int z);
+    void growChorus(int x, int y, int z, Block b);
+    // ChorusPlantBlock / ChorusFlowerBlock updateShape: the branch with its sides set to what they meet, or air when nothing holds it up.
+    [[nodiscard]] Block chorusShape(Block b, int x, int y, int z, const Reader& at) const;
+    void dripstoneRandomTick(int x, int y, int z, Block b);
+    void placeDripstone(int x, int y, int z, bool down);
+    void meltIce(int x, int y, int z);
+    void frostedIceTick(int x, int y, int z, Block b);
+    // The blocks that answer a change around them a moment later (coral out of water, a sponge by it): block_ageing.cpp.
+    void scheduleSpecial(int x, int y, int z, Block b, const Reader& at);
+    void specialTick(int x, int y, int z, Block b);
+    void updateBubbleColumn(int x, int y, int z);  // (bubble_column.cpp)
+    void soak(int x, int y, int z);
+    [[nodiscard]] bool wetAround(int x, int y, int z, Block b, const Reader& at) const;
+    void vineRandomTick(int x, int y, int z, Block b);
+    void growBambooShoot(int x, int y, int z);
+    void growBamboo(int x, int y, int z, Block b, int height);
+    bool growClimber(int x, int y, int z, Block b);
+    // Bone meal on the blocks that are neither crops nor saplings (block_growth.cpp).
+    [[nodiscard]] bool canBoneMealOther(int x, int y, int z) const;
+    bool boneMealOther(int x, int y, int z);
+    bool placeDouble(int x, int y, int z, const char* name);
+    void boneMealGrass(int x, int y, int z);
+    void boneMealMoss(int x, int y, int z);
+    void growHugeMushroom(int x, int y, int z);
+    [[nodiscard]] std::string nyliumBeside(int x, int y, int z) const;
+    void dropSelf(int x, int y, int z, const std::string& name);
+    void growPitcher(int x, int y, int z, int age);
+    void growTorchflower(int x, int y, int z);
+    bool growDripleaf(int x, int y, int z);
+    void growAzaleaTree(int x, int y, int z);
+    void advancePropagule(int x, int y, int z);
+    bool otherRandomTick(int x, int y, int z, Block b);  // (false when the block is none of block_growth.cpp's)
+    [[nodiscard]] int brightness(int x, int y, int z) const;  // the brighter of the sky's and a lamp's light on a cell
+    [[nodiscard]] float cropGrowthSpeed(int x, int y, int z, int blockIndex) const;
+    bool spreadVines_ = true;
     // SaplingBlock.growTree: the tree of that species, four to six logs and their leaves, if there is room (random_ticks.cpp).
     void growSaplingTree(int x, int y, int z, Block b);
     void growTree(int x, int y, int z, const std::string& species);
@@ -203,6 +262,7 @@ private:
     std::shared_ptr<const BlockBehaviours> behaviours_;
     ItemEntities& items_;
     Host host_;
+    bool tntBlast_ = false;  // the explosion going off is primed TNT's own
     std::mt19937 rng_;
     long long time_ = 0;
     std::multimap<long long, std::array<int, 3>> due_;
@@ -214,6 +274,8 @@ private:
     int randomTickSpeed_ = 3;
     int maxSnowAccumulation_ = 1;  // the game rule max_snow_accumulation_height
     bool tntExplodes_ = true;
+    int difficulty_ = 2;  // 0 peaceful to 3 hard
+    bool bedrockBurns_ = false;
     int fireSpreadRadius_ = 128;
     ModBlockTickHost modTicker_;
     std::set<std::array<int, 3>> modTickPositions_;  // where a mod block that ticks every game tick stands

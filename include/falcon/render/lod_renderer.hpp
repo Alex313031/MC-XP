@@ -1,5 +1,7 @@
 #pragma once
 
+#include "falcon/render/lod_horizon.hpp"
+
 // Levels of detail for the terrain beyond the chunks that are really loaded: the ground only, from the seed's noise (worldgen/lod_surface.hpp), drawn the way Distant Horizons and
 // Voxy draw it: every cell of a tile is a column like a block, with a flat top and a wall where the next cell is lower, and every face is drawn with the texture of the block it is
 // (grass, earth, stone, leaves ...), tiled once a block, tinted by the biome, shaded by its direction and lit with the game's own light map, so it blends into the chunks; the wall is
@@ -8,7 +10,7 @@
 //
 // The world is cut into tiles of 32 x 32 cells. A tile of level L has cells of cmin * 2^L blocks, so the tiles of the next level are twice as wide, and which level a place gets
 // is decided by a quadtree: a tile is split into its four halves while its cells would look too coarse from the camera (a cell of more than k times its distance), so the
-// detail falls off smoothly out to the LOD radius. Tiles are made by the world's worker threads in three circles: a coarse stand-in fills the gap at once, then the
+// detail falls off smoothly out to the LOD radius. Tiles are made by the world's worker threads in three circles: the
 // near circle is made from the exact heights, the middle from a sparse corrected surface and the far end from the interpolated preliminary surface; kept while they
 // might be needed again, and drawn in a pass of their own: its own near and far plane, so that the depth buffer stays precise to 130 000 blocks,
 // and then the depth is cleared and the real chunks are drawn over it.
@@ -79,22 +81,33 @@ struct LodStats {
 struct LodTextures {
     std::uint16_t grassTop = 0, grassSide = 0, dirt = 0, stone = 0, deepslate = 0, sand = 0, sandstone = 0, snow = 0, snowSide = 0, terracotta = 0, mycelium = 0, myceliumSide = 0,
                   gravel = 0, water = 0, ice = 0, lava = 0, log = 0;
+                  std::array<std::uint16_t, 8> logs{};  // the trunk of each leaf kind (as `leaves`); 0: `log`
+    // The Nether's and the End's predicted ground (the real columns carry their own pictures).
+    std::uint16_t netherrack = 0, soulSand = 0, basalt = 0, basaltSide = 0, blackstone = 0, crimsonNylium = 0, crimsonNyliumSide = 0, warpedNylium = 0, warpedNyliumSide = 0,
+                  endStone = 0, bamboo = 0, chorus = 0, chorusFlower = 0;
     std::array<std::uint16_t, 8> leaves{};  // by LodTrees::kind (0 is not used)
     bool operator==(const LodTextures&) const = default;
 };
 
 class LodRenderer {
 public:
+    // The tile's ground in kOccluders x kOccluders squares: the height up to which each is solid (the lowest of its columns' ground), for LodHorizon.
+    static constexpr int kOccluders = 4;
+    using Solid = std::array<std::int16_t, kOccluders * kOccluders>;
+    static constexpr std::int16_t kNoSolid = -32768;
     // `trees`: what each biome grows, by biome id (Decorator::treeFacts), so that forests are drawn; `seed`: the world's, which scatters the far crowns. (The chunks' own
     // trees are the game's placed features; the far crowns are this client's approximation of them, not their positions.)
     // `models` has the pictures (and the colour maps) the faces are drawn with.
-    LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models);
+    LodRenderer(std::shared_ptr<const worldgen::OverworldGenerator> generator, std::vector<worldgen::LodTrees> trees, std::int64_t seed, PriorityPool& pool, BlockModels& models,
+                std::function<std::pair<std::uint16_t, std::uint16_t>(Block)> layers = {});
     ~LodRenderer();
     LodRenderer(const LodRenderer&) = delete;
     LodRenderer& operator=(const LodRenderer&) = delete;
 
     // A change of strength makes every tile again; a change of radius only changes which ones are wanted.
     void setSettings(const LodSettings& settings);
+    // The Smooth Lighting option, which the far terrain follows as the chunks do.
+    void setSmoothLighting(bool on);
     [[nodiscard]] const LodSettings& settings() const { return settings_; }
 
     // The fog of the world while LODs are on: start and end (blocks). The real chunks are not fogged at their own edge, the fog is for the far end of the LODs.
@@ -102,7 +115,10 @@ public:
 
     // Main thread, every frame: decides which tiles are wanted round the camera, asks for the ones that are missing, and puts finished ones on the GPU for at most
     // `uploadBudgetMs`. `nearChunks` is the radius (chunks) of the real world, which the LODs do not draw over.
-    void update(double camX, double camZ, int nearChunks, double uploadBudgetMs);
+    // `zoom`: how many times the view is zoomed in (1: the normal view; a spyglass is 10). The quadtree is chosen by how large a cell is on the screen,
+    // so a zoomed view refines the LODs further out, and while zoomed the tiles in the direction looked at are asked for first. `lookX`/`lookZ`: that direction
+    // on the ground plane (unit length, the camera's forward vector when the LODs are updated).
+    void update(double camX, double camZ, int nearChunks, double uploadBudgetMs, double zoom = 1.0, double lookX = 0.0, double lookZ = 0.0, double viewHalfDegrees = 60.0);
     // Draws the LODs (the framebuffer's depth is left with them in it: the caller clears it before drawing the chunks). `view` is the camera's view matrix (rotation; the
     // world is drawn relative to the camera), the camera's place is in blocks. `lightmapTexture` is the world's light map (sky light across, block light down): LODs are lit with its
     // brightest sky, so they follow the time of day like the chunks. The pictures must have been uploaded (BlockModels::uploadPending).
@@ -112,6 +128,15 @@ public:
     // -1: no cut.
     void render(const Matrix4f& view, float fovDegrees, float aspect, double camX, double camY, double camZ, int nearChunks, const std::array<float, 3>& fogColor,
                 const std::array<float, 2>& envFog, gl::GLuint lightmapTexture, int fogNearChunks = -1, int holeChunkX = 0, int holeChunkZ = 0, int holeRadius2 = -1);
+
+    // Drawn through a shader pack's program instead of the LODs' own: the caller has set the program and the state, `viewProj` is what that
+    // program projects with (for the frustum test) and `tile` is told where each tile is (from the camera) and how wide its cells are.
+    struct PackDraw {
+        const Matrix4f* viewProj;
+        std::function<void(float x, float y, float z, float cell)> tile;
+    };
+    void setPackDraw(const PackDraw* pack) { pack_ = pack; }
+    [[nodiscard]] float floorLayer() const { return static_cast<float>(textures_.gravel); }
 
     [[nodiscard]] LodStats stats() const { return stats_; }
 
@@ -155,22 +180,36 @@ public:
     static constexpr std::size_t kKeepRealSummaries = 14000;
     // The most bands a wall has (the canopy, the topmost block, up to two layers of earth or sand, stone, deepslate), and so the most quads of a cell: its top and four such walls.
     static constexpr int kMaxBands = 6;
-    static constexpr int kMaxQuadsPerCell = 1 + 4 * kMaxBands;
+    static constexpr int kMaxQuadsPerCell = 3 + 4 * kMaxBands;  // top, underside of a crown, ground below it, four walls
 
-    // 12 bytes: the place in the tile (x and z in cells, y in blocks), the picture (a layer of the texture array), the tint with the face's shade already in it, and which way the face
-    // looks (kFaceTop, kFaceNorth, kFaceSouth, kFaceWest or kFaceEast, which says how the picture is laid on it) in the low three bits of `face`, and which of the quad's four corners the
-    // vertex is (0..3) in the two bits from kCornerShift on (the shader grows each quad a little by it, so that no crack is left between quads); bit kFlatPictureBit says the picture is the sea's: it is
-    // read at its smallest size (one colour), so the sea is the same colour near and far (a picture read at a larger size was a third brighter than the same sea far away).
+    // 16 bytes: the place in the tile (x and z in cells, y in blocks), the picture (a layer of the texture array), the
+    // tint with the face's shade already in it, which way the face looks and the quad's corner and voxel AO (in `face`),
+    // and the sky/block light levels (0..255, the level times 17, so a normalised byte attribute is level/15) the light
+    // map is sampled with, exactly as the chunks' own vertices carry them. The two light bytes and two padding bytes are
+    // the vertex's second four-byte attribute.
+    // bit 5 of `face` says the picture is the sea's: it is read at its smallest size (one colour), so the sea is the same
+    // colour near and far; the two bits from kAoShift hold the per-vertex voxel ambient occlusion (0 darkest .. 3 open).
     struct Vertex {
         std::int16_t x, y, z;
         std::uint16_t layer;
         std::uint8_t r, g, b, face;
+        std::uint8_t sky = 255, block = 0, pad0 = 0, pad1 = 0;
     };
+    static_assert(sizeof(Vertex) == 16, "the LOD GPU vertex format is 16 bytes");
     static constexpr std::uint8_t kFaceTop = 0, kFaceNorth = 1, kFaceSouth = 2, kFaceWest = 3, kFaceEast = 4;
     static constexpr int kFaceMask = 7, kCornerShift = 3, kCornerMask = 3;
     static constexpr std::uint8_t kFlatPictureBit = 32;
+    static constexpr int kAoShift = 6;
     // The columns of a tile as vertices (four to a quad), and the lowest and highest y among them. (Public for the tests.)
-    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY);
+    [[nodiscard]] static std::vector<Vertex> buildColumns(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY, bool smooth = true, bool floatingIslands = false);
+    // The blocks one chunk's island features make (world/features.hpp), for a data pack's sky islands. Set before the first tile is asked for.
+    using IslandSource = std::function<void(int chunkX, int chunkZ, std::vector<std::array<int, 3>>& blocks)>;
+    void setIslands(IslandSource source);
+    // The same tile as full 3D voxel sections (solid/water cells over the tile's vertical range), greedy-meshed face by face.
+    [[nodiscard]] static std::vector<Vertex> buildVoxels(const worldgen::LodGrid& grid, int cell, const LodTextures& textures, float& minY, float& maxY);
+    // Puts the quads in the order of the way they look (tops, north, south, west, east), so that the ways the camera cannot see are left out of the draw.
+    // Returns the vertices of each. (Public for the tests.)
+    static std::array<std::uint32_t, 5> groupByFace(std::vector<Vertex>& vertices);
     // Softens the real/predicted edge by moving the heights of the columns within two cells of it part of the way
     // toward the other kind (only the height; materials change at a wall). Public for the tests.
     static void blendHybrid(worldgen::LodGrid& grid);
@@ -195,9 +234,11 @@ private:
     };
     enum class State : std::uint8_t { Requested, Uploaded };
     struct Tile {
+        Solid solid{};
         State state = State::Requested;
         int buffer = -1;                // where its vertices are (Uploaded): the buffer, the first vertex and how many
         std::uint32_t first = 0, count = 0;
+        std::array<std::uint32_t, 5> faces{};  // how many of the vertices look each way (kFaceTop .. kFaceEast), which is the order they are in
         float minY = 0.0f, maxY = 0.0f; // the height range, skirt included
         // When the view last wanted this tile, in seconds since the renderer started: what eviction goes by. (Seconds,
         // not frames: a hundred and twenty frames is half a second at 240 a second and twelve at ten, and how long a
@@ -210,13 +251,31 @@ private:
         bool hybrid = false;            // its last build had real summaries under it
         bool fullReal = false;          // ... and every column was real
         int realColumns = 0, totalColumns = 0;  // columns of the last build that came from a real chunk summary
+        // The Bayer-dither fade-in of a newly uploaded tile: when it arrived on the GPU (seconds since the renderer started), -1 once it
+        // is solid (or was rebuilt in place, which swaps without a fade). Over 400 ms the tile's pixels dissolve in, stippled, over its
+        // coarser parent while that is still there (SeedGen Vulkanite's fade).
+        double fadeStartSec = -1.0;
+        // Built while the view was zoomed in: kept longer after zooming out (15 s), so zooming back in does not rebuild it.
+        bool zoomOnly = false;
+        std::uint64_t listId = 0;  // the draw list it was last part of
+        TileKey fadeFrom{};        // the coarser tile it is dissolving in over, when `replacing`
+        bool replacing = false;
     };
     struct Draw {
         Tile* tile;
         TileKey key;
-        float bias;
+        Tile* partner = nullptr;  // set: this is a coarser tile dissolving out, pixel for pixel as `partner` dissolves in over it
+        bool hidden = false;       // behind nearer ground this frame (see cullHidden)
     };
+    const PackDraw* pack_ = nullptr;
+    LodHorizon horizon_;
+    bool hiddenValid_ = false;  // the draw list's `hidden` flags hold for a camera within a block of these
+    double hiddenX_ = 0.0, hiddenY_ = 0.0, hiddenZ_ = 0.0;
+    std::vector<std::pair<float, std::uint32_t>> nearOrder_, occluderQueue_;  // (kept between frames: no allocating)
+
     struct Result {
+        Solid solid{};
+        std::array<std::uint32_t, 5> faces{};
         TileKey key;
         int epoch;
         float priority = 0.0f;  // the job's priority, kept so the uploads go nearest-first too
@@ -246,9 +305,12 @@ private:
     struct Wanted {
         TileKey key;
         double distance;
+        double priority = 0.0;  // the order the tiles are built in: distance, weighted by how far off the view axis a tile is while zoomed
     };
 
     [[nodiscard]] static Detail detailOf(int detail);
+    // The build priority of a tile at `centre` (world blocks): its distance, multiplied up when it is away from the direction looked at while zoomed in.
+    [[nodiscard]] double buildPriority(double distance, double centreX, double centreZ, double camX, double camZ) const;
     // "The view wants this tile now": what keeps a tile from being evicted while it is on the screen.
     void touch(Tile& tile) { tile.lastUsedSec = nowSec_; }
     [[nodiscard]] int cellOf(int level) const { return detail_.cellMin << level; }
@@ -275,7 +337,10 @@ private:
     bool allocate(std::uint32_t count, int& buffer, std::uint32_t& first);
     void release(int buffer, std::uint32_t first, std::uint32_t count);
 
+    int dimension_ = 0;  // 0 Overworld, 1 Nether, 2 End: which ground the predicted columns are drawn as
     std::shared_ptr<const worldgen::LodSurface> surface_;
+    struct Islands;  // what the island features have made, kept a chunk at a time
+    std::shared_ptr<Islands> islands_;
     PriorityPool& pool_;
     std::shared_ptr<Shared> shared_;
     LodSettings settings_;
@@ -287,7 +352,9 @@ private:
     BlockModels& models_;
     LodTextures textures_;
     ShaderProgram program_;
-    gl::GLint uViewProj_ = -1, uOffset_ = -1, uCell_ = -1, uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1, uTex_ = -1, uLightmap_ = -1, uHoleOrigin_ = -1, uHoleRadius2_ = -1;
+    gl::GLint uViewProj_ = -1, uOffset_ = -1, uCell_ = -1, uFogColor_ = -1, uFogRange_ = -1, uEnvFog_ = -1, uTex_ = -1, uLightmap_ = -1, uHoleOrigin_ = -1, uHoleRadius2_ = -1,
+              uTileFade_ = -1;
+    int uGrain_ = -1;
     gl::GLuint vao_ = 0, indexBuffer_ = 0;
     // The vertices of every tile sit in a few big buffers (a buffer for each tile would be thousands of allocations).
     static constexpr std::uint32_t kVerticesPerBuffer = 1u << 20;
@@ -312,6 +379,12 @@ private:
     std::uint64_t storeVersion_ = 0;
     void invalidateLists();
     void invalidateDraws();
+    std::unordered_set<TileKey, TileKeyHash> splitWas_, splitNow_;  // hysteresis: a parent that was split stays split a little longer
+    std::uint64_t listId_ = 0;  // counts the draw lists made
+    double viewHalf_ = 1.0;   // half the width of the view, in radians
+    bool smooth_ = true;
+    double splitZoom_ = 1.0;  // the zoom the selection under way refines for (select)
+    double splitScale_ = 1.0;  // above 1 when the whole selection would not fit: a cell may then be that much wider for its distance
     std::vector<Wanted> wanted_;  // the leaves of the quadtree this frame
     // The store entries of `wanted_`, resolved once (nullptr: wanted but not there). Kept while the wanted set and the
     // store are unchanged, so a still camera needs no hash lookups at all. (`loopComplete_`: every wanted tile was
@@ -324,16 +397,19 @@ private:
     bool selectValid_ = false;
     double selectCamX_ = 0.0, selectCamZ_ = 0.0;
     int selectNear_ = 0, selectRadius_ = 0, selectTop_ = 0;
+    double selectZoom_ = 1.0;
+    double lookX_ = 0.0, lookZ_ = 1.0;  // where the view looks on the ground plane (the zoom's cone direction)
+    double selectLookX_ = 0.0, selectLookZ_ = 1.0;  // the direction the wanted list's priorities were computed for
+    double zoom_ = 1.0;  // how many times the view is zoomed in (1: normal); set by update()
     std::vector<Draw> draws_;     // the tiles drawn last frame, kept to be filled again (the frame makes no allocations of its own)
     std::uint64_t drawsVersion_ = 0;
     bool drawsValid_ = false;
 
     // The pool's thread count as the tile bands use it, read once a frame (the pool's own lock is taken for it).
-    int bands_ = 1;
     // Seconds since the renderer was made, from the same clock every frame (the tiles' ages for eviction).
     std::chrono::steady_clock::time_point clockStart_ = std::chrono::steady_clock::now();
     double nowSec_ = 0.0;
-    // Where the camera is going (blocks a second, smoothed): the tiles the quadtree will want a moment from now are made before they are, so that walking does not meet a coarse stand-in.
+    // Where the camera is going (blocks a second, smoothed): the tiles the quadtree will want a moment from now are made before they are.
     double lastCamX_ = 0.0, lastCamZ_ = 0.0, velocityX_ = 0.0, velocityZ_ = 0.0;
     bool haveLastCam_ = false;
     std::chrono::steady_clock::time_point lastCamTime_;

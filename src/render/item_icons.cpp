@@ -430,10 +430,11 @@ Image rasterize(const BlockModels& models, const std::vector<ModelQuad>& quads, 
         const bool front = nz > 0;
         const bool twoSided = quad.type != RenderType::Opaque;
         if (!front && !twoSided) continue;
-        // The game's own GUI lighting for block models (Lighting.ITEMS_3D with light.glsl): two lamps,
-        // normalize(0.2, 1, -0.7) and normalize(-0.2, 1, 0.7), placed in the model's own space, and
+        // The game's own GUI lighting for block models (Lighting's ITEMS_3D with light.glsl): two lamps fixed to the screen, not to the
+        // block. They are normalize(0.2, 1, -0.7) and normalize(-0.2, 1, 0.7) turned by rotationYXZ(1.082104, 3.237586, 0) after
+        // rotationYXZ(-pi/8, 3pi/4, 0), and the face's normal is turned as the display turns the block:
         //   shade = min(1, (max(0, dot(L0, n)) + max(0, dot(L1, n))) * 0.6 + 0.4).
-        // A cube comes out at 1.0 on top, 0.74 on north and south, 0.50 on east and west and 0.4 underneath.
+        // A cube comes out at 1.0 on top, 0.65 on the left face and 0.4 on the right one.
         double shade = 1.0;
         if (litLikeBlock && quad.shade) {
             const auto& q0 = quad.pos[0];
@@ -441,14 +442,15 @@ Image rasterize(const BlockModels& models, const std::vector<ModelQuad>& quads, 
             const auto& q2 = quad.pos[2];
             const double a[3] = {q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]};
             const double b[3] = {q2[0] - q0[0], q2[1] - q0[1], q2[2] - q0[2]};
-            double m[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+            Vec3 m{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
             const double mlen = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
             if (mlen > 1e-9) {
                 for (double& c : m) c /= mlen;
-                constexpr double kL0[3] = {0.161696, 0.808479, -0.565936};
-                constexpr double kL1[3] = {-0.161696, 0.808479, 0.565936};
-                const double d0 = std::max(0.0, kL0[0] * m[0] + kL0[1] * m[1] + kL0[2] * m[2]);
-                const double d1 = std::max(0.0, kL1[0] * m[0] + kL1[1] * m[1] + kL1[2] * m[2]);
+                const Vec3 n = rotateXYZ(m, display.rotation);
+                constexpr double kL0[3] = {-0.933436, 0.262691, -0.244299};
+                constexpr double kL1[3] = {-0.103571, 0.976612, 0.188394};
+                const double d0 = std::max(0.0, kL0[0] * n[0] + kL0[1] * n[1] + kL0[2] * n[2]);
+                const double d1 = std::max(0.0, kL1[0] * n[0] + kL1[1] * n[1] + kL1[2] * n[2]);
                 shade = std::min(1.0, (d0 + d1) * 0.6 + 0.4);
             }
         }
@@ -795,6 +797,97 @@ ItemIcons::Rendered ItemIcons::renderPart(const IconPart& part, int size, int st
                 addPart(addPart, *tridentModel_, 0.0f, 0.0f, 0.0f);
                 r.kind = "entity";
                 r.image = rasterize(models_, quads, info->display.count("gui") != 0 ? info->display.at("gui") : defaultGui(), true, {}, size, &it->second);
+                return r;
+            }
+        }
+        // Heads, the shield, the conduit and the decorated pot: the game's entity model and picture, placed as the item file's "transformation"
+        // says (a head and a shield are modelled upside down) and shown by the item's "gui" transform.
+        {
+            struct Piece {
+                const char* model;
+                const char* picture;
+                const char* skip;  // a part of the model not to draw
+            };
+            std::vector<Piece> pieces;
+            std::array<float, 3> move{0.0f, 0.0f, 0.0f};
+            float flip = -1.0f;  // y and z
+            const auto head = [&](const char* model, const char* picture) {
+                pieces.push_back({model, picture, ""});
+                move = {0.5f, 0.0f, 0.5f};
+            };
+            if (part.special == "player_head") {
+                head("player_head", "player/wide/steve");
+            } else if (part.special == "head") {
+                const std::string& k = part.specialDetail;
+                if (k == "skeleton") head("skeleton_skull", "skeleton/skeleton");
+                if (k == "wither_skeleton") head("wither_skeleton_skull", "skeleton/wither_skeleton");
+                if (k == "zombie") head("zombie_head", "zombie/zombie");
+                if (k == "creeper") head("creeper_head", "creeper/creeper");
+                if (k == "piglin") head("piglin_head", "piglin/piglin");
+                if (k == "dragon") head("dragon_skull", "enderdragon/dragon");
+            } else if (part.special == "shield") {
+                pieces.push_back({"shield", "shield/shield_base_nopattern", ""});
+            } else if (part.special == "conduit") {
+                pieces.push_back({"conduit#shell", "conduit/base", ""});
+                move = {0.5f, 0.5f, 0.5f};
+                flip = 1.0f;
+            } else if (part.special == "decorated_pot") {
+                pieces.push_back({"decorated_pot_sides", "decorated_pot/decorated_pot_side", ""});
+                pieces.push_back({"decorated_pot_base", "decorated_pot/decorated_pot_base", "bottom"});  // (drawn over the sides: the bottom is not seen)
+                flip = 1.0f;
+            }
+            Image whole = blankImage(size);
+            bool drawn = !pieces.empty();
+            for (const Piece& piece : pieces) {
+                std::string error;
+                const std::string key = std::string("minecraft:") + piece.model + (std::strchr(piece.model, '#') != nullptr ? "" : "#main");
+                const auto model = loadEntityModel(models_.resources().dataRoot(), key, error);
+                const std::string textureName = std::string("entity/") + piece.picture;
+                auto it = textures_.find(textureName);
+                if (it == textures_.end()) {
+                    Image image;
+                    if (const auto bytes = models_.resources().readBytes(ResourceLocation("minecraft", "textures/" + textureName + ".png"))) {
+                        if (auto decoded = decodePng(*bytes); decoded && !decoded->empty()) image = std::move(*decoded);
+                    }
+                    it = textures_.emplace(textureName, std::move(image)).first;
+                }
+                if (!model || it->second.empty()) {
+                    drawn = false;
+                    break;
+                }
+                std::vector<ModelQuad> quads;
+                // ModelPart.translateAndRotate: a corner turns about X, then Y, then Z, then moves to the part's place in its parent.
+                const auto addPart = [&](const auto& self, const EntityPart& p, const auto& place) -> void {
+                    const auto here = [&](std::array<float, 3> v) {
+                        for (int axis = 0; axis < 3; ++axis) {
+                            const float c = std::cos(p.rotation[static_cast<std::size_t>(axis)]), s = std::sin(p.rotation[static_cast<std::size_t>(axis)]);
+                            const std::size_t a = static_cast<std::size_t>((axis + 1) % 3), b = static_cast<std::size_t>((axis + 2) % 3);
+                            const float va = v[a], vb = v[b];
+                            v[a] = va * c - vb * s;
+                            v[b] = va * s + vb * c;
+                        }
+                        for (std::size_t i = 0; i < 3; ++i) v[i] += p.offset[i];
+                        return place(v);
+                    };
+                    for (const EntityPolygon& poly : p.polygons) {
+                        ModelQuad q;
+                        for (std::size_t i = 0; i < 4; ++i) {
+                            const std::array<float, 3> v = here({poly.vertex[i][0], poly.vertex[i][1], poly.vertex[i][2]});
+                            q.pos[i] = {v[0] / 16.0f + move[0], flip * v[1] / 16.0f + move[1], flip * v[2] / 16.0f + move[2]};
+                            q.uv[i] = {poly.vertex[i][3], poly.vertex[i][4]};
+                        }
+                        quads.push_back(q);
+                    }
+                    for (const EntityPart& child : p.children) {
+                        if (child.name != piece.skip) self(self, child, std::function<std::array<float, 3>(std::array<float, 3>)>(here));
+                    }
+                };
+                addPart(addPart, *model, std::function<std::array<float, 3>(std::array<float, 3>)>([](std::array<float, 3> v) { return v; }));
+                drawOver(whole, rasterize(models_, quads, info->display.count("gui") != 0 ? info->display.at("gui") : defaultGui(), true, {}, size, &it->second));
+            }
+            if (drawn) {
+                r.kind = "entity";
+                r.image = std::move(whole);
                 return r;
             }
         }

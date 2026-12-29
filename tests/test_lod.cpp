@@ -80,15 +80,32 @@ LodColumn sea() {
 
 std::size_t quadsOf(const std::vector<LodRenderer::Vertex>& v) { return v.size() / 4; }
 
+// What the renderer skips as hidden behind nearer ground: it must err to drawing.
+void testHorizon() {
+    falcon::LodHorizon horizon;
+    horizon.clear();
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, -100.0f));  // nothing added: everything is seen
+    horizon.add(-200.0f, 100.0f, 400.0f, 20.0f);               // a wide hill ahead, 20 above the eyes
+    CHECK(horizon.hidden(-32.0f, 1000.0f, 64.0f, 10.0f));      // low ground far behind it
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, 300.0f));    // a mountain that rises over it
+    CHECK(!horizon.hidden(-32.0f, -1000.0f, 64.0f, 10.0f));    // behind the camera: the hill is not in the way
+    CHECK(!horizon.hidden(3000.0f, 1000.0f, 64.0f, 10.0f));     // past the side of the hill
+    CHECK(!horizon.hidden(-32.0f, -32.0f, 64.0f, -10.0f));     // under the camera
+    horizon.clear();
+    horizon.add(-200.0f, 100.0f, 400.0f, -50.0f);              // ground below the eyes hides only what is far lower
+    CHECK(!horizon.hidden(-32.0f, 1000.0f, 64.0f, -60.0f));
+    CHECK(horizon.hidden(-32.0f, 1000.0f, 64.0f, -600.0f));
+}
+
 void testFlatSea() {
     const LodGrid grid = makeGrid([](int, int) { return sea(); });
     float lo = 0, hi = 0;
     const auto vertices = LodRenderer::buildColumns(grid, 8, textures(), lo, hi);
-    // One top quad for each row (the whole row is alike), and one wall along each of the four edges.
-    CHECK(quadsOf(vertices) == static_cast<std::size_t>(kCells + 4));
+    // One top quad for each row (the whole row is alike), and no edge walls: sea meets sea.
+    CHECK(quadsOf(vertices) == static_cast<std::size_t>(kCells));
     CHECK(vertices.size() % 4 == 0);
     CHECK(hi == 63.0f);
-    CHECK(lo == 63.0f - (2 * 8 + 4));  // the edge walls hang 2 cells + 4 blocks under the top
+    CHECK(lo == 63.0f);
 }
 
 void testStepInTheGround() {
@@ -96,13 +113,11 @@ void testStepInTheGround() {
     const LodGrid grid = makeGrid([](int i, int) { return i < kCells / 2 ? sea() : land(80); });
     float lo = 0, hi = 0;
     const auto vertices = LodRenderer::buildColumns(grid, 8, textures(), lo, hi);
-    // Three runs in every row: the sea, the one sea cell at the foot of the step (the land beside it rises above, so
-    // it is shaded: LodRenderer's lightOf), and the land. The wall of the step (one quad: the higher side makes it,
-    // along the whole column); the edge walls: west and east one each, north and south one for each half (the two
-    // halves differ).
-    CHECK(quadsOf(vertices) == static_cast<std::size_t>(3 * kCells + 1 + 1 + 1 + 2 + 2));
+    // Two runs in every row (water is not shaded by the step beside it): the sea and the land. The wall of the step (one quad), and the land's deep edge walls
+    // (east, north and south, each passing into deepslate: two quads each). The sea has none.
+    CHECK(quadsOf(vertices) == static_cast<std::size_t>(2 * kCells + 7));
     CHECK(hi == 80.0f);
-    CHECK(lo == 63.0f - 20.0f);
+    CHECK(lo == 80.0f - 80.0f);
     // The step's wall is as tall as the step: some vertex of it is at 63 and some at 80, and it is x = kCells / 2 (cells) wide in no way: its two x are equal.
     bool found = false;
     for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
@@ -113,7 +128,7 @@ void testStepInTheGround() {
 }
 
 void testShadesAndColours() {
-    const LodGrid grid = makeGrid([](int i, int) { return i < kCells / 2 ? land(70, 200, 100, 50) : land(70, 200, 100, 50); });
+    const LodGrid grid = makeGrid([](int i, int) { return i < kCells / 2 ? land(170, 200, 100, 50) : land(170, 200, 100, 50); });
     float lo = 0, hi = 0;
     const auto vertices = LodRenderer::buildColumns(grid, 4, textures(), lo, hi);
     // The tops have the tint of the ground as it is (the picture of the stone); the walls (here only the edge ones) are the stone picture, untinted, shaded like a block's sides (0.6
@@ -122,7 +137,11 @@ void testShadesAndColours() {
     for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
         const auto& v = vertices[q];
         CHECK(v.layer == 4);
-        for (std::size_t k = 0; k < 4; ++k) CHECK(((vertices[q + k].face >> LodRenderer::kCornerShift) & LodRenderer::kCornerMask) == static_cast<int>(k));  // each corner says which it is (the shader grows quads by it)
+        for (std::size_t k = 0; k < 4; ++k) {
+            CHECK(((vertices[q + k].face >> LodRenderer::kCornerShift) & LodRenderer::kCornerMask) == static_cast<int>(k));  // each corner says which it is (the shader grows quads by it)
+            CHECK(((vertices[q + k].face >> LodRenderer::kAoShift) & 3u) == 3u);  // column surfaces are open at every corner; avoid full voxel AO on every LOD face
+            CHECK(vertices[q + k].sky == 255 && vertices[q + k].block == 0);       // predicted columns use open-sky light in the chunk lightmap
+        }
         if (v.y == vertices[q + 1].y && v.y == vertices[q + 2].y) {
             ++tops;
             CHECK(v.r == 200 && v.g == 100 && v.b == 50);
@@ -199,8 +218,8 @@ void testCanopyStandsOnTheGround() {
         return c;
     });
     float lo = 0, hi = 0;
-    const auto bands = wallBandsAtMiddle(LodRenderer::buildColumns(grid, 8, textures(), lo, hi));
-    // The crown's side is its leaves over the tree's trunk (a picture of wood under the leaves, so that the tree of a forest's edge is a tree and not a leafy pillar).
+    const auto bands = wallBandsAtMiddle(LodRenderer::buildColumns(grid, 2, textures(), lo, hi));
+    // The crown's side is its leaves over the tree's trunk near the loaded chunks (a picture of wood under the leaves, so that the tree of a forest's edge is a tree and not a leafy pillar).
     CHECK(bands.size() == 5);
     if (bands.size() == 5) {
         CHECK(bands[0].high == 80 && bands[0].low == 76 && bands[0].layer == 23 && bands[0].r == 24 && bands[0].g == 54 && bands[0].b == 12);  // the leaves, tinted (x 0.6)
@@ -209,6 +228,10 @@ void testCanopyStandsOnTheGround() {
         CHECK(bands[3].high == 74 && bands[3].low == 71 && bands[3].layer == 3);                                                               // earth
         CHECK(bands[4].high == 71 && bands[4].low == 60 && bands[4].layer == 4);                                                               // stone
     }
+    // Past the near range the trunk stripe is left out: only the canopy and the ground bands remain.
+    const auto farBands = wallBandsAtMiddle(LodRenderer::buildColumns(grid, 8, textures(), lo, hi));
+    CHECK(farBands.size() == 4);
+    if (farBands.size() == 4) CHECK(farBands[0].layer == 23 && farBands[1].layer == 2);
 }
 
 void testDeepslateUnderZero() {
@@ -219,7 +242,7 @@ void testDeepslateUnderZero() {
         return c;
     });
     float lo = 0, hi = 0;
-    const auto vertices = LodRenderer::buildColumns(grid, 128, textures(), lo, hi);  // a wide cell: the edge walls hang 260 blocks
+    const auto vertices = LodRenderer::buildColumns(grid, 128, textures(), lo, hi);  // a wide cell: the apron is capped at 320 blocks
     bool deepslateBelowFour = false, stoneAboveFour = false;
     for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
         const int low = std::min(vertices[q].y, vertices[q + 1].y), high = std::max(vertices[q].y, vertices[q + 1].y);
@@ -302,9 +325,26 @@ void testRealColumnPictures() {
         }
     }
     CHECK(tops == kCells);  // one merged top row a row
-    CHECK(sides > 0);
+    CHECK(sides == 0);  // (a sea that goes on past the tile has no edge walls)
     CHECK(hi == 70.0f);
-    CHECK(lo == 70.0f - (2 * 8 + 4));  // the edge walls still hang the usual skirt
+    CHECK(lo == 70.0f);
+}
+
+// The quads are put in the order of the way they look, and nothing is lost or changed by it: the renderer leaves out whole ranges by those counts.
+void testQuadsGroupedByFace() {
+    const LodGrid grid = makeGrid([](int i, int j) { return land(64 + (i * 7 + j * 3) % 9); });
+    float lo = 0, hi = 0;
+    auto vertices = LodRenderer::buildColumns(grid, 8, textures(), lo, hi);
+    const std::size_t before = vertices.size();
+    const auto counts = LodRenderer::groupByFace(vertices);
+    CHECK(vertices.size() == before);
+    std::size_t at = 0;
+    for (std::size_t face = 0; face < counts.size(); ++face) {
+        CHECK(counts[face] % 4 == 0);
+        CHECK(counts[face] > 0);
+        for (std::size_t k = 0; k < counts[face]; ++k, ++at) CHECK((vertices[at].face & LodRenderer::kFaceMask) == static_cast<int>(face));
+    }
+    CHECK(at == before);
 }
 
 // Synthetic costs and sizes of the hybrid data: the extractor, the mesher on a worst-case tile, the blend, and the
@@ -407,7 +447,7 @@ void testRealWallGap() {
     }
     CHECK(blockQuads >= 1);  // the floating block, one block tall
     CHECK(belowQuads >= 1);  // the ground below the gap
-    CHECK(gapQuads == 0);    // and nothing drawn through the air between them
+    CHECK(gapQuads >= 1);    // the space between is closed in shadow: left open, the sky showed through the hill
 }
 
 // The summary extractor: a synthetic chunk with grass, a sea column and a tree column, made from the same blocks a real
@@ -524,6 +564,29 @@ void testRealChunkSummary() {
     for (int i = 0; i < kRuns; ++i) (void)falcon::worldgen::buildLodChunkSummary(chunk, {0, 0}, static_cast<std::uint32_t>(i));
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() / kRuns;
     std::printf("real chunk summary: %.3f ms/chunk (synthetic, one core)\n", ms);
+}
+
+// The block light a summary works out by itself, for chunks the light engine never lit: lamps under the open sky only.
+void testLampLight() {
+    const auto& registry = falcon::blockRegistry();
+    const falcon::Block stone = *registry.find("stone");
+    const falcon::Block torch = *registry.find("torch");
+    const falcon::Block glowstone = *registry.find("glowstone");
+
+    falcon::Chunk chunk;
+    for (int z = 0; z < 16; ++z) {
+        for (int x = 0; x < 16; ++x) setBlockIn(chunk, x, 64, z, stone);
+    }
+    setBlockIn(chunk, 3, 65, 3, torch);       // on the ground
+    setBlockIn(chunk, 12, 40, 12, glowstone);  // underground: its light must not come up through the stone
+    auto biomes = std::make_shared<falcon::BiomeGrid>();
+    biomes->ids.fill(0);
+    chunk.biomes = biomes;
+
+    const auto summary = falcon::worldgen::buildLodChunkSummary(chunk, {0, 0}, 1);
+    CHECK(summary.at(3, 3).block == 14);
+    CHECK(summary.at(7, 3).block == 10);
+    CHECK(summary.at(12, 12).block == 0);
 }
 
 // How the run walk may end, and what the last run is then drawn as. Only a run still going at the depth limit is the
@@ -647,6 +710,167 @@ void testLodStore() {
     fs::remove_all(root, ec);
 }
 
+// The voxel mesher carries the real column's sky/block levels into every vertex (level x 17, the normalised byte
+// attribute the light map samples with); predicted columns carry open sky.
+void testVertexLights() {
+    const LodGrid grid = makeGrid([](int i, int) {
+        LodColumn c = land(70);
+        if (i < 12) {
+            c.real = true;
+            c.sky = 8;
+            c.block = 12;
+        }
+        return c;
+    });
+    float lo = 0, hi = 0;
+    const auto vertices = LodRenderer::buildVoxels(grid, 8, textures(), lo, hi);
+    int real = 0, predicted = 0;
+    for (const auto& v : vertices) {
+        if (v.sky == 136 && v.block == 204) ++real;
+        else if (v.sky == 255 && v.block == 0) ++predicted;
+    }
+    CHECK(real > 0);
+    CHECK(predicted > 0);
+}
+
+// A real tree column with an air gap under its leaves is drawn as a solid crown (the gap filled with the leaf picture), so no
+// see-through hole opens under the tree; only a floating block that is not a crown keeps its gap.
+// Up close a tree is a crown with air under it on a one-block trunk: the underside of the crown, the ground below it, and the trunk's four sides.
+void testNearTreeStandsOnItsTrunk() {
+    LodColumn tree = land(70);
+    tree.ground = falcon::worldgen::LodGround::Grass;
+    tree.canopy = 6;  // ground at 64
+    tree.canopyLow = 67;
+    tree.tree = 1;
+    tree.trunk = true;
+    const LodGrid grid = makeGrid([tree](int i, int j) {
+        if (i == 10 && j == 10) return tree;
+        LodColumn c = land(64);
+        c.ground = falcon::worldgen::LodGround::Grass;
+        return c;
+    });
+    float lo = 0, hi = 0;
+    const auto vertices = LodRenderer::buildColumns(grid, 1, textures(), lo, hi);
+    int trunkSides = 0, crownSides = 0, underside = 0, groundUnder = 0, leavesToGround = 0;
+    for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
+        int low = vertices[q].y, high = vertices[q].y, x0 = vertices[q].x, z0 = vertices[q].z;
+        for (std::size_t k = 1; k < 4; ++k) {
+            low = std::min<int>(low, vertices[q + k].y);
+            high = std::max<int>(high, vertices[q + k].y);
+            x0 = std::min<int>(x0, vertices[q + k].x);
+            z0 = std::min<int>(z0, vertices[q + k].z);
+        }
+        const bool top = (vertices[q].face & LodRenderer::kFaceMask) == LodRenderer::kFaceTop;
+        if (top && x0 == 10 && z0 == 10 && low == 67) ++underside;
+        if (top && x0 == 10 && z0 == 10 && low == 64) ++groundUnder;
+        if (!top && vertices[q].layer == 16 && low == 64 && high == 67) ++trunkSides;
+        if (!top && vertices[q].layer >= 20 && low == 67 && high == 70) ++crownSides;
+        if (!top && vertices[q].layer >= 20 && low < 67) ++leavesToGround;
+    }
+    CHECK(trunkSides == 4);
+    CHECK(crownSides == 4);
+    CHECK(underside == 1);
+    CHECK(groundUnder == 1);
+    CHECK(leavesToGround == 0);
+}
+
+// A tall crown that used up the sample's runs: no stone above the ground, and the seam blend leaves the tree its size.
+void testCrownLongerThanTheSample() {
+    LodColumn tree = land(90);
+    tree.ground = falcon::worldgen::LodGround::Grass;
+    tree.real = true;
+    tree.canopy = 26;  // ground at 64
+    tree.floor = 64;
+    tree.bandCount = 2;
+    tree.bands[0] = {20, 3};
+    tree.bands[1] = {0, 4};
+    const LodGrid grid = makeGrid([tree](int i, int j) {
+        if (i == 10 && j == 10) return tree;
+        LodColumn c = land(64);
+        c.real = true;
+        return c;
+    });
+    float lo = 0, hi = 0;
+    for (const int cell : {1, 8}) {
+        const auto vertices = LodRenderer::buildColumns(grid, cell, textures(), lo, hi);
+        int stoneAboveGround = 0;
+        for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
+            int high = vertices[q].y;
+            for (std::size_t k = 1; k < 4; ++k) high = std::max<int>(high, vertices[q + k].y);
+            if (vertices[q].layer == 4 && vertices[q].x >= 10 && vertices[q].x <= 11 && vertices[q].z >= 10 && vertices[q].z <= 11 && high > 64 &&
+                (vertices[q].face & LodRenderer::kFaceMask) != LodRenderer::kFaceTop) {
+                ++stoneAboveGround;
+            }
+        }
+        CHECK(stoneAboveGround == 0);
+    }
+    LodGrid seam = makeGrid([](int, int) { return land(64); });
+    seam.at(16, 16) = tree;
+    LodRenderer::blendHybrid(seam);
+    CHECK(seam.at(16, 16).canopy == 26);
+    CHECK(seam.at(17, 16).canopy == 0);
+}
+
+void testTreeGapFilled() {
+    LodColumn tree = land(78, 40, 90, 20);
+    tree.real = true;
+    tree.tree = 3;
+    tree.canopy = 8;
+    tree.height = 78;
+    tree.floor = 70;
+    tree.topLayer = 40;
+    tree.sideLayer = 41;
+    tree.bandCount = 3;
+    tree.bands[0] = {41, 3};                                         // leaves
+    tree.bands[1] = {0, 5};                                          // air under the crown (a gap: layer 0)
+    tree.bands[2] = {4, falcon::worldgen::kLodRealBandToTheBottom};   // stone
+    const LodGrid grid = makeGrid([tree](int i, int) { return i < 10 ? tree : land(60); });
+    float lo = 0, hi = 0;
+    const auto vertices = LodRenderer::buildColumns(grid, 8, textures(), lo, hi);
+    bool crownToGround = false;
+    for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
+        if ((vertices[q].face & LodRenderer::kFaceMask) == LodRenderer::kFaceTop) continue;
+        int low = vertices[q].y, high = vertices[q].y;
+        for (std::size_t k = 1; k < 4; ++k) {
+            low = std::min<int>(low, vertices[q + k].y);
+            high = std::max<int>(high, vertices[q + k].y);
+        }
+        if (vertices[q].layer == 41 && low == 70 && high == 78) crownToGround = true;  // the leaf run and the filled gap, one quad
+    }
+    CHECK(crownToGround);
+}
+
+// The column mesher carries a real column's sky/block light levels into its top corners through the world light map
+// (level x 17), averages the four columns meeting at a corner, and never leaves a top vertex unlit.
+void testColumnCornerLights() {
+    const LodGrid grid = makeGrid([](int i, int) {
+        if (i < 12) {
+            LodColumn c = land(70, 100, 150, 60);
+            c.real = true;
+            c.sky = 8;
+            c.block = 12;
+            return c;
+        }
+        return land(70, 140, 180, 80);  // (another tint keeps the real and predicted rows apart, so the corner between them is a vertex)
+    });
+    float lo = 0, hi = 0;
+    const auto vertices = LodRenderer::buildColumns(grid, 8, textures(), lo, hi);
+    int fullReal = 0, fullPredicted = 0, blended = 0;
+    for (std::size_t q = 0; q + 3 < vertices.size(); q += 4) {
+        if ((vertices[q].face & LodRenderer::kFaceMask) != LodRenderer::kFaceTop) continue;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const auto& v = vertices[q + k];
+            CHECK(v.sky > 0 || v.block > 0);  // no top vertex is left unlit
+            if (v.sky == 136 && v.block == 204) ++fullReal;
+            else if (v.sky == 255 && v.block == 0) ++fullPredicted;
+            else ++blended;  // the corner between a real column and a predicted one
+        }
+    }
+    CHECK(fullReal > 0);
+    CHECK(fullPredicted > 0);
+    CHECK(blended > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -654,6 +878,7 @@ int main() {
     // A registry with a leaf block (makeMinimal has none), so the summary extractor's tree path is tested too.
     std::vector<falcon::ExtraBlock> extra{{"oak_leaves", 0.0f, 0.0f, 0, false, true, "grass", {}}};
     falcon::installBlockRegistry(falcon::BlockRegistry::extended(*falcon::BlockRegistry::makeMinimal(), extra));
+    testHorizon();
     testFlatSea();
     testStepInTheGround();
     testShadesAndColours();
@@ -666,10 +891,17 @@ int main() {
     testRealColumnPictures();
     testRealWallBands();
     testRealWallGap();
+    testNearTreeStandsOnItsTrunk();
+    testCrownLongerThanTheSample();
+    testTreeGapFilled();
+    testColumnCornerLights();
+    testQuadsGroupedByFace();
     testRealChunkSummary();
     testBandEnding();
+    testLampLight();
     testLodStore();
     testHybridCosts();
+    testVertexLights();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

@@ -1,3 +1,4 @@
+#include "falcon/worldgen/data_ids.hpp"
 #include "falcon/world/structures.hpp"
 
 #include "falcon/util/log.hpp"
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <unordered_set>
 
@@ -17,6 +19,13 @@ namespace falcon {
 namespace {
 
 constexpr int kSeaLevel = 63;
+
+// The structures that are entirely underground and are left out of the LOD structure overlay (the full ones are only made
+// when the player's chunks need them).
+bool hiddenFromLod(const std::string& name) {
+    return name == "mineshaft" || name == "mineshaft_mesa" || name == "trial_chambers" || name == "ancient_city" || name == "buried_treasure" ||
+           name == "nether_fossil";
+}
 
 std::uint64_t mix64(std::uint64_t z) {
     z += 0x9E3779B97F4A7C15ULL;
@@ -42,7 +51,8 @@ void collectBiomes(const std::filesystem::path& tagRoot, const std::string& ref,
     std::string name = ref;
     if (!name.empty() && name[0] == '#') name.erase(0, 1);
     if (name.rfind("minecraft:", 0) == 0) name = name.substr(10);
-    const auto doc = readJson(tagRoot / (name + ".json"));
+    // (tagRoot is data/minecraft/tags/worldgen/biome)
+    const auto doc = readJson(worldgen::dataFile(tagRoot.parent_path().parent_path().parent_path().parent_path(), "tags/worldgen/biome", name));
     if (!doc) return;
     const auto values = doc->find("values");
     if (values == doc->end() || !values->is_array()) return;
@@ -54,7 +64,7 @@ void collectBiomes(const std::filesystem::path& tagRoot, const std::string& ref,
             collectBiomes(tagRoot, entry, out, depth + 1);
             continue;
         }
-        out.push_back(entry.rfind("minecraft:", 0) == 0 ? entry : "minecraft:" + entry);
+        out.push_back(worldgen::fullId(entry));
     }
 }
 
@@ -123,10 +133,11 @@ Structures::Structures(std::filesystem::path dataRoot, const worldgen::Overworld
         {"fortress", "nether_complexes", kNether, 72},
         {"bastion_remnant", "nether_complexes", kJigsaw, 84},
         {"nether_fossil", "nether_fossils", kNetherFossil, 21},
+        {"ruined_portal_nether", "ruined_portals", kPortal, 32},
     };
     // The End's: the city stands on the ground of an outer island, a tower plus the bridges out of it (and the ship at the end of one).
     const Entry end[] = {
-        {"end_city", "end_cities", kEndIsland, 64},
+        {"end_city", "end_cities", kEndIsland, 128},
     };
     std::vector<Entry> entries;
     if (dimension_ == 1) entries.assign(std::begin(nether), std::end(nether));
@@ -296,7 +307,7 @@ std::vector<std::string> Structures::readBiomes(const std::string& structure) co
             collectBiomes(tagRoot, ref, names, 0);
             return;
         }
-        names.push_back(ref.rfind("minecraft:", 0) == 0 ? ref : "minecraft:" + ref);
+        names.push_back(worldgen::fullId(ref));
     };
     if (biomes->is_string()) one(biomes->get<std::string>());
     else if (biomes->is_array()) {
@@ -438,7 +449,7 @@ bool Structures::readRings(Rings& rings) const {
                 collectBiomes(tagRoot, ref, names, 0);
                 return;
             }
-            names.push_back(ref.rfind("minecraft:", 0) == 0 ? ref : "minecraft:" + ref);
+            names.push_back(worldgen::fullId(ref));
         };
         if (preferred->is_string()) one(preferred->get<std::string>());
         else if (preferred->is_array()) {
@@ -632,7 +643,92 @@ std::shared_ptr<const worldgen::Beardifier> Structures::beardFor(int chunkX, int
     return std::make_shared<const worldgen::Beardifier>(std::move(pieces), std::move(junctions));
 }
 
-void Structures::decorate(Chunk& chunk, int chunkX, int chunkZ) const {
+void Structures::decorate(Chunk& chunk, int chunkX, int chunkZ) const { decorateImpl(chunk, chunkX, chunkZ, false); }
+void Structures::decorateLod(Chunk& chunk, int chunkX, int chunkZ) const { decorateImpl(chunk, chunkX, chunkZ, true); }
+
+bool Structures::nearestStructure(std::string_view name, int blockX, int blockZ, int* outX, int* outZ) const {
+    if (outX == nullptr || outZ == nullptr) return false;
+    if (name == "stronghold") return nearestStronghold(blockX, blockZ, outX, outZ);
+
+    const int centerX = floorDiv(blockX, 16);
+    const int centerZ = floorDiv(blockZ, 16);
+    constexpr int kRadiusChunks = 128;
+    double best = std::numeric_limits<double>::infinity();
+    int bestX = 0, bestZ = 0;
+    const auto siteAllowed = [&](const Kind& kind, int sx, int sz) {
+        // Mineshafts have a separate start/layout path and are not part of the
+        // grid decoration below. Other structures share these placement gates.
+        if (kind.anchor == Anchor::Underground) return false;
+        const int ox = sx * 16 + 8, oz = sz * 16 + 8;
+        int oy = 0;
+        if (kind.anchor == Anchor::Nether) oy = 64;
+        else if (kind.anchor == Anchor::EndIsland) {
+            oy = generator_.surfaceHeightAt(ox, oz);
+            if (oy < 40) return false;
+        } else if (kind.anchor == Anchor::Jigsaw || kind.anchor == Anchor::NetherFossil || kind.anchor == Anchor::Portal) {
+            oy = 0;
+        } else {
+            oy = generator_.surfaceHeightAt(ox, oz);
+            if (kind.anchor == Anchor::Surface && (oy < kSeaLevel - 2 || oy >= 200)) return false;
+            if (kind.anchor == Anchor::SeaFloor && (oy > kSeaLevel - 2 || oy <= kMinY + 8)) return false;
+            if (kind.anchor == Anchor::Beach && (oy < kSeaLevel - 4 || oy > kSeaLevel + 4)) return false;
+        }
+        if (kind.anchor != Anchor::Jigsaw && kind.anchor != Anchor::NetherFossil && kind.anchor != Anchor::Portal) {
+            const auto id = generator_.biomeAt(ox, generator_.surfaceHeightAt(ox, oz), oz);
+            if (id >= kind.allowed.size() || !kind.allowed[id]) return false;
+        }
+        return true;
+    };
+    for (const Group& group : groups_) {
+        const int spacing = std::max(1, group.placement.spacing);
+        const int firstX = floorDiv(centerX - kRadiusChunks, spacing) - 1;
+        const int lastX = floorDiv(centerX + kRadiusChunks, spacing) + 1;
+        const int firstZ = floorDiv(centerZ - kRadiusChunks, spacing) - 1;
+        const int lastZ = floorDiv(centerZ + kRadiusChunks, spacing) + 1;
+        for (int cellX = firstX; cellX <= lastX; ++cellX) {
+            for (int cellZ = firstZ; cellZ <= lastZ; ++cellZ) {
+                const auto place = worldgen::potentialStructureChunk(group.placement, seed_, cellX, cellZ);
+                const int sx = place[0], sz = place[1];
+                if (std::abs(sx - centerX) > kRadiusChunks || std::abs(sz - centerZ) > kRadiusChunks) continue;
+                if (!worldgen::structureRolls(group.placement, seed_, sx, sz)) continue;
+                std::vector<const Kind*> candidates;
+                candidates.reserve(group.kinds.size());
+                for (const Kind& kind : group.kinds) candidates.push_back(&kind);
+                worldgen::JavaRandom pick;
+                pick.setLargeFeatureSeed(seed_, sx, sz);
+                const Kind* chosen = nullptr;
+                while (!candidates.empty()) {
+                    int total = 0;
+                    for (const Kind* kind : candidates) total += std::max(1, kind->weight);
+                    int roll = pick.nextInt(total);
+                    std::size_t selected = 0;
+                    for (; selected < candidates.size(); ++selected) {
+                        roll -= std::max(1, candidates[selected]->weight);
+                        if (roll < 0) break;
+                    }
+                    if (selected >= candidates.size()) selected = candidates.size() - 1;
+                    const Kind* candidate = candidates[selected];
+                    candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(selected));
+                    if (siteAllowed(*candidate, sx, sz)) {
+                        chosen = candidate;
+                        break;
+                    }
+                }
+                if (chosen == nullptr || chosen->name != name) continue;
+                const double dx = static_cast<double>(sx * 16 + 8) - blockX;
+                const double dz = static_cast<double>(sz * 16 + 8) - blockZ;
+                const double distance = dx * dx + dz * dz;
+                if (distance < best) best = distance, bestX = sx * 16 + 8, bestZ = sz * 16 + 8;
+            }
+        }
+    }
+    if (!std::isfinite(best)) return false;
+    *outX = bestX;
+    *outZ = bestZ;
+    return true;
+}
+
+void Structures::decorateImpl(Chunk& chunk, int chunkX, int chunkZ, bool lod) const {
     // FALCON_STRUCTURE_LEGACY_GRID puts the buildings back where this client used to put them (a hash of the cell, not
     // the game's dice), so the comparison tool can measure what the game's own placement is worth on the same binary.
     static const bool legacyGrid = std::getenv("FALCON_STRUCTURE_LEGACY_GRID") != nullptr;
@@ -668,6 +764,7 @@ void Structures::decorate(Chunk& chunk, int chunkX, int chunkZ) const {
                 // place's, its ground is not what it wants) removes it and draws again among what is left. A set with a single
                 // entry is tried with no draw at all.
                 const auto tryKind = [&](const Kind& kind) {
+                    if (lod && hiddenFromLod(kind.name)) return false;
                     if (std::getenv("FALCON_STRUCTURE_DUMP") != nullptr) {
                         const int h = generator_.surfaceHeightAt(ox, oz);
                         std::fprintf(stderr, "[try] %s at %d %d ground %d biome %s\n", kind.name.c_str(), ox, oz, h,
@@ -735,8 +832,10 @@ void Structures::decorate(Chunk& chunk, int chunkX, int chunkZ) const {
             }
         }
     }
-    decorateStrongholds(chunk, chunkX, chunkZ);
-    mineshaftChunk(chunk, chunkX, chunkZ);
+    if (!lod) {
+        decorateStrongholds(chunk, chunkX, chunkZ);
+        mineshaftChunk(chunk, chunkX, chunkZ);
+    }
 }
 
 }  // namespace falcon

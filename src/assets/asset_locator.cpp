@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace falcon {
 namespace fs = std::filesystem;
@@ -95,8 +96,15 @@ AssetSearchResult locateAssets(const std::optional<fs::path>& explicitDir) {
     //    unpacks the game here, and the data tables (registries.json, data/, ...) sit next to the assets folder, which
     //    is also where the client's default --data looks. This is the normal fallback when Falcon.exe is started
     //    directly rather than through the launcher (which passes --assets itself).
-    if (const auto falcon = falconDataDir()) {
-        if (findIn(*falcon / "game", "the Falcon launcher's")) return result;
+    // %APPDATA%\Falcon is looked in too (it is Falcon's folder where Windows has no %LOCALAPPDATA%).
+    std::vector<fs::path> falconDirs;
+    if (const auto falcon = falconDataDir()) falconDirs.push_back(*falcon);
+    if (const char* appdata = std::getenv("APPDATA"); appdata != nullptr && *appdata != '\0') {
+        const fs::path roaming = fs::path(appdata) / "Falcon";
+        if (falconDirs.empty() || falconDirs.front() != roaming) falconDirs.push_back(roaming);
+    }
+    for (const fs::path& falcon : falconDirs) {
+        if (findIn(falcon / "game", "the Falcon launcher's")) return result;
     }
 
     // 2. A launcher that unpacks a version keeps its files inside its own build folders, in a layout that is the same for all of them:

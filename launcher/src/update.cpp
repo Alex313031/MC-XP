@@ -38,6 +38,8 @@ namespace {
 constexpr const char* kLatestReleaseUrl = "https://api.github.com/repos/itarqos5/Falcon/releases/latest";
 #if defined(__linux__) && defined(__x86_64__)
 constexpr const char* kLauncherAssetName = "FalconLauncher-linux-x86_64";
+#elif defined(_WIN32) && !defined(_WIN64)
+constexpr const char* kLauncherAssetName = "FalconLauncher-win32.exe";  // (it must never update itself to the 64-bit one)
 #else
 constexpr const char* kLauncherAssetName = "FalconLauncher.exe";
 #endif
@@ -286,7 +288,10 @@ bool startLauncher(const fs::path& exe, const fs::path& workingFolder) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, workingFolder.c_str(), &startup, &process)) return false;
+    const UINT previousErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    const BOOL started = CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, workingFolder.c_str(), &startup, &process);
+    SetErrorMode(previousErrorMode);
+    if (!started) return false;
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return true;
@@ -413,11 +418,18 @@ std::optional<Result<LatestRelease>> checkForRelease(int milliseconds) {
     };
     const auto box = std::make_shared<Box>();
     std::thread worker([box] {
-        const std::unique_ptr<HttpClient> http = makeSystemHttpClient(std::string("FalconLauncher/") + FALCON_LAUNCHER_VERSION);
-        const Result<LatestRelease> result = fetchLatestRelease(*http);
+        Result<LatestRelease> result = Result<LatestRelease>::fail("exception", "the update check failed");
+        try {
+            const std::unique_ptr<HttpClient> http = makeSystemHttpClient(std::string("FalconLauncher/") + FALCON_LAUNCHER_VERSION);
+            result = fetchLatestRelease(*http);
+        } catch (const std::exception& e) {
+            result = Result<LatestRelease>::fail("exception", std::string("the update check failed: ") + e.what());
+        } catch (...) {
+            result = Result<LatestRelease>::fail("exception", "the update check failed");
+        }
         {
             std::lock_guard<std::mutex> lock(box->mutex);
-            box->result = result;
+            box->result = std::move(result);
             box->answered = true;
         }
         box->done.notify_all();
@@ -434,7 +446,7 @@ std::optional<Result<LatestRelease>> checkForRelease(int milliseconds) {
 
 }  // namespace
 
-SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver) {
+SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<void()>& beforeHandOver, std::function<void()>* later) {
 #ifdef _WIN32
     const fs::path self = runningExecutable();
     if (self.empty()) {
@@ -447,55 +459,51 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
     clearUpdateFolder();
     processPendingRemovals();
 
-    // One installation: a launcher started from anywhere else puts this copy at the installed place and starts it. The copy
-    // it was started from cannot be deleted while it runs, so it is renamed and the copy that starts next removes it.
+    // One installation: when started from somewhere else (dist-launcher, Downloads), this copy is put at the installed
+    // place only when nothing is there or what is there is an older version. A newer installed launcher is started
+    // instead; the same version is left as it is and this copy carries on -- file dates and sizes are not compared, since
+    // every download of one version has its own date and would install itself again. The file being run is never moved.
     if (!sameLauncherPath(self, canonical)) {
         std::error_code ec;
-        bool install = true;
-        if (fs::is_regular_file(canonical, ec)) {
-            const std::string installed = fileVersion(canonical);
-            // (a newer copy is already installed: an older file started from Downloads must not write over it)
-            if (compareVersions(installed, FALCON_LAUNCHER_VERSION) > 0) {
-                install = false;
-                logLine("the installed launcher is " + installed + ", newer than this copy (" + FALCON_LAUNCHER_VERSION + "): starting it");
-            }
-        }
-        if (install) {
-            fs::create_directories(canonical.parent_path(), ec);
-            fs::path staged = canonical;
-            staged += ".new";
-            fs::remove(staged, ec);
-            // (a copy, not a rename: the two are on different volumes when this was started from another drive)
-            fs::copy_file(self, staged, fs::copy_options::overwrite_existing, ec);
-            if (!ec) {
-                ec.clear();
-                fs::rename(staged, canonical, ec);
-            }
-            if (ec) {
-                std::error_code removeError;
-                fs::remove(staged, removeError);
-                logLine("this launcher could not be installed at " + narrow(canonical.wstring()) + " (" + ec.message() + "): carrying on from " + narrow(self.wstring()));
-                return SelfAction::Continue;
-            }
-            logLine("installed this launcher at " + narrow(canonical.wstring()));
-        }
-        fs::path moved = self;
-        moved += ".moved";
-        std::error_code renameError;
-        fs::remove(moved, renameError);
-        renameError.clear();
-        fs::rename(self, moved, renameError);
-        if (renameError) {
-            logLine("the copy this was started from stays at " + narrow(self.wstring()) + " (" + renameError.message() + ")");
-        } else {
-            addPendingRemoval(moved);  // (the copy that starts next deletes it, once this process has exited)
-        }
-        beforeHandOver();
-        if (!startLauncher(canonical, canonical.parent_path())) {
+        const bool installedExists = fs::is_regular_file(canonical, ec);
+        const std::string installedVersion = installedExists ? fileVersion(canonical) : std::string();
+        const int byVersion = installedExists ? compareVersions(installedVersion, FALCON_LAUNCHER_VERSION) : -1;
+        if (byVersion > 0) {
+            logLine("the installed launcher is " + installedVersion + ", newer than this copy (" + FALCON_LAUNCHER_VERSION + "): starting it");
+            beforeHandOver();
+            if (startLauncher(canonical, canonical.parent_path())) return SelfAction::HandedOver;
             logLine("the installed launcher could not be started: carrying on from this copy");
             return SelfAction::Continue;
         }
-        return SelfAction::HandedOver;
+        const auto install = [self, canonical, outdated = byVersion < 0] {
+            std::error_code failed;
+            if (outdated) {
+                fs::create_directories(canonical.parent_path(), failed);
+                fs::path staged = canonical;
+                staged += ".new";
+                fs::remove(staged, failed);
+                failed.clear();
+                // (a copy, not a rename: the two are on different volumes when this was started from another drive)
+                fs::copy_file(self, staged, fs::copy_options::overwrite_existing, failed);
+                if (!failed) {
+                    failed.clear();
+                    fs::rename(staged, canonical, failed);
+                }
+                if (failed) {
+                    std::error_code removeError;
+                    fs::remove(staged, removeError);
+                    logLine("this launcher could not be installed at " + narrow(canonical.wstring()) + " (" + failed.message() + "): carrying on from " + narrow(self.wstring()));
+                } else {
+                    logLine("installed this launcher at " + narrow(canonical.wstring()));
+                }
+            } else {
+                logLine("this version is already installed: carrying on from this copy");
+            }
+            ensureStartMenuShortcut(canonical);
+        };
+        if (later != nullptr) *later = install;
+        else install();
+        return SelfAction::Continue;
     }
 
     // One Start menu entry, pointing here.
@@ -505,6 +513,7 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
 #else
     // Only the standalone release, never a package, a development build or a privileged process.
     (void)beforeHandOver;
+    (void)later;
     if (!autoUpdate || geteuid() == 0 || geteuid() != getuid()) return SelfAction::Continue;
     std::error_code ec;
     const fs::path canonical = fs::read_symlink("/proc/self/exe", ec);
@@ -516,9 +525,11 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
 #endif
 
     // A newer release: download it, check it, swap, and start it.
-    const auto checked = checkForRelease(6000);
+    // Keep startup responsive when GitHub or the network is slow. A later launch can check again, and a successful
+    // response still updates and hands off exactly as before.
+    const auto checked = checkForRelease(1500);
     if (!checked) {
-        logLine("the update check did not answer in six seconds: carrying on with " + std::string(FALCON_LAUNCHER_VERSION));
+        logLine("the update check did not answer in 1.5 seconds: carrying on with " + std::string(FALCON_LAUNCHER_VERSION));
         return SelfAction::Continue;
     }
     if (!checked->ok()) {
@@ -588,7 +599,7 @@ SelfAction maintainSelf(HttpClient& http, bool autoUpdate, const std::function<v
 }
 
 #else
-SelfAction maintainSelf(HttpClient&, bool, const std::function<void()>&) { return SelfAction::Continue; }
+SelfAction maintainSelf(HttpClient&, bool, const std::function<void()>&, std::function<void()>*) { return SelfAction::Continue; }
 #endif
 
 }  // namespace launcher

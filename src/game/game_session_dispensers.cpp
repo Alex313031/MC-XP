@@ -9,6 +9,7 @@
 #include "falcon/util/log.hpp"
 #include "falcon/world/block_containers.hpp"
 #include "falcon/world/block_physics.hpp"
+#include "falcon/world/breeding.hpp"
 #include "falcon/world/dispenser.hpp"
 #include "falcon/world/mob.hpp"
 #include "falcon/world/potions.hpp"
@@ -57,6 +58,26 @@ void GameSession::dispenseFrom(int x, int y, int z) {
     }
     const int face = dispenseFaceOf(registry_->get(blockHere, "facing"));
     if (face < 0) return;  // (a state with no facing at all: not a dispenser this tick could fire)
+    if (dropper) {  // DropperBlock.dispenseFrom: a container in front takes one item instead of it being thrown, and a full one keeps it back
+        const std::string_view facing = registry_->get(blockHere, "facing");
+        const int dx = facing == "east" ? 1 : facing == "west" ? -1 : 0, dy = facing == "up" ? 1 : facing == "down" ? -1 : 0, dz = facing == "south" ? 1 : facing == "north" ? -1 : 0;
+        // ComposterBlock.InputContainer: a composter takes from above only; from any other side the dropper keeps the item.
+        if (registry_->type(renderer_.level().block(x + dx, y + dy, z + dz)).name == "composter") {
+            ItemStack& stack = storage->items.item(slot);
+            if (dy == -1 && compostInto(x + dx, y + dy, z + dz, stack.type().name)) {
+                stack.shrink(1);
+                if (stack.isEmpty()) stack = ItemStack();
+                if (redstone_) redstone_->blockChanged(x, y, z);
+            }
+            return;
+        }
+        const auto targets = hopperContainers(x + dx, y + dy, z + dz);
+        if (!targets.empty()) {
+            storage = storages_.find({x, y, z});  // (the targets may have added storages: the pointer is asked for again)
+            if (storage != nullptr && insertOneItem(storage->items.item(slot), targets, facing == "down") && redstone_) redstone_->blockChanged(x, y, z);
+            return;
+        }
+    }
     const DispenseWorld world{
         *registry_,
         [this](int bx, int by, int bz) { return renderer_.level().block(bx, by, bz); },
@@ -85,6 +106,12 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             if (mobSim_ != nullptr) {
                 mobSim_->shoot(Projectile::Kind::Arrow, plan.position[0], plan.position[1], plan.position[2], plan.velocity[0], plan.velocity[1],
                                plan.velocity[2], kArrowDamage, 0);
+                if (!mobSim_->projectiles().empty()) {
+                    Projectile& shot = mobSim_->projectiles().back();
+                    shot.spectral = plan.stack.type().name == "spectral_arrow";
+                    shot.effects = arrowHitEffects(plan.stack);
+                    shot.pickup = plan.stack;  // (DispenseItemBehavior's arrows are Pickup.ALLOWED)
+                }
             }
             held.shrink(1);
             break;
@@ -105,27 +132,63 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::Throw: {
+            // ProjectileDispenseBehavior: the same flying thing the player's own throw makes, with nobody behind it.
+            LocalPotion shot;
+            shot.throwable = plan.stack.type().name;
+            shot.item = plan.stack.item;
+            shot.dimension = dimension_;
+            shot.x = shot.xo = plan.position[0];
+            shot.y = shot.yo = plan.position[1];
+            shot.z = shot.zo = plan.position[2];
+            shot.vx = plan.velocity[0];
+            shot.vy = plan.velocity[1];
+            shot.vz = plan.velocity[2];
+            potions_.push_back(std::move(shot));
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::Fireball:
+            if (mobSim_ != nullptr) {
+                mobSim_->shoot(Projectile::Kind::SmallFireball, plan.position[0], plan.position[1], plan.position[2], plan.velocity[0], plan.velocity[1],
+                               plan.velocity[2], 5.0f, 0);
+            }
+            held.shrink(1);
+            break;
         case DispenseKind::EmptyBucket: {
             // BucketItemDispenseBehavior: a source of that fluid in front, and the empty bucket left in the slot. Water in the
             // Nether is boiled away by fluidReact, exactly as a bucket emptied by hand there is.
-            const bool lava = plan.stack.type().name == "lava_bucket";
-            const Block fluid = registry_->with(lava ? commonBlocks().lava : commonBlocks().water, "level", "0");
-            setBlock(plan.cell[0], plan.cell[1], plan.cell[2], fluid);
-            playWorldSound(lava ? "item.bucket.empty_lava" : "item.bucket.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            const std::string& bucket = plan.stack.type().name;
+            const bool lava = bucket == "lava_bucket";
+            const std::string fish = fishSpeciesOfBucket(bucket);
+            if (bucket == "powder_snow_bucket") {
+                if (const auto snow = registry_->find("powder_snow")) setBlock(plan.cell[0], plan.cell[1], plan.cell[2], *snow);
+                playWorldSound("item.bucket.empty_powder_snow", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            } else {
+                const Block fluid = registry_->with(lava ? commonBlocks().lava : commonBlocks().water, "level", "0");
+                setBlock(plan.cell[0], plan.cell[1], plan.cell[2], fluid);
+                playWorldSound(lava ? "item.bucket.empty_lava" : fish.empty() ? "item.bucket.empty" : "item.bucket.empty_fish", SoundSource::Blocks, 1.0f, 1.0f, &at);
+                // MobBucketItem.checkExtraContent: the fish goes into the water with it.
+                if (!fish.empty() && mobSim_ != nullptr) mobSim_->spawn(fish, plan.cell[0] + 0.5, plan.cell[1] + 0.5, plan.cell[2] + 0.5, /*persistent=*/true);
+            }
             held = ItemStack(plan.replacement, 1);
             break;
         }
         case DispenseKind::FillBucket:
             // The source in front goes into the bucket, which is left in the slot.
             setBlock(plan.cell[0], plan.cell[1], plan.cell[2], Block::Air);
-            playWorldSound(itemRegistry().item(plan.replacement).name == "lava_bucket" ? "item.bucket.fill_lava" : "item.bucket.fill", SoundSource::Blocks,
-                           1.0f, 1.0f, &at);
+            {
+                const std::string& full = itemRegistry().item(plan.replacement).name;
+                playWorldSound(full == "lava_bucket" ? "item.bucket.fill_lava" : full == "powder_snow_bucket" ? "item.bucket.fill_powder_snow" : "item.bucket.fill",
+                               SoundSource::Blocks, 1.0f, 1.0f, &at);
+            }
             held = ItemStack(plan.replacement, 1);
             break;
         case DispenseKind::BoneMeal:
             // BoneMealItem.applyBonemeal on the block in front; one piece of bone meal is used up when something grew (the plan
             // already said it would, so a "no" here only happens if the block changed in between).
             if (physics_ != nullptr && physics_->boneMeal(plan.cell[0], plan.cell[1], plan.cell[2])) {
+                growthParticles(plan.cell[0], plan.cell[1], plan.cell[2], 15);
                 playWorldSound("item.bone_meal.use", SoundSource::Blocks, 1.0f, 1.0f, &at);
             } else {
                 throwOut();
@@ -157,15 +220,212 @@ void GameSession::dispenseFrom(int x, int y, int z) {
             held.shrink(1);
             break;
         }
+        case DispenseKind::Boat: {
+            // BoatDispenseItemBehavior: a boat heading the way the dispenser faces.
+            BoatBody body;
+            body.x = plan.position[0];
+            body.y = plan.position[1];
+            body.z = plan.position[2];
+            body.yaw = face == 0 ? -90.0f : face == 1 ? 90.0f : face == 5 ? 180.0f : 0.0f;
+            LocalBoat boat;
+            boat.body = body;
+            boat.type = plan.stack.type().name;
+            boat.id = nextBoatId_++;
+            boat.xo = body.x;
+            boat.yo = body.y;
+            boat.zo = body.z;
+            boat.yawo = body.yaw;
+            localBoats_.push_back(boat);
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::Minecart: {
+            const auto shape = railShapeOf(*registry_, renderer_.level().block(plan.cell[0], plan.cell[1], plan.cell[2]));
+            MinecartBody body;
+            body.x = plan.cell[0] + 0.5;
+            body.y = plan.cell[1] + MinecartBody::kRailTop;
+            body.z = plan.cell[2] + 0.5;
+            if (shape.has_value() && railShapeRunsAlongZ(*shape)) {
+                body.yaw = face == 5 ? 270.0f : 90.0f;  // (a cart's own yaw: 0 is east, 90 south)
+            } else {
+                body.yaw = face == 1 ? 180.0f : 0.0f;
+            }
+            LocalMinecart cart;
+            cart.body = body;
+            cart.type = plan.stack.type().name;
+            cart.id = nextMinecartId_++;
+            cart.xo = body.x;
+            cart.yo = body.y;
+            cart.zo = body.z;
+            cart.yawo = body.yaw;
+            localMinecarts_.push_back(cart);
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::Shear:
+            // ShearsDispenseItemBehavior is optional: with nothing to shear it only clicks, and the shears stay as they were.
+            if (shearFromDispenser(plan.cell)) {
+                if (held.isDamageable()) {
+                    held.damage += plan.wear;
+                    if (held.damage >= held.maxDamage()) held = ItemStack();
+                }
+            } else {
+                playWorldSound("block.dispenser.fail", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            }
+            break;
+        case DispenseKind::Bottle: {
+            ItemStack filled(plan.replacement, 1);
+            if (itemRegistry().item(plan.replacement).name == "potion") {
+                filled.potion = makePotionContents("water");
+                filled.tintColor = filled.potion.color;
+            } else {
+                setBlock(plan.cell[0], plan.cell[1], plan.cell[2], registry_->with(renderer_.level().block(plan.cell[0], plan.cell[1], plan.cell[2]), "honey_level", "0"));
+            }
+            playWorldSound("item.bottle.fill", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            held.shrink(1);
+            returnToDispenser(storage->items, slot, std::move(filled), plan.position);
+            break;
+        }
+        case DispenseKind::WaterBottle: {
+            const auto mud = registry_->find("mud");
+            if (!mud) {
+                throwOut();
+                held.shrink(1);
+                break;
+            }
+            setBlock(plan.cell[0], plan.cell[1], plan.cell[2], *mud);
+            playWorldSound("item.bottle.empty", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            held.shrink(1);
+            returnToDispenser(storage->items, slot, ItemStack(plan.replacement, 1), plan.position);
+            break;
+        }
+        case DispenseKind::Wax:
+            waxCopper(plan.cell[0], plan.cell[1], plan.cell[2]);
+            held.shrink(1);
+            break;
+        case DispenseKind::ChargeAnchor: {
+            const Block anchor = renderer_.level().block(plan.cell[0], plan.cell[1], plan.cell[2]);
+            const int charges = std::atoi(std::string(registry_->get(anchor, "charges")).c_str());
+            setBlock(plan.cell[0], plan.cell[1], plan.cell[2], registry_->with(anchor, "charges", std::to_string(std::min(charges + 1, 4))));
+            playWorldSound("block.respawn_anchor.charge", SoundSource::Blocks, 1.0f, 1.0f, &at);
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::SpawnMob: {
+            const std::string egg = plan.stack.type().spawnEntityOrDerived();
+            const std::string what = egg.empty() ? plan.stack.type().name : egg;
+            if (mobSim_ == nullptr || mobSim_->spawn(what, plan.cell[0] + 0.5, plan.cell[1], plan.cell[2] + 0.5) == nullptr) throwOut();
+            held.shrink(1);
+            break;
+        }
+        case DispenseKind::Rocket:
+            launchRocket(plan.stack, plan.position, plan.velocity, true);
+            held.shrink(1);
+            break;
+        case DispenseKind::Equip:
+            // EquipmentDispenseItemBehavior: the first body in the cell in front with that slot free wears it.
+            if (!equipFromDispenser(plan.stack, plan.cell)) throwOut();
+            held.shrink(1);
+            break;
         case DispenseKind::PlaceBlock:
             // ShulkerBoxDispenseBehavior: the box goes down in the cell in front.
             setBlock(plan.cell[0], plan.cell[1], plan.cell[2], plan.block);
+            if (!held.contents.empty()) {
+                BlockStorage& box = storages_.ensure({plan.cell[0], plan.cell[1], plan.cell[2]}, StorageKind::Shulker);
+                for (int i = 0; i < box.items.size() && i < static_cast<int>(held.contents.size()); ++i) box.items.item(i) = held.contents[static_cast<std::size_t>(i)];
+            }
             held.shrink(1);
             break;
     }
     if (held.isEmpty()) held = ItemStack();
     // One line a fire, so a scripted run can see what each redstone pulse did (and which slot it came from).
     falcon::log::line("%s at %d %d %d: %s from slot %d\n", blockName.c_str(), x, y, z, dispenseKindName(plan.kind), slot);  // (a test aid)
+}
+
+// DefaultDispenseItemBehavior.consumeWithRemainder: what a used item leaves goes back into the slot it came from if that is empty now,
+// else into another with room, else out of the front.
+void GameSession::returnToDispenser(Container& items, int slot, ItemStack stack, const std::array<double, 3>& at) {
+    if (items.item(slot).isEmpty()) {
+        items.item(slot) = std::move(stack);
+        return;
+    }
+    for (int i = 0; i < items.size(); ++i) {
+        ItemStack& there = items.item(i);
+        if (there.isEmpty()) {
+            there = std::move(stack);
+            return;
+        }
+        if (isSameItemSameComponents(there, stack) && there.count + stack.count <= there.maxStackSize()) {
+            there.grow(stack.count);
+            return;
+        }
+    }
+    itemEntities_.spawn(std::move(stack), at[0], at[1], at[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+}
+
+// ShearsDispenseItemBehavior: tryShearBeehive (a full hive drops three combs and is empty again), else tryShearEntity.
+bool GameSession::shearFromDispenser(const std::array<int, 3>& cell) {
+    const Block front = renderer_.level().block(cell[0], cell[1], cell[2]);
+    const std::array<double, 3> at = {cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5};
+    if (fullBeehive(front)) {
+        playWorldSound("block.beehive.shear", SoundSource::Blocks, 1.0f, 1.0f, &at);
+        if (const auto comb = itemRegistry().find("honeycomb")) {
+            itemEntities_.spawn(ItemStack(*comb, 3), at[0], at[1] + 0.6, at[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        setBlock(cell[0], cell[1], cell[2], registry_->with(front, "honey_level", "0"));
+        return true;
+    }
+    if (mobSim_ == nullptr) return false;
+    const Aabb space{static_cast<double>(cell[0]), static_cast<double>(cell[1]), static_cast<double>(cell[2]), cell[0] + 1.0, cell[1] + 1.0, cell[2] + 1.0};
+    for (const Mob& m : mobSim_->mobs()) {
+        if (m.dead() || !space.intersects(m.box())) continue;
+        const int colour = m.woolColor;
+        const std::array<double, 3> body = {m.x, m.y + 0.5, m.z};
+        const int wool = mobSim_->shear(m.id);
+        if (wool <= 0) continue;
+        playWorldSound("entity.sheep.shear", SoundSource::Blocks, 1.0f, 1.0f, &body);
+        if (const auto item = itemRegistry().find(woolItemName(colour))) {
+            itemEntities_.spawn(ItemStack(*item, wool), body[0], body[1], body[2], 0.0, 0.2, 0.0, 10, randomFloat() * 6.2831855f);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool GameSession::fullBeehive(Block b) const {
+    const std::string& name = registry_->type(b).name;
+    return (name == "beehive" || name == "bee_nest") && registry_->get(b, "honey_level") == "5";
+}
+
+// LivingEntity.canEquipWithDispenser: the player, an armour stand, or a mob that takes things off the ground, with the slot empty.
+bool GameSession::equipFromDispenser(const ItemStack& stack, const std::array<int, 3>& cell) {
+    const Aabb space{static_cast<double>(cell[0]), static_cast<double>(cell[1]), static_cast<double>(cell[2]), cell[0] + 1.0, cell[1] + 1.0, cell[2] + 1.0};
+    const EquipSlot slot = stack.type().armorSlot;
+    const auto sound = [this, &cell] {
+        const std::array<double, 3> at = {cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5};
+        playWorldSound("item.armor.equip_generic", SoundSource::Blocks, 1.0f, 1.0f, &at);
+    };
+    if (!dead_ && info_.gameType != 3 && space.intersects(player_.boundingBox())) {
+        const int own = slot == EquipSlot::Head ? Inventory::kHead : slot == EquipSlot::Chest ? Inventory::kChest : slot == EquipSlot::Legs ? Inventory::kLegs : Inventory::kFeet;
+        if (inventory_.item(own).isEmpty()) {
+            inventory_.item(own) = stack;
+            sound();
+            return true;
+        }
+    }
+    if (mobSim_ == nullptr) return false;
+    const MobSlot worn = slot == EquipSlot::Head ? kMobHead : slot == EquipSlot::Chest ? kMobChest : slot == EquipSlot::Legs ? kMobLegs : kMobFeet;
+    for (Mob& m : mobSim_->mobs()) {
+        if (m.dead() || m.species == nullptr || !space.intersects(m.box())) continue;
+        if (!m.canPickUpLoot && std::string_view(m.species->id) != "armor_stand") continue;
+        if (!m.equipment[worn].isEmpty()) continue;
+        m.equipment[worn] = stack;
+        m.equipmentDropChance[worn] = 2.0f;  // (setGuaranteedDrop)
+        m.persistent = true;
+        sound();
+        return true;
+    }
+    return false;
 }
 
 // FALCON_TEST_DISPENSER=<dispenser|dropper>:<item>[:<count>]: that block three blocks in front of the player, at head height,

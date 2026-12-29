@@ -1,6 +1,7 @@
 #include "falcon/world/redstone.hpp"
 
 #include "falcon/world/dispenser.hpp"
+#include "falcon/world/minecart.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +23,19 @@ constexpr int kHorizontal[4] = {kN, kE, kS, kW};
 constexpr int kRightTurn[6] = {kS, kN, 0, 0, kW, kE};   // index by face: E->S, W->N, S->W, N->E
 constexpr int kLeftTurn[6] = {kN, kS, 0, 0, kE, kW};    // E->N, W->S, S->E, N->W
 int opp(int face) { return face ^ 1; }
+
+// Holds the world's batch open for as long as it lives (see Redstone::Host::beginBatch).
+struct BatchScope {
+    const std::function<void()>& end;
+    BatchScope(const std::function<void()>& begin, const std::function<void()>& endFn) : end(endFn) {
+        if (begin) begin();
+    }
+    ~BatchScope() {
+        if (end) end();
+    }
+    BatchScope(const BatchScope&) = delete;
+    BatchScope& operator=(const BatchScope&) = delete;
+};
 
 // The six directions as offsets, three ways: one cell along `face` from a place, `n` cells along it, and the face a one-cell offset is.
 std::array<int, 3> unit(int face) { return {kDx[face], kDy[face], kDz[face]}; }
@@ -252,6 +266,7 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "tnt") k = kTnt;
         else if (n == "detector_rail") k = kDetectorRail;
         else if (n == "powered_rail" || n == "activator_rail") k = kRail;
+        else if (n == "rail") k = kPlainRail;
         else if (n == "note_block") k = kNoteBlock;
         else if (n == "dispenser" || n == "dropper") k = kDispenser;
         else if (n == "crafter") k = kCrafter;
@@ -263,6 +278,9 @@ Redstone::Redstone(const Level& level, Host host, std::uint32_t seed, std::share
         else if (n == "jukebox") k = kJukebox;
         else if (n == "lightning_rod") k = kLightningRod;
         else if (n == "trapped_chest") k = kTrappedChest;
+        else if (n == "hopper") k = kHopper;
+        else if (n == "bell") k = kBell;
+        else if (n == "big_dripleaf") k = kDripleaf;
         else if (endsWith(n, "copper_bulb")) k = kCopperBulb;  // (copper, exposed, weathered, oxidized and the four waxed ones together)
         kinds_[i] = k;
     }
@@ -422,6 +440,28 @@ int Redstone::bestNeighborSignal(int x, int y, int z) const {
     int best = 0;
     for (int d = 0; d < 6; ++d) best = std::max(best, signalAt(x + kDx[d], y + kDy[d], z + kDz[d], d));
     return best;
+}
+
+bool Redstone::railSignal(int x, int y, int z, int way) const {
+    const Block rail = block(x, y, z);
+    const std::string& name = registry_.type(rail).name;
+    std::optional<RailShape> shape = railShapeOf(registry_, rail);
+    for (int step = 0; step < 8 && shape; ++step) {
+        const bool alongZ = railShapeRunsAlongZ(*shape);
+        // (A slope climbs toward the end it is named for.)
+        const RailShape up = alongZ ? (way > 0 ? RailShape::AscendingSouth : RailShape::AscendingNorth) : (way > 0 ? RailShape::AscendingEast : RailShape::AscendingWest);
+        if (alongZ) z += way; else x += way;
+        if (*shape == up) ++y;
+        if (registry_.type(block(x, y, z)).name != name) {
+            if (registry_.type(block(x, y - 1, z)).name != name) return false;
+            --y;
+        }
+        const Block next = block(x, y, z);
+        shape = railShapeOf(registry_, next);
+        if (!shape || railShapeRunsAlongZ(*shape) != alongZ || registry_.get(next, "powered") != "true") return false;
+        if (hasNeighborSignal(x, y, z)) return true;
+    }
+    return false;
 }
 
 bool Redstone::hasNeighborSignal(int x, int y, int z) const {
@@ -750,30 +790,34 @@ bool Redstone::resolvePush(int x, int y, int z, int facing, bool extending, Push
     return true;
 }
 
-// ComparatorBlock: the input on the side its facing points at (DiodeBlock.getInputSignal reads pos.relative(FACING), which is the side
-// a placed comparator has its two torches on). A block entity with an analog value of its own -- a chest, hopper or furnace by how full
-// it is, a lectern by the page it is open at, a sculk sensor by the frequency it last heard -- is read here and only here: a wire or a
-// repeater beside a chest is not powered by it. getInputSignal takes a plain fifteen as it is and only asks for the analog value below
-// that, which is why a sensor answering a signal and a frequency at once gives the signal.
+// ComparatorBlock.getInputSignal: the input on the side its facing points at (DiodeBlock.getInputSignal reads pos.relative(FACING), which
+// is the side a placed comparator has its two torches on). A block with an analog output of its own -- a chest or a furnace by how full it
+// is, a cake, a lectern, a sculk sensor by the frequency it last heard -- takes the place of the redstone signal, whichever is stronger.
+// Failing that, under fifteen, a solid block lets the comparator read the analog output of the block behind it.
 int Redstone::comparatorRear(int x, int y, int z, Block b) const {
     const int f = faceOf(b);
     if (f < 0) return 0;
     const int bx = x + kDx[f], by = y + kDy[f], bz = z + kDz[f];
-    const int back = signalAt(bx, by, bz, f);
-    if (back >= 15) return back;
-    int analog = 0;
     const Block source = block(bx, by, bz);
+    if (const int own = analogAt(bx, by, bz); own >= 0) return own;
+    int back = signalAt(bx, by, bz, f);
+    if (kindOf(source) == kWire) back = std::max(back, std::atoi(std::string(registry_.get(source, "power")).c_str()));
+    if (back >= 15 || !conductor(source)) return back;
+    const int far = analogAt(bx + kDx[f], by + kDy[f], bz + kDz[f]);
+    return far >= 0 ? far : back;
+}
+
+int Redstone::analogAt(int x, int y, int z) const {
+    const Block source = block(x, y, z);
     if (kindOf(source) == kSculkSensor || kindOf(source) == kCalibratedSculkSensor) {
         // SculkSensorBlock.getAnalogOutputSignal (which a calibrated sensor inherits unchanged): the frequency of the vibration it last heard, which is
         // the frequency itself and not the signal the vibration left, and nothing while the sensor is not active.
-        if (registry_.get(source, "sculk_sensor_phase") == "active") {
-            const auto held = sensorFrequency_.find(std::array<int, 3>{bx, by, bz});
-            analog = held == sensorFrequency_.end() ? 0 : held->second;
-        }
-    } else if (host_.analogSignal) {
-        analog = std::clamp(host_.analogSignal(bx, by, bz), 0, 15);
+        if (registry_.get(source, "sculk_sensor_phase") != "active") return 0;
+        const auto held = sensorFrequency_.find(std::array<int, 3>{x, y, z});
+        return held == sensorFrequency_.end() ? 0 : held->second;
     }
-    return std::max(back, analog);
+    if (!host_.analogSignal) return -1;
+    return std::min(host_.analogSignal(x, y, z), 15);
 }
 
 // DiodeBlock.getAlternateSignal: the two blocks across the input, each read for the signal it gives the comparator. (Whether the game
@@ -1122,6 +1166,19 @@ void Redstone::vibrate(int x, int y, int z, int frequency) {
     }
 }
 
+// LightningRodBlock: the nearest rod under open sky within 128 blocks draws the bolt.
+std::optional<std::array<int, 3>> Redstone::lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const {
+    std::optional<std::array<int, 3>> best;
+    long long nearest = 128LL * 128LL;
+    for (const std::array<int, 3>& p : rods_) {
+        const long long dx = p[0] - x, dz = p[2] - z, away = dx * dx + dz * dz;
+        if (away > nearest || !level_.isLoaded(p[0], p[2]) || kindOf(block(p[0], p[1], p[2])) != kLightningRod || !open(p[0], p[1], p[2])) continue;
+        nearest = away;
+        best = p;
+    }
+    return best;
+}
+
 // LightningRodBlock.onLightningStrike: the rod gives fifteen for eight ticks, then lets go of it.
 void Redstone::lightningStrike(int x, int y, int z) {
     const Block b = block(x, y, z);
@@ -1153,6 +1210,9 @@ void Redstone::enqueue(int x, int y, int z) {
 void Redstone::process() {
     if (processing_) return;
     processing_ = true;
+    // Every block this pass changes is remeshed once, at the end, not once per change; and no wire network is "worked out" from an earlier pass.
+    const BatchScope batch(host_.beginBatch, host_.endBatch);
+    wireSettled_.clear();
     std::size_t head = 0;
     int budget = 40000;
     while (head < queue_.size() && budget-- > 0) {
@@ -1165,6 +1225,7 @@ void Redstone::process() {
         }
     }
     queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(head));
+    wireSettled_.clear();
     processing_ = false;
 }
 
@@ -1178,7 +1239,42 @@ void Redstone::enqueueAround(int x, int y, int z) {
     }
 }
 
-void Redstone::blockChanged(int x, int y, int z) {
+bool Redstone::passiveKind(Kind k) {
+    switch (k) {
+        case kLamp:
+        case kDoor:
+        case kIronDoor:
+        case kTrapdoor:
+        case kIronTrapdoor:
+        case kGate:
+        case kTnt:
+        case kDispenser:
+        case kCrafter:
+        case kNoteBlock:
+        case kCopperBulb:
+        case kHopper:
+        case kBell:
+        case kDripleaf: return true;
+        default: return false;
+    }
+}
+
+void Redstone::invalidateWires(int x, int y, int z) {
+    if (wireSettled_.empty()) return;
+    // The blocks a wire reads are at most two steps from it, the same reach enqueueAround looks again at.
+    wireSettled_.erase({x, y, z});
+    for (int d = 0; d < 6; ++d) {
+        wireSettled_.erase({x + kDx[d], y + kDy[d], z + kDz[d]});
+        for (int e = 0; e < 6; ++e) wireSettled_.erase({x + kDx[d] + kDx[e], y + kDy[d] + kDy[e], z + kDz[d] + kDz[e]});
+    }
+}
+
+void Redstone::blockChanged(int x, int y, int z, const Block* previous) {
+    {
+        const bool ownWrite = applyingWire_ && applyingAt_[0] == x && applyingAt_[1] == y && applyingAt_[2] == z;
+        const bool passive = previous != nullptr && passiveKind(kindOf(*previous)) && passiveKind(kindOf(block(x, y, z)));
+        if (!ownWrite && !passive) invalidateWires(x, y, z);
+    }
     // An observer looking at the block sees it change.
     for (int d = 0; d < 6; ++d) {
         const int ox = x + kDx[d], oy = y + kDy[d], oz = z + kDz[d];
@@ -1317,6 +1413,94 @@ void Redstone::daylightCheck(int x, int y, int z) {
     }
 }
 
+bool Redstone::solveWireNetwork(int sx, int sy, int sz) {
+    constexpr std::size_t kMaxNetwork = 8192;
+    if (!sturdy(block(sx, sy - 1, sz))) return false;  // (a wire without a floor is broken by the single-wire path)
+    struct Node {
+        int x, y, z;
+        Block b;
+        int ext;
+        int power;
+        std::vector<int> reads;  // the wires this one takes its dust power from (RedStoneWireBlock.calculateTargetStrength)
+    };
+    std::vector<Node> nodes;
+    std::map<std::array<int, 3>, int> index;
+    std::vector<int> pending;
+    const auto addNode = [&](int x, int y, int z) -> int {
+        const std::array<int, 3> key = {x, y, z};
+        if (const auto found = index.find(key); found != index.end()) return found->second;
+        const Block b = block(x, y, z);
+        if (kindOf(b) != kWire || !sturdy(block(x, y - 1, z))) return -1;
+        const int i = static_cast<int>(nodes.size());
+        nodes.push_back(Node{x, y, z, b, 0, 0, {}});
+        index.emplace(key, i);
+        pending.push_back(i);
+        return i;
+    };
+    addNode(sx, sy, sz);
+    while (!pending.empty()) {
+        if (nodes.size() > kMaxNetwork) return false;
+        const int i = pending.back();
+        pending.pop_back();
+        const int x = nodes[static_cast<std::size_t>(i)].x, y = nodes[static_cast<std::size_t>(i)].y, z = nodes[static_cast<std::size_t>(i)].z;
+        const bool aboveBlocks = conductor(block(x, y + 1, z));
+        std::vector<int> reads;
+        const auto read = [&](int px, int py, int pz) {
+            const int j = addNode(px, py, pz);
+            if (j >= 0) reads.push_back(j);
+        };
+        for (const int d : kHorizontal) {
+            const int nx = x + kDx[d], nz = z + kDz[d];
+            const Block side = block(nx, y, nz);
+            read(nx, y, nz);
+            if (conductor(side) && !aboveBlocks) read(nx, y + 1, nz);
+            else if (!conductor(side)) read(nx, y - 1, nz);
+        }
+        nodes[static_cast<std::size_t>(i)].reads = std::move(reads);
+    }
+    // What the blocks round each wire give it (dust gives nothing here: wiresGivePower_ is off), then the dust spreads, one level less a block,
+    // from the strongest first.
+    wiresGivePower_ = false;
+    for (Node& n : nodes) {
+        n.ext = bestNeighborSignal(n.x, n.y, n.z);
+        n.power = n.ext;
+    }
+    wiresGivePower_ = true;
+    std::vector<std::vector<int>> readers(nodes.size());
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        for (const int j : nodes[i].reads) readers[static_cast<std::size_t>(j)].push_back(static_cast<int>(i));
+    }
+    std::array<std::vector<int>, 16> level;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nodes[i].power > 0) level[static_cast<std::size_t>(std::min(15, nodes[i].power))].push_back(static_cast<int>(i));
+    }
+    for (int p = 15; p >= 2; --p) {
+        for (std::size_t k = 0; k < level[static_cast<std::size_t>(p)].size(); ++k) {
+            const int i = level[static_cast<std::size_t>(p)][k];
+            if (nodes[static_cast<std::size_t>(i)].power != p) continue;  // (raised since it was put here)
+            for (const int w : readers[static_cast<std::size_t>(i)]) {
+                if (nodes[static_cast<std::size_t>(w)].power < p - 1) {
+                    nodes[static_cast<std::size_t>(w)].power = p - 1;
+                    level[static_cast<std::size_t>(p - 1)].push_back(w);
+                }
+            }
+        }
+    }
+    // Written once each. They count as worked out before the first is written, so that the changes they make to one another queue nothing more.
+    for (const Node& n : nodes) wireSettled_.insert(std::array<int, 3>{n.x, n.y, n.z});
+    for (const Node& n : nodes) {
+        const Block current = block(n.x, n.y, n.z);  // (an earlier write may have changed what stands here)
+        if (kindOf(current) != kWire) continue;
+        const Block next = registry_.with(wireState(n.x, n.y, n.z, current), "power", std::to_string(n.power));
+        if (next == current) continue;
+        applyingWire_ = true;
+        applyingAt_ = {n.x, n.y, n.z};
+        host_.setBlock(n.x, n.y, n.z, next);
+        applyingWire_ = false;
+    }
+    return true;
+}
+
 void Redstone::evaluate(int x, int y, int z) {
     const Block b = block(x, y, z);
     const Kind k = kindOf(b);
@@ -1325,6 +1509,8 @@ void Redstone::evaluate(int x, int y, int z) {
     if (k != kComparator && !comparatorOut_.empty()) comparatorOut_.erase({x, y, z});
     switch (k) {
         case kWire: {
+            if (wireSettled_.count(std::array<int, 3>{x, y, z}) != 0) return;  // (its network was worked out in this pass and nothing near it has changed since)
+            if (solveWireNetwork(x, y, z)) return;
             if (!sturdy(block(x, y - 1, z))) {  // dust needs a floor
                 host_.setBlock(x, y, z, Block::Air);
                 if (const auto item = itemRegistry().find("redstone"); item && host_.drop) host_.drop(ItemStack(*item, 1), x + 0.5, y + 0.3, z + 0.5);
@@ -1432,8 +1618,16 @@ void Redstone::evaluate(int x, int y, int z) {
             // PoweredRailBlock.neighborChanged: the rail is powered while a signal reaches it, and a cart standing on a powered rail is
             // pushed along it (the minecart code reads the same signal for the push; this is the state the model shows and the light of
             // a powered rail). An activator rail does the same for a cart that is ridden.
-            const bool on = hasNeighborSignal(x, y, z);
+            const bool on = hasNeighborSignal(x, y, z) || railSignal(x, y, z, 1) || railSignal(x, y, z, -1);
             if (on != isTrue(b, "powered")) host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+            return;
+        }
+        case kPlainRail: {
+            // RailBlock.updateState: where three rails meet, a signal switches which way the corner turns.
+            const auto at = [this](int bx, int by, int bz) { return block(bx, by, bz); };
+            if (railNeighbourCount(registry_, x, y, z, at) == 3) {
+                connectRail(registry_, x, y, z, at, [this](int bx, int by, int bz, Block next) { host_.setBlock(bx, by, bz, next); }, hasNeighborSignal(x, y, z), false);
+            }
             return;
         }
         case kNoteBlock: {
@@ -1529,6 +1723,30 @@ void Redstone::evaluate(int x, int y, int z) {
                 host_.setBlock(x, y, z, registry_.with(b, "power", "0"));
             }
             return;
+        case kDripleaf:
+            // BigDripleafBlock.neighborChanged: a signal stands the leaf up and holds it there.
+            if (hasNeighborSignal(x, y, z) && registry_.get(b, "tilt") != "none") {
+                host_.setBlock(x, y, z, registry_.with(b, "tilt", "none"));
+                snd("block.big_dripleaf.tilt_up", 1.0f, 1.0f, x, y, z);
+            }
+            return;
+        case kBell: {
+            // BellBlock.neighborChanged: a signal that arrives rings the bell once.
+            const bool on = hasNeighborSignal(x, y, z);
+            if (on == isTrue(b, "powered")) return;
+            host_.setBlock(x, y, z, registry_.with(b, "powered", on ? "true" : "false"));
+            if (on) {
+                snd("block.bell.use", 2.0f, 1.0f, x, y, z);
+                vibrate(x, y, z, vibration::blockChange);
+            }
+            return;
+        }
+        case kHopper: {
+            // HopperBlock.neighborChanged: a signal locks the hopper (`enabled` off) for as long as it stays.
+            const bool enabled = !hasNeighborSignal(x, y, z);
+            if (enabled != isTrue(b, "enabled")) host_.setBlock(x, y, z, registry_.with(b, "enabled", enabled ? "true" : "false"));
+            return;
+        }
         case kCopperBulb: {
             // CopperBulbBlock.checkAndFlip: a signal that arrives flips the bulb -- on from dark, off from lit, which is why two pulses turn it
             // on and off again -- and the signal going away clears `powered` and leaves the light where it is.
@@ -1542,10 +1760,10 @@ void Redstone::evaluate(int x, int y, int z) {
             host_.setBlock(x, y, z, registry_.with(next, "powered", on ? "true" : "false"));
             return;
         }
+        case kLightningRod: rods_.insert({x, y, z}); return;
         case kJukebox:
-        case kLightningRod:
         case kTrappedChest:
-            // Nothing of their own to work out: a jukebox plays until its record is taken out, a rod waits for a bolt (lightningStrike), and a
+            // Nothing of their own to work out: a jukebox plays until its record is taken out, and a
             // trapped chest answers with what its window's open count is.
             return;
         default: return;
@@ -1754,6 +1972,8 @@ void Redstone::runScheduled(int x, int y, int z) {
 }
 
 void Redstone::tick() {
+    // A tick can change a great many blocks (a piston's structure, a row of lamps, a clock's dust): one remesh per section at the end of it.
+    const BatchScope batch(host_.beginBatch, host_.endBatch);
     ++time_;
     while (!due_.empty() && due_.begin()->first <= time_) {
         const std::array<int, 3> pos = due_.begin()->second;

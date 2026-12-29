@@ -33,6 +33,8 @@ namespace falcon {
 class WorldEdits {
 public:
     void set(int x, int y, int z, Block block);
+    // The block an edit left at (x, y, z), or `fallback` when that cell was never edited.
+    [[nodiscard]] Block get(int x, int y, int z, Block fallback) const;
     // Puts the edits of the chunk into it (the chunk is not shared with anyone yet, or its owner is the caller).
     void applyTo(ChunkPos pos, Chunk& chunk) const;
     [[nodiscard]] std::size_t size() const;
@@ -91,6 +93,7 @@ struct SavedPlayer {
     // before there was one.
     int enchantmentSeed = 0;
     bool hasEnchantmentSeed = false;
+    LodestoneTracker lastDeath;  // ServerPlayer.lastDeathLocation: what a recovery compass points at
     std::vector<std::pair<int, ItemStack>> inventory;  // (slot, stack) of the non-empty slots
     std::vector<SavedEffect> effects;                 // the effects that were running (a save from before effects has none)
 };

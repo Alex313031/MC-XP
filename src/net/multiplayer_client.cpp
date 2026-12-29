@@ -568,9 +568,11 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
             const bool paintings = registry == "minecraft:painting_variant", enchantments = registry == "minecraft:enchantment";
             const bool biomes = registry == "minecraft:worldgen/biome";
             const bool clocks = registry == "minecraft:world_clock";
+            const bool damageTypes = registry == "minecraft:damage_type";
             if (paintings) paintingVariants_.clear();
             if (enchantments) enchantments_.clear();
             if (biomes) biomeIds_.clear();
+            if (damageTypes) damageTypeEffects_.clear();
             if (clocks) {
                 worldClockNames_.clear();
                 overworldClock_ = -1;
@@ -589,6 +591,11 @@ void MultiplayerClient::handleConfiguration(const Packet& p, RemoteHandler& h) {
                 NbtTag data;
                 const bool hasData = r.boolean();
                 if (hasData) data = readNetworkNbt(r);
+                if (damageTypes && r.ok) {
+                    std::string effects = hasData ? data.getString("effects") : std::string();
+                    if (effects.empty()) effects = "hurt";
+                    damageTypeEffects_.push_back(std::move(effects));
+                }
                 if (paintings && r.ok) {
                     PaintingVariantInfo info;
                     info.asset = data.getString("asset_id");
@@ -869,6 +876,7 @@ void MultiplayerClient::clearWorld(RemoteHandler& h) {
     controlledEntity_ = -1;
     chunkBatchOpen_ = false;  // (a batch of the world that is gone is not answered again)
     serverChunkRadius_ = 0;
+    serverChunkCenter_ = {0, 0};
     if (h.newWorld) h.newWorld();
 }
 
@@ -1000,10 +1008,6 @@ void MultiplayerClient::tickPlayers() {
             return name.size() >= t.size() && name.compare(name.size() - t.size(), t.size(), t) == 0;
         };
         const bool boat = ends("_boat") || ends("_raft"), raft = ends("_raft");
-        const MountSeat* table = nullptr;
-        for (const MountSeat& s : kMountSeats) {
-            if (name == s.type) table = &s;
-        }
         for (std::size_t i = 0; i < riders.size(); ++i) {
             const auto found = players_.find(riders[i]);
             if (found == players_.end() || riders[i] == controlledEntity_) continue;
@@ -1020,17 +1024,10 @@ void MultiplayerClient::tickPlayers() {
                 sy = at[1];
                 sz = at[2];
             } else {
-                float ax = 0.0f, ay = 0.5f, az = 0.0f;  // (a mount that is not in the table: about at its middle)
-                if (table != nullptr) {
-                    const int slot = std::min(static_cast<int>(i), std::max(0, table->riders - 1));
-                    ax = table->seat[slot][0];
-                    ay = table->seat[slot][1];
-                    az = table->seat[slot][2];
-                }
-                const double angle = static_cast<double>(-v.yaw * 0.017453292f);  // Vec3.yRot
-                sx = v.x + ax * std::cos(angle) + az * std::sin(angle);
-                sy = v.y + ay - 0.6;
-                sz = v.z + az * std::cos(angle) - ax * std::sin(angle);
+                const std::array<double, 3> at = riderSeat(v, static_cast<int>(i));
+                sx = at[0];
+                sy = at[1];
+                sz = at[2];
             }
             rider.x = rider.sx = sx;
             rider.y = rider.sy = sy;
@@ -1168,6 +1165,15 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             answerChunkBatch(count, true);
             break;
         }
+        case 96: {  // set_chunk_cache_center: where the server centres its streamed chunk window
+            const int cx = r.varint();
+            const int cz = r.varint();
+            if (r.ok) {
+                serverChunkCenter_ = {cx, cz};
+                if (netLogging()) falcon::log::line("net: the server's chunk centre is %d, %d\n", cx, cz);
+            }
+            break;
+        }
         case 97: {  // set_chunk_cache_radius: how far round the player the chunks this server sends reach (it sizes its own view distance,
                     // not the client's option), so the loading screen must not wait for the chunks beyond it
             const int radius = r.varint();
@@ -1248,7 +1254,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 const ItemStack stack = readItemStack(r, componentIds_, known);
                 if (container == 0) {
                     const int slot = inventorySlotOfMenu(i);
-                    if (slot >= 0 && h.inventorySlot) h.inventorySlot(slot, stack);
+                    if (slot >= 0 && h.inventorySlot) h.inventorySlot(slot, stack, false);
                 } else {
                     items.push_back(stack);
                 }
@@ -1267,7 +1273,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             bool known = true;
             const ItemStack stack = readItemStack(r, componentIds_, known);
             const int slot = inventorySlotOfMenu(menuSlot);
-            if (r.ok && container == 0 && slot >= 0 && h.inventorySlot) h.inventorySlot(slot, stack);
+            if (r.ok && container == 0 && slot >= 0 && h.inventorySlot) h.inventorySlot(slot, stack, true);
             if (r.ok && container > 0 && h.containerSlot) h.containerSlot(container, menuSlot, stack);
             break;
         }
@@ -1275,7 +1281,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int slot = r.varint();
             bool known = true;
             const ItemStack stack = readItemStack(r, componentIds_, known);
-            if (r.ok && slot >= 0 && slot <= 40 && h.inventorySlot) h.inventorySlot(slot, stack);
+            if (r.ok && slot >= 0 && slot <= 40 && h.inventorySlot) h.inventorySlot(slot, stack, false);
             break;
         }
         case 107: {  // set_held_slot
@@ -1306,6 +1312,15 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             unpackBlockPos(r.i64(), x, y, z);
             const int data = r.i32();
             if (r.ok && h.levelEvent) h.levelEvent(type, x, y, z, data);
+            break;
+        }
+        case 42: {  // mount_screen_open: the container, how many columns of chest, the animal
+            const int container = r.varint();
+            const int columns = r.varint();
+            const int entity = r.i32();
+            if (!r.ok) break;
+            if (h.openMount) h.openMount(container, columns, entity);
+            else sendContainerClose(container);
             break;
         }
         case 60: {  // open_screen: a chest, a furnace ...: the id of the container, the number of its menu type, its title
@@ -1414,6 +1429,31 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                         if (r.ok) who->dispViewRange = value;
                         continue;
                     }
+                }
+                if (serializer == 17 && index == 10 && who != nullptr) {  // LivingEntity.DATA_EFFECT_PARTICLES
+                    const int n = r.varint();
+                    if (!r.ok || n < 0 || n > 4096) break;
+                    std::vector<std::uint32_t> colours;
+                    bool known = true;
+                    for (int i = 0; i < n && known; ++i) {
+                        const int type = r.varint();
+                        const auto name = particleNames_.find(type);
+                        if (name != particleNames_.end() && name->second == "entity_effect") {
+                            colours.push_back(static_cast<std::uint32_t>(r.i32()) & 0xFFFFFFu);
+                        } else {
+                            const auto kind = particleKinds_.find(type);
+                            known = skipParticleData(kind == particleKinds_.end() ? ParticleData::None : kind->second, r, componentIds_);
+                        }
+                    }
+                    if (!r.ok || !known) break;
+                    who->effectColours = std::move(colours);
+                    continue;
+                }
+                if (serializer == 8 && index == 11 && who != nullptr) {  // LivingEntity.DATA_EFFECT_AMBIENCE_ID
+                    const bool ambient = r.boolean();
+                    if (!r.ok) break;
+                    who->effectsAmbient = ambient;
+                    continue;
                 }
                 if (serializer == 0) {  // a byte
                     const int value = r.u8();
@@ -1616,15 +1656,15 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const bool readable = skipParticleData(kind == particleKinds_.end() ? ParticleData::None : kind->second, r, componentIds_);
             const bool overrideLimiter = r.boolean();
             const bool alwaysShow = r.boolean();
-            (void)overrideLimiter;
-            (void)alwaysShow;
             const double x = r.f64(), y = r.f64(), z = r.f64();
             const double sx = r.f32(), sy = r.f32(), sz = r.f32();
             const double vx = r.f32(), vy = r.f32(), vz = r.f32();
             const int count = r.varint();
-            r.varint();  // the way they are scattered
+            const int randomization = r.varint();  // 0 DEFAULT, 1 ALTERNATIVE, 2 ALTERNATIVE_WITH_SPEED
             const auto name = particleNames_.find(type);
-            if (readable && r.ok && name != particleNames_.end() && h.particles) h.particles(name->second, x, y, z, sx, sy, sz, vx, vy, vz, count);
+            if (readable && r.ok && name != particleNames_.end() && h.particles) {
+                h.particles(name->second, x, y, z, sx, sy, sz, vx, vy, vz, count, randomization, overrideLimiter, alwaysShow);
+            }
             break;
         }
         // ClientboundCommandSuggestionsPacket: the number of the question, the range of the command text being replaced (in the text after the slash), and
@@ -1661,7 +1701,13 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             r.i64();  // the seed
             double x = 0.0, y = 0.0, z = 0.0;
             bool known = false;
-            if (const auto it = players_.find(entity); it != players_.end()) {
+            if (entity == selfEntity_ && selfEntity_ >= 0 && h.self) {
+                const MoveState me = h.self();
+                x = me.x;
+                y = me.y;
+                z = me.z;
+                known = true;
+            } else if (const auto it = players_.find(entity); it != players_.end()) {
                 x = it->second.x;
                 y = it->second.y;
                 z = it->second.z;
@@ -1962,9 +2008,15 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (id == selfEntity_ && r.ok && h.velocity) h.velocity(vx, vy, vz);  // (the player's own body: the server moved it)
             break;
         }
-        case 127: {  // take_item_entity: an item was picked up (by anyone): it is gone
-            const int item = r.varint();
-            if (r.ok) items_.erase(item);
+        case 127: {  // take_item_entity: render the original stack, then remove only what was taken
+            const int id = r.varint();
+            const int target = r.varint();
+            const int amount = r.varint();
+            const auto item = items_.find(id);
+            if (!r.ok || amount <= 0 || item == items_.end() || item->second.stack.isEmpty()) break;
+            if (h.pickup) h.pickup(item->second, target);
+            if (amount >= item->second.stack.count) items_.erase(item);
+            else item->second.stack.count -= amount;
             break;
         }
         case 54:
@@ -2121,6 +2173,10 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 break;
             }
             if (const auto it = players_.find(id); it != players_.end() && r.ok) {
+                // TamableAnimal and AbstractHorse.spawnTamingParticles: seven hearts when it gives in, seven puffs of smoke when it does not
+                if ((status == 6 || status == 7) && h.particles) {
+                    h.particles(status == 7 ? "heart" : "smoke", it->second.x, it->second.y + 1.0, it->second.z, 0.5, 0.4, 0.5, 0.02, 0.02, 0.02, 7, 0, false, false);
+                }
                 if (status == 2 || status == 33 || status == 36 || status == 37 || status == 44) it->second.hurtTime = 10;
                 if (status == 3) {
                     it->second.dying = true;
@@ -2134,14 +2190,26 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             if (push.present && h.velocity) h.velocity(push.vx, push.vy, push.vz);
             break;
         }
-        case 43: {  // hurt_animation
+        case 43: {  // hurt_animation: the entity and the yaw the blow came from
             const int id = r.varint();
-            if (const auto it = players_.find(id); it != players_.end() && r.ok) it->second.hurtTime = 10;
+            const float yaw = r.f32();
+            if (!r.ok) break;
+            if (id == selfEntity_ && selfEntity_ >= 0 && h.selfHurt) h.selfHurt(yaw);
+            else if (const auto it = players_.find(id); it != players_.end()) it->second.hurtTime = 10;
             break;
         }
-        case 25: {  // damage_event
+        case 25: {  // damage_event: the entity and its damage type in the minecraft:damage_type registry
             const int id = r.varint();
-            if (const auto it = players_.find(id); it != players_.end() && r.ok) it->second.hurtTime = 10;
+            const int typeId = r.varint();
+            if (!r.ok) break;
+            if (id == selfEntity_ && selfEntity_ >= 0 && h.selfDamage) {
+                const std::string effects = typeId >= 0 && static_cast<std::size_t>(typeId) < damageTypeEffects_.size()
+                                                ? damageTypeEffects_[static_cast<std::size_t>(typeId)]
+                                                : std::string("hurt");
+                h.selfDamage(effects);
+            } else if (const auto it = players_.find(id); it != players_.end()) {
+                it->second.hurtTime = 10;
+            }
             break;
         }
         case 85: {  // rotate_head
@@ -2164,7 +2232,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 bool known = true;
                 const ItemStack stack = readItemStack(r, componentIds_, known);
                 if (!known) break;  // (a component that cannot be read: nothing more of the packet can be told apart)
-                if (it != players_.end() && r.ok && slot >= 0 && slot < 6) it->second.equipment[static_cast<std::size_t>(slot)] = stack;
+                if (it != players_.end() && r.ok && slot >= 0 && slot < 8) it->second.equipment[static_cast<std::size_t>(slot)] = stack;
             }
             break;
         }
@@ -2199,7 +2267,7 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                     at = true;
                 }
                 if (at)  // (LivingEntity shows them about the target's middle: eight stars, each drifting a little)
-                    h.particles(action == 1 ? "crit" : "enchanted_hit", px, py + 0.5, pz, 0.4, 0.4, 0.4, 0.15, 0.15, 0.15, 8);
+                    h.particles(action == 1 ? "crit" : "enchanted_hit", px, py + 0.5, pz, 0.4, 0.4, 0.4, 0.15, 0.15, 0.15, 8, 0, false, false);
             }
             break;
         }
@@ -2504,6 +2572,29 @@ void MultiplayerClient::sendInteract(int entityId, double dx, double dy, double 
     writeLpVec3(w, dx, dy, dz);
     w.boolean(secondary);
     connection_.send(26, w.data);
+}
+
+void MultiplayerClient::sendOpenInventory() {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.varint(selfEntity_);
+    w.varint(5);  // OPEN_INVENTORY
+    w.varint(0);
+    connection_.send(42, w.data);
+}
+
+std::array<double, 3> MultiplayerClient::riderSeat(const RemotePlayer& v, int index) const {
+    const std::string* name = mobName(v.type);
+    float ax = 0.0f, ay = 0.5f, az = 0.0f;  // (a mount that is not in the table: about at its middle)
+    for (const MountSeat& s : kMountSeats) {
+        if (name == nullptr || *name != s.type) continue;
+        const int slot = std::min(index, std::max(0, s.riders - 1));
+        ax = s.seat[slot][0];
+        ay = s.seat[slot][1];
+        az = s.seat[slot][2];
+    }
+    const double angle = static_cast<double>(-v.yaw * 0.017453292f);  // Vec3.yRot
+    return {v.x + ax * std::cos(angle) + az * std::sin(angle), v.y + ay - 0.6, v.z + az * std::cos(angle) - ax * std::sin(angle)};
 }
 
 void MultiplayerClient::sendSwing() {

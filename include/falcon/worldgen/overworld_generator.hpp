@@ -41,7 +41,9 @@ struct GeneratorOptions {
     std::string noiseSettings = "minecraft:overworld";           // noise_settings/<name>.json (amplified, large_biomes ...)
     std::string biomePreset = "minecraft:overworld";             // the multi-noise parameter list (biome-parameters/<name>.json)
     std::string singleBiome;                                     // non-empty: this biome everywhere ("minecraft:fixed" source)
+    std::filesystem::path biomeList;                             // non-empty: a data pack's dimension file that lists its biomes
     bool trackFluidUpdates = false;                              // also report the fluid blocks the aquifer wants ticked
+    bool dataPacks = false;                                      // the data has a pack laid over it (the LODs then ask its surface rules)
 };
 
 // The world preset behind a client terrain style or a Create World "World Type" button value ("minecraft:normal",
@@ -52,6 +54,13 @@ struct GeneratorOptions {
 
 // Reads the overworld dimension of a world preset ("minecraft:normal", "minecraft:amplified", "minecraft:large_biomes",
 // "minecraft:single_biome_surface") into GeneratorOptions. False and `error` when the preset has no noise overworld.
+// Reads ahead the parts of the game's data that every seed shares (the biomes and their climate list), from any thread.
+void preloadGeneratorData(const std::filesystem::path& gameDataDir);
+
+// A data pack's data/minecraft/dimension/<dimension>.json replaces that dimension's generator: its noise settings and biomes.
+// Nothing changes when there is none.
+void applyDimensionFile(const std::filesystem::path& gameDataDir, std::string_view dimension, GeneratorOptions& options);
+
 [[nodiscard]] bool loadWorldPreset(const std::filesystem::path& gameDataDir, std::string_view preset, GeneratorOptions& out, std::string& error);
 
 // WORLD_SURFACE / OCEAN_FLOOR / MOTION_BLOCKING of a chunk. Each value is the y of the first free block above the
@@ -107,6 +116,9 @@ public:
 
     // ---- queries ---------------------------------------------------------------------------------------------------
     [[nodiscard]] const BiomeRegistry& biomes() const { return *biomeRegistry_; }
+    // MaterialSystem::topBlock with this generator's rules (any thread).
+    [[nodiscard]] Block surfaceBlock(int x, int y, int z, BiomeId biome, int gradX, int gradZ) const;
+    [[nodiscard]] std::vector<Block> surfaceBlocks() const;  // every block those rules can name
     [[nodiscard]] const BiomeSource& biomeSource() const { return *biomeSource_; }
     // BiomeManager.getBiome: the zoomed biome at a block position (any y; works without generating a chunk).
     [[nodiscard]] BiomeId biomeAt(int x, int y, int z) const { return biomeSource_->biomeAt(x, y, z); }

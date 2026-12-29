@@ -14,6 +14,8 @@
 
 namespace falcon {
 
+class EnchantmentRegistry;
+
 // What a broken block gives: the game's own block loot tables (data/minecraft/loot_table/blocks/<block>.json), worked out for a player with the tool in their hand.
 // The tool's own enchantments are read where the tables ask for them: silk touch (the tool/can_silk_touch predicate of the block tables), fortune (the table_bonus chances
 // and the apply_bonus formulas), and looting on a kill's table. Conditions and functions it does not know are taken as met and as not changing anything. Whether the
@@ -24,6 +26,9 @@ public:
     // `dataRoot` is the folder that holds data/minecraft/... (ResourceManager::dataRoot()).
     BlockLoot(std::filesystem::path dataRoot, const BlockRegistry& registry);
     ~BlockLoot();
+
+    // What enchant_with_levels and enchant_randomly pick from (without it, what they would enchant comes out plain).
+    void setEnchantments(const EnchantmentRegistry* enchantments) { enchantments_ = enchantments; }
 
     // `luck` is the luck attribute of whoever broke the block (1 a level of the luck effect, 0 without it): LootPoolEntryContainer.getWeight adds
     // luck * the entry's quality to the entry's weight, which is the one place luck changes a block's drop. Fortune is not luck: the tool's
@@ -48,6 +53,7 @@ private:
     [[nodiscard]] int sampleCount(const nlohmann::json& provider, Context& c) const;
 
     std::filesystem::path root_;
+    const EnchantmentRegistry* enchantments_ = nullptr;
     const BlockRegistry& registry_;
     mutable std::unordered_map<std::string, std::shared_ptr<nlohmann::json>> tables_;
     mutable std::unordered_map<std::string, std::shared_ptr<nlohmann::json>> pathTables_;  // the ones asked for by path (roll)

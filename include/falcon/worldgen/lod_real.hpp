@@ -59,6 +59,7 @@ struct LodRealColumn {
     std::uint16_t topLayer = 0;   // filled by the renderer from BlockModels (0: the mesher's own mapping)
     std::uint16_t sideLayer = 0;  // the side picture of the same block (the wall of a cliff)
     std::uint8_t canopy = 0;
+    std::uint8_t canopyCoverage = 0;  // 255 when this column's surface is leaves, 0 otherwise
     std::uint8_t biome = 0;
     std::uint8_t flags = 0;  // LodRealFlag
     std::uint8_t sky = 15;
@@ -79,6 +80,15 @@ struct LodChunkSummary {
 
 using LodSummaryPtr = std::shared_ptr<const LodChunkSummary>;
 
+// A summary of a chunk that was never generated, only its structure (a village seen from far off): it has columns with nothing in them,
+// which a chunk with its ground never has outside the End.
+[[nodiscard]] inline bool structureOnly(const LodChunkSummary& summary) {
+    for (const LodRealColumn& c : summary.columns) {
+        if (c.topBlock == 0) return true;
+    }
+    return false;
+}
+
 // The summaries a finest/middle LOD tile can touch: a level-0 tile is 32 x 32 blocks (2 x 2 chunks) and a level-1 tile
 // 64 x 64 (4 x 4), and the mesher also reads a one-cell ring, so it can reach the chunks one before the tile's corner
 // to one after it (4 x 4 and 6 x 6). The renderer keeps a 6 x 6 array so one type covers both.
@@ -95,7 +105,8 @@ struct LodRealSnapshot {
 };
 
 // Scans one generated chunk's immutable sections and biome grid. Thread-safe (the sections are shared and immutable).
-// The light is left at full sky; WorldRenderer fills it in when the light engine has run.
+// The sky light is left full and the block light is that of the chunk's own lamps under the open sky; WorldRenderer
+// puts the light engine's levels in when it has run.
 [[nodiscard]] LodChunkSummary buildLodChunkSummary(const Chunk& chunk, ChunkPos pos, std::uint32_t version);
 
 }  // namespace falcon::worldgen

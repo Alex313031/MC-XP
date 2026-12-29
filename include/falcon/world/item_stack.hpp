@@ -30,6 +30,7 @@ struct LodestoneTracker {
 // two stacks are alike). An empty stack is Air or a count of 0 or less; any operation may leave one behind, like the game's.
 struct ItemStack {
     Item item = Item::Air;
+    int popTime = 0;          // transient hotbar animation, not a stack component
     int count = 0;
     int damage = 0;           // wear (the damage component), 0..maxDamage
     StyledText customName;    // an anvil name or a server's custom_name: shown in italics, with the colours it was sent with
@@ -37,6 +38,8 @@ struct ItemStack {
     std::string variantName;  // the name those components give it ("Potion of Healing"); not part of what makes stacks alike
     bool charged = false;     // a crossbow with something loaded (the charged_projectiles component is there and not empty); not part of what makes stacks alike
     int tintColor = -1;       // 0xRRGGBB from the stack's own components (dyed leather, a potion with a colour of its own), or -1: the item model's own colour then
+    Item loadedItem = Item::Air;  // the arrow a charged crossbow holds, and its potion's name ("" for none)
+    std::string loadedPotion;
     PotionContents potion;    // a potion, splash potion or lingering potion: what the bottle holds, named and coloured; not part of what makes stacks alike
     // What an enchanting table (or a book) put on the item: "minecraft:sharpness" at level III and so on, in the order they were
     // added (the tooltip sorts them). Their effects are worked out where they act (see world/enchantments.hpp); not part of what
@@ -54,6 +57,9 @@ struct ItemStack {
     // next operation on it costs that many levels more (see world/anvil.hpp). Not part of what makes two stacks alike here: Falcon
     // compares the components it keeps, not this one.
     int workPenalty = 0;
+    // What a shulker box (slot by slot, empty ones included) or a bundle (the newest first) holds: the game's container and
+    // bundle_contents components. Part of what makes two stacks alike.
+    std::vector<ItemStack> contents;
 
     ItemStack() = default;
     explicit ItemStack(Item i, int n = 1) : item(i), count(n) {}
@@ -62,7 +68,8 @@ struct ItemStack {
     [[nodiscard]] const ItemType& type() const { return itemRegistry().item(item); }
     [[nodiscard]] int maxStackSize() const { return type().maxStack; }
     [[nodiscard]] int maxDamage() const { return type().maxDamage; }
-    [[nodiscard]] bool isDamageable() const { return !isEmpty() && maxDamage() > 0; }
+    // (an unbreakable component: the thing takes no wear)
+    [[nodiscard]] bool isDamageable() const { return !isEmpty() && maxDamage() > 0 && (components.empty() || components.find("unbreakable") == std::string::npos); }
     [[nodiscard]] bool isDamaged() const { return isDamageable() && damage > 0; }
     // More than one fits in a slot, and a worn item never stacks.
     [[nodiscard]] bool isStackable() const { return maxStackSize() > 1 && (!isDamageable() || !isDamaged()); }
@@ -100,6 +107,11 @@ struct ItemStack {
     if (a.item != b.item) return false;
     if (a.isEmpty() && b.isEmpty()) return true;
     if (a.damage != b.damage || a.customName != b.customName || a.components != b.components) return false;
+    if (a.potion.type != b.potion.type) return false;  // (potion_contents is a component: two kinds of tipped arrow do not stack)
+    if (a.contents.size() != b.contents.size()) return false;
+    for (std::size_t i = 0; i < a.contents.size(); ++i) {
+        if (a.contents[i].count != b.contents[i].count || !isSameItemSameComponents(a.contents[i], b.contents[i])) return false;
+    }
     if (a.lodestone.present != b.lodestone.present) return false;
     return !a.lodestone.present || (a.lodestone.dimension == b.lodestone.dimension && a.lodestone.x == b.lodestone.x &&
                                     a.lodestone.y == b.lodestone.y && a.lodestone.z == b.lodestone.z);

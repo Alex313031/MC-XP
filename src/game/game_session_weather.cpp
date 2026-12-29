@@ -68,14 +68,38 @@ void GameSession::tickWeather() {
     }
     if ((strikeDue || forced) && weather_.raining && weather_.thundering) {
         const auto target = weather::lightningTarget(player_.x, player_.z, weather::kStrikeRadius, rng_, [this](int x, int z) { return weatherTopAt(x, z); }, kMinY, kMaxY);
-        if (target) strikeLightning(target->x, target->y, target->z);
+        if (target) {
+            std::array<int, 3> at = {target->x, target->y, target->z};
+            if (redstone_) {  // a rod that is the highest thing in its column draws the bolt to itself
+                if (const auto rod = redstone_->lightningRodNear(at[0], at[2], [this](int x, int y, int z) { return weatherTopAt(x, z) == y; })) at = *rod;
+            }
+            strikeLightning(at[0], at[1], at[2]);
+        }
     }
     tickWeatherSound();
+    tickRainSplashes();
     static const bool log = std::getenv("FALCON_WEATHER_LOG") != nullptr;  // (a test aid: the weather, once a second)
     if (log && gameTime_ % 20 == 0) {
         falcon::log::line("weather: %s%s, rain in %d ticks, thunder in %d, clear for %d, levels %.2f/%.2f\n", weather_.raining ? "rain" : "clear",
                           weather_.thundering ? " and thunder" : "", weather_.rainTime, weather_.thunderTime, weather_.clearWeatherTime,
                           static_cast<double>(weather_.rainLevel), static_cast<double>(weather_.thunderLevel));
+    }
+}
+
+// WeatherEffectRenderer.tickRainParticles: drops splash on whatever the rain reaches within ten blocks, and steam off what is hot.
+void GameSession::tickRainSplashes() {
+    const float level = weather_.rainLevel;
+    if (level <= 0.05f) return;
+    const int px = static_cast<int>(std::floor(player_.x)), py = static_cast<int>(std::floor(player_.y)), pz = static_cast<int>(std::floor(player_.z));
+    for (int i = static_cast<int>(100.0f * level * level); i > 0; --i) {
+        const int x = px + randomInt(21) - 10, z = pz + randomInt(21) - 10;
+        const int y = weatherTopAt(x, z);
+        if (y < kMinY || y > py + 10 || y < py - 10 || precipitationAt(x, y + 1, z) != weather::Precipitation::Rain) continue;
+        const Block block = renderer_.level().block(x, y, z);
+        const std::string& name = registry_->type(block).name;
+        const bool hot = name == "lava" || name == "magma_block" || (name.ends_with("campfire") && registry_->get(block, "lit") == "true");
+        const double top = y + (name == "water" ? 0.9 : hot ? 0.6 : 1.0);
+        particles_.spawnNamed(hot ? "smoke" : "rain", x + randomFloat(), top, z + randomFloat(), 0.0, 0.0, 0.0);
     }
 }
 
@@ -118,8 +142,9 @@ void GameSession::strikeLightning(int x, int y, int z) {
         redstone_->lightningStrike(x, y, z);
         redstone_->vibrate(x, y, z, vibration::lightningStrike);
     }
+    if (physics_) physics_->lightningCleansCopper(x, y, z);
     // The fire: the block the bolt hit and a third of the eight round it, where the ground can hold a flame.
-    if (physics_) {
+    if (physics_ && difficulty_ >= 2 && gameRuleValue("fire_spread_radius_around_player") != "0") {  // (LightningBolt: fire on normal and hard only)
         for (int dx = -1; dx <= 1; ++dx) {
             for (int dz = -1; dz <= 1; ++dz) {
                 if ((dx != 0 || dz != 0) && randomFloat() >= 1.0f / 3.0f) continue;
@@ -134,7 +159,7 @@ void GameSession::strikeLightning(int x, int y, int z) {
     // fire. A pig becomes a zombified piglin and a villager a witch (LightningBolt.snapTo the entity's own transformation).
     const Aabb reach{x - 3.0, y - 3.0, z - 3.0, x + 4.0, y + 7.0, z + 4.0};
     if (ready_ && !dead_ && info_.gameType != 3 && player_.boundingBox().intersects(reach)) {
-        hurt(5.0f);
+        hurt(5.0f, false, false, DamageKind::Generic, "lightningBolt");
         burnTicks_ = std::max(burnTicks_, 160);
     }
     if (!mobSim_) return;
@@ -149,9 +174,9 @@ void GameSession::strikeLightning(int x, int y, int z) {
         mob.burn = std::max(mob.burn, 160);
         mobSim_->hurt(mob.id, 5.0f, x + 0.5, z + 0.5, 0.0f, false);
         const std::string type = mob.species != nullptr ? mob.species->id : std::string();
+        if (type == "creeper") mob.charged = true;  // (Creeper.thunderHit)
         if (type == "pig") changes.push_back({mob.id, "zombified_piglin", mob.x, mob.y, mob.z});
         else if (type == "villager") changes.push_back({mob.id, "witch", mob.x, mob.y, mob.z});
-        else if (type == "mooshroom") changes.push_back({mob.id, "cow", mob.x, mob.y, mob.z});
     }
     for (const Changed& change : changes) {  // (after the sweep: a mob put in the world while it is walked over would move the list)
         mobSim_->remove([&change](const Mob& mob) { return mob.id == change.id; });

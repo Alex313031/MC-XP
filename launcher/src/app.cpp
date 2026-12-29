@@ -45,6 +45,22 @@ using json = nlohmann::json;
 
 namespace {
 
+#ifdef _WIN32
+std::string clipboardText() {
+    std::string out;
+    if (!OpenClipboard(nullptr)) return out;
+    if (const HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto* text = static_cast<const wchar_t*>(GlobalLock(data))) {
+            out = narrow(std::wstring(text, wcsnlen(text, 8192)));
+            GlobalUnlock(data);
+        }
+    }
+    CloseClipboard();
+    while (!out.empty() && static_cast<unsigned char>(out.back()) <= ' ') out.pop_back();
+    return out;
+}
+#endif
+
 constexpr int kSetupVersion = 1;  // raise it when setup does something new: it then runs again once
 
 
@@ -199,7 +215,7 @@ App::App(HttpClient& http, AppOptions options, AppHooks hooks, Blob bundledClien
                   {"auth", {{"configured", auth_.configured() || mock}, {"status", "signedOut"}, {"message", ""}, {"error", nullptr}}},
                   {"account", nullptr},
                   {"game", {{"status", "unknown"}, {"phase", ""}, {"label", ""}, {"done", 0}, {"total", 0}, {"error", nullptr}, {"version", options_.gameVersion}, {"data", mock || usableGameData().has_value()}}},
-                  {"settings", {{"keepOpen", true}, {"autoUpdate", true}}},
+                  {"settings", {{"keepOpen", true}, {"autoUpdate", true}, {"fullscreen", false}, {"vsync", true}}},
                   {"mods", {{"dir", narrow(modsDir().wstring())}, {"gameVersion", options_.gameVersion}, {"installed", json::object()}, {"busy", json::object()}, {"blocked", json::array()}}},
                   {"shaders", {{"dir", narrow(shaderpacksDir().wstring())}, {"gameVersion", options_.gameVersion}, {"installed", json::object()}, {"busy", json::object()}, {"enabled", enabledShader}}}};
 }
@@ -477,6 +493,17 @@ std::string App::handleMessage(const std::string& message) {
     }
     if (method == "setSetting") {
         const std::string key = stringParam(params, "key");
+        // Fullscreen and VSync are the game's own options: the switches write its falcon_options.txt, which it reads when it starts.
+        if ((key == "fullscreen" || key == "vsync") && params.contains("value") && params["value"].is_boolean()) {
+            const bool value = params["value"].get<bool>();
+            if (!options_.mock && options_.mockState.empty()) {
+                falcon::OptionsFile gameOptions = falcon::OptionsFile::load(clientGameDir() / "falcon_options.txt");
+                gameOptions.set(key == "vsync" ? "enableVsync" : "fullscreen", value);
+                if (!gameOptions.save(clientGameDir() / "falcon_options.txt")) return fail("disk", "Could not save the game's settings.");
+            }
+            mutate([&](json& s) { s["settings"][key] = value; });
+            return ok();
+        }
         if ((key == "keepOpen" || key == "autoUpdate") && params.contains("value") && params["value"].is_boolean()) {
             const bool value = params["value"].get<bool>();
             json config = loadConfig();
@@ -489,6 +516,10 @@ std::string App::handleMessage(const std::string& message) {
     }
     if (method == "quit" || method == "close") {
         if (hooks_.quit) hooks_.quit();
+        return ok();
+    }
+    if (method == "maximize") {
+        if (hooks_.maximize) hooks_.maximize();
         return ok();
     }
     if (method == "minimize") {
@@ -526,7 +557,19 @@ std::string App::handleMessage(const std::string& message) {
     return fail("unknown_method", "Unknown method: " + method);
 }
 
+// What the game's options file says now (the game rewrites it as it runs).
+void App::readGameOptions() {
+    if (options_.mock || !options_.mockState.empty()) return;
+    const falcon::OptionsFile gameOptions = falcon::OptionsFile::load(clientGameDir() / "falcon_options.txt");
+    const bool fullscreen = gameOptions.getBool("fullscreen", false), vsync = gameOptions.getBool("enableVsync", true);
+    mutate([&](json& s) {
+        s["settings"]["fullscreen"] = fullscreen;
+        s["settings"]["vsync"] = vsync;
+    });
+}
+
 void App::uiReady() {
+    readGameOptions();
     logLine("the UI is ready after " + std::to_string(static_cast<int>(millisSinceStart())) + " ms");
     const json installed = loadInstalledMods();
     const json blocked = scanBlockedMods();
@@ -603,12 +646,8 @@ void App::setupJob() {
 
     setStep("runtime", "active");
     pause();
-    if (!webView2RuntimeInstalled()) {  // (it normally is: the UI is shown by it. The window installs it before it opens when it is not.)
-        setStep("runtime", "error", "The Microsoft Edge WebView2 runtime is missing.");
-        mutate([&](json& s) { s["setup"]["error"] = errorJson({"webview", "The Microsoft Edge WebView2 runtime is missing."}); });
-        return;
-    }
-    setStep("runtime", "done", kRuntimeDone);
+    // (Without WebView2, as on Windows 7, Microsoft's sign-in page opens in the player's own browser: nothing is missing.)
+    setStep("runtime", "done", webView2RuntimeInstalled() ? kRuntimeDone : "No WebView2: you sign in with your browser");
 
     setStep("folders", "active");
     pause();
@@ -688,7 +727,12 @@ void App::signInJob() {
         std::error_code ec;
         fs::remove(accountFile(), ec);
     }
-    if (!hooks_.beginSignIn) return setAuthError({"window", "There is no window to sign in with."});
+    bool inBrowser = false;
+#ifdef _WIN32
+    // Without the web view (Windows 7, some cut-down Windows 10) the page opens in the player's own browser. (The variable is for trying it.)
+    inBrowser = std::getenv("FALCON_BROWSER_SIGNIN") != nullptr || !webView2RuntimeInstalled();
+#endif
+    if (!inBrowser && !hooks_.beginSignIn) return setAuthError({"window", "There is no window to sign in with."});
 
     // Microsoft's own page, in a window of the launcher. It ends at the redirect address with a code, which the window hands back here.
     struct Wait {
@@ -702,8 +746,32 @@ void App::signInJob() {
     mutate([&](json& s) {
         s["auth"]["status"] = "waiting";
         s["auth"]["message"] = "Finish signing in in the Microsoft window.";
-        s["auth"]["message"] = "Finish signing in in the Microsoft window.";
+        s["auth"]["browser"] = inBrowser;
+        s["auth"]["url"] = inBrowser ? auth_.authorizeUrl(state) : std::string();
     });
+#ifdef _WIN32
+    if (inBrowser) {
+        // This client id only redirects to Microsoft's own blank page, never back to the launcher, so the player copies that page's address:
+        // the clipboard is watched while waiting, and only an address of that page carrying this attempt's state is taken.
+        openInBrowser(auth_.authorizeUrl(state));
+        while (!cancel_.load() && !stopping_.load()) {
+            const std::string copied = clipboardText();
+            const AuthRedirect seen = AuthService::parseRedirect(copied);
+            if (seen.state == state && (!seen.code.empty() || !seen.error.empty())) {
+                wait->url = copied;
+                wait->done = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        if (!wait->done) {
+            return mutate([&](json& s) {
+                s["auth"]["status"] = "signedOut";
+                s["auth"]["message"] = "";
+            });
+        }
+    } else
+#endif
     hooks_.beginSignIn(auth_.authorizeUrl(state), kRedirectUri, [wait](const std::string& url, const std::string& error) {
         std::lock_guard<std::mutex> lock(wait->mutex);
         wait->url = url;
@@ -874,6 +942,21 @@ void App::launchJob() {
             return setGameError(installed.error);
         }
     }
+    // The client's own version may have no tables yet (26.4 has none), and then it reads an older version's data folder. A PC that has
+    // never run Falcon has no such folder, so it is fetched here: that version's game data and the tables, without its sounds.
+    if (const std::string older = files_.tablesVersion(); !usableGameData() && !older.empty()) {
+        const auto fetched = files_.install(older, [&](const InstallProgress& p) { setGameProgress("working", p); }, cancel_, true);
+        if (!fetched) {
+            if (fetched.error.code == "cancelled") {
+                mutate([&](json& s) {
+                    s["game"]["status"] = gameIdleStatus();
+                    s["game"]["error"] = nullptr;
+                });
+                return;
+            }
+            return setGameError(fetched.error);
+        }
+    }
     if (cancel_.load()) return mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
 
     // 4. start it
@@ -903,8 +986,11 @@ void App::launchJob() {
     // The client asks Mojang itself whether this account owns the game, with the account's Minecraft access token: it gets the token in its environment, for this
     // one start only (the variable is gone from the launcher again at once).
     SetEnvironmentVariableW(L"FALCON_MC_TOKEN", widen(account.accessToken).c_str());
+    // A client file Windows cannot start (damaged or not a program) must make CreateProcess fail, not raise a hidden hard-error dialog that hangs the launch.
+    const UINT previousErrorMode = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     const BOOL started = CreateProcessW(nullptr, mutableCommand.data(), nullptr, nullptr, FALSE, 0, nullptr, exe->parent_path().c_str(), &si, &pi);
     const DWORD startError = GetLastError();
+    SetErrorMode(previousErrorMode);
     SetEnvironmentVariableW(L"FALCON_MC_TOKEN", nullptr);
     if (!started) {
         return setGameError({"spawn", "The game could not be started (error " + std::to_string(startError) + ")."});
@@ -969,6 +1055,7 @@ void App::launchJob() {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
 #endif
+    readGameOptions();
     if (hooks_.gameRunning) hooks_.gameRunning(false);
     mutate([&](json& s) { s["game"]["status"] = gameIdleStatus(); });
 }
@@ -1052,9 +1139,13 @@ void App::applyMockState(const std::string& which) {
             const char* status[] = {"done", "done", "active", "pending", "pending"};
             for (int i = 0; i < 5; ++i) s["setup"]["steps"][static_cast<std::size_t>(i)]["status"] = status[i];
             s["setup"]["steps"][1]["detail"] = "C:\\Users\\you\\AppData\\Local\\Falcon";
-        } else if (which == "signin" || which == "waiting" || which == "device" || which == "error") {
+        } else if (which == "signin" || which == "waiting" || which == "device" || which == "error" || which == "browser") {
             s["phase"] = "signin";
-            if (which == "waiting" || which == "device") {
+            if (which == "browser") {
+                s["auth"]["status"] = "waiting";
+                s["auth"]["browser"] = true;
+                s["auth"]["url"] = "https://login.live.com/oauth20_authorize.srf";
+            } else if (which == "waiting" || which == "device") {
                 s["auth"]["status"] = "waiting";
                 s["auth"]["message"] = "Finish signing in in the Microsoft window.";
             } else if (which == "error") {
@@ -1454,7 +1545,9 @@ void App::installShaderTask(const json& id, std::string projectId, std::string t
         return finish(json::object(), &error);
     }
     // Shader packs are not blocked like optimization mods
-    const auto file = modrinth_.chooseFile(projectId, options_.gameVersion, "");
+    // Shader packs are .zip files. They seldom care about the game version and are often not listed under the newest one: then the newest pack of any version.
+    auto file = modrinth_.chooseFile(projectId, options_.gameVersion, "", ".zip");
+    if (!file && file.error.code == "no_file") file = modrinth_.chooseFile(projectId, "", "", ".zip");
     if (!file) {
         const Error error = file.error;
         return finish(json::object(), &error);

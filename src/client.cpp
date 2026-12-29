@@ -1,3 +1,5 @@
+#include "falcon/platform/system_info.hpp"
+#include "falcon/game/options_video_screens.hpp"
 #include "falcon/client.hpp"
 #include "falcon/util/log.hpp"
 #include "client_internal.hpp"
@@ -34,6 +36,7 @@
 #include "falcon/game/game_session.hpp"
 #include "falcon/game/game_ui.hpp"
 #include "falcon/game/death_screen.hpp"
+#include "falcon/game/win_screen.hpp"
 #include "falcon/game/disconnected_screen.hpp"
 #include "falcon/game/join_multiplayer_screen.hpp"
 #include "falcon/game/remote_container_screen.hpp"
@@ -364,6 +367,12 @@ int Client::run() {
     OptionsFile optionsFile = OptionsFile::load(optionsPath);
     GameOptions gameOptions;
     gameOptions.load(optionsFile);
+    // The first start on a modest PC begins with the Fast preset. Settings that were saved are never touched, and neither are automated runs.
+    if (persistOptions && !options_.capturePath && !optionsFile.contains("renderDistance") &&
+        isModestPc(systemInfo().logicalProcessors, systemInfo().totalMemory)) {
+        VideoSettingsScreen::applyPreset(gameOptions, GraphicsPreset::Fast);
+        falcon::log::line("first start on a modest PC: using the Fast graphics preset (change it in Video Settings)\n");
+    }
     if (options_.language) gameOptions.language = *options_.language;
     std::string savedOptionsText = optionsFile.toString();
     const auto saveOptions = [&] {
@@ -399,6 +408,9 @@ int Client::run() {
     for (unsigned face = 0; face < faceLoad.size(); ++face) {
         faceLoad[face] = loader.submit([&resources, face] { return PanoramaRenderer::decodeFace(resources, face); });
     }
+    // What every world needs, read while the menu is up (joined when the client closes).
+    // (a future from std::async waits when it goes; Apple's C++ library has no std::jthread)
+    const auto worldDataAhead = std::async(std::launch::async, [&resources, gameDir] { preloadWorldData(resources.dataRoot(), gameDir / "falcon_cache"); });
     auto languageLoad = loader.submit([&]() -> LoadedLanguage {
         try {
             return {Language::load(resources, gameOptions.language), gameOptions.language, {}};
@@ -730,7 +742,15 @@ int Client::run() {
             if (shaderPipeline.setIrisPrograms(readIrisPrograms(shaderPacks, *pack), pack->name, error)) {
                 // (after load(): the pack's switches, const values and buffer sizes belong to that pack)
                 shaderPipeline.setIrisProperties(readIrisProperties(shaderPacks, *pack));
-                shaderPipeline.setIrisTextures(readIrisTextures(shaderPacks, *pack));
+                std::vector<IrisTexture> textures = readIrisTextures(shaderPacks, *pack);
+                for (IrisTexture& t : textures) {  // "minecraft:textures/environment/clouds.png": a picture of the game's
+                    const std::size_t colon = t.resource.find(':');
+                    if (colon == std::string::npos || t.resource.find("dynamic/") != std::string::npos || t.resource.find("atlas/") != std::string::npos) continue;
+                    if (const auto bytes = resources.readBytes(ResourceLocation(t.resource.substr(0, colon), t.resource.substr(colon + 1)))) {
+                        if (std::optional<Image> picture = decodePng(*bytes)) t.image = std::move(*picture);
+                    }
+                }
+                shaderPipeline.setIrisTextures(textures);
                 shaderPipeline.setIrisComputedValues(readIrisComputedValues(shaderPacks, *pack));
                 installIrisBlockIds(readIrisBlockIds(shaderPacks, *pack));
                 if (!error.empty()) falcon::log::line("shaders: '%s': %s\n", pack->name.c_str(), error.c_str());
@@ -793,6 +813,10 @@ int Client::run() {
     if (options_.username && !options_.username->empty()) services.playerName = *options_.username;
     if (options_.uuid) services.playerUuid = *options_.uuid;
     services.accessToken = options_.accessToken;
+    services.assetText = [&resources](const std::string& id) {
+        const ResourceLocation loc = ResourceLocation::parse(id);
+        return resources.readText(loc).value_or(std::string());
+    };
     services.maxGuiScale = [&] { return calculateGuiScale(framebufferNowW, framebufferNowH, /*requested=*/0, false); };
     services.videoModes = [&window] { return window.videoModes(); };
     GameUiContext gameUi(services);  // what the UI library needs from the game
@@ -814,6 +838,7 @@ int Client::run() {
     bool testBoatsSpawned = false;
     bool testRailsLaid = false;
     bool testMinecartSpawned = false;
+    bool testWinShown = false;
     std::optional<std::array<float, 4>> pendingVitals = options_.vitals;
     // What a mod would put over the HUD, for screenshots of it: the big text, the action bar line and the boss bars (--title, --actionbar, --bossbar).
     std::optional<ScriptedTitle> pendingTitle = options_.title;
@@ -1004,6 +1029,7 @@ int Client::run() {
     bool recording = false;
     long long recordWritten = 0;
     double recordSettledAt = -1.0;  // (real milliseconds when the world was first ready: --record-after waits from there)
+    std::uint32_t irisFrames = 0;  // frames drawn with a shader pack
     while (!window.shouldClose()) {
         ++frameCount;
         // The Highest FPS Test counts the frames the game makes, not the frames the display takes, so it stands above everything
@@ -1153,6 +1179,23 @@ int Client::run() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
+        // Display options act on the window as soon as they change. A fullscreen switch changes
+        // the framebuffer size straight away, so read it back here: this frame's targets, viewport
+        // and HUD scale must match the window they are drawn into (reading the size once before
+        // the switch left one frame laid out for the old size, and the next frame resizing every
+        // target mid-scene).
+        if (gameOptions.enableVsync != lastVsync) {
+            lastVsync = gameOptions.enableVsync;
+            window.setVsync(lastVsync);
+        }
+        if (gameOptions.fullscreen != window.isFullscreen()) {
+            window.setFullscreen(gameOptions.fullscreen);
+            window.framebufferSize(fbW, fbH);
+            if (fbW <= 0 || fbH <= 0) {  // minimised while switching
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+        }
         const int windowFbW = fbW;  // (the window's own picture: --record draws into one of its own, which may be larger)
         const int windowFbH = fbH;
         if (recordFbo != 0) {  // (the size the game is laid out for, the HUD's scale included: the window's is clamped by the screen)
@@ -1161,12 +1204,6 @@ int Client::run() {
         }
         framebufferNowW = fbW;
         framebufferNowH = fbH;
-        // Display options act on the window as soon as they change.
-        if (gameOptions.enableVsync != lastVsync) {
-            lastVsync = gameOptions.enableVsync;
-            window.setVsync(lastVsync);
-        }
-        if (gameOptions.fullscreen != window.isFullscreen()) window.setFullscreen(gameOptions.fullscreen);
         const bool guiScaleChanged = gameOptions.guiScale != lastGuiScaleOption;
         lastGuiScaleOption = gameOptions.guiScale;
         const bool windowResized = fbW != lastFbW || fbH != lastFbH || guiScaleChanged;
@@ -1451,14 +1488,29 @@ int Client::run() {
             // expects a tick). Only singleplayer stops for the screens that do not ask to keep going.
             const bool keepTicking = !activeSteering && (screens.back()->keepsWorldTicking() || session->isRemote());
             session->update(static_cast<double>(deltaTicks) * 0.05, activeSteering, fbW, fbH, keepTicking);
-            if (session->consumeDeathRequest()) navigator.push(std::make_unique<DeathScreen>(navigator, services));  // "You Died!"
+            if (session->consumeDeathRequest()) {
+                if (session->immediateRespawn()) session->respawn();
+                else navigator.push(std::make_unique<DeathScreen>(navigator, services));  // "You Died!"
+            }
+            if (session->consumeWinRequest()) navigator.push(std::make_unique<WinScreen>(navigator, services));  // the end credits
+            if (session->ready() && !testWinShown && std::getenv("FALCON_TEST_WIN") != nullptr) {  // (a test aid: open the end credits at once)
+                testWinShown = true;
+                navigator.push(std::make_unique<WinScreen>(navigator, services));
+            }
             if (session->consumeContainerOpen() && session->remoteMenu() != nullptr) {  // a chest, a furnace ... that the server opened
                 auto containerScreen = std::make_unique<RemoteContainerScreen>(navigator, services, *session->remoteMenu(), session->remoteMenuTitle());
                 containerScreen->enchantmentName = [&session](int id, int level) { return session ? session->enchantmentName(id, level) : std::string(); };
                 screens.push_back(std::move(containerScreen));
                 screens.back()->resize(guiWidth, guiHeight);
             }
-            if (session->consumeContainerClose() && dynamic_cast<RemoteContainerScreen*>(screens.back().get()) != nullptr) navigator.pop();  // the server closed it
+            if (session->consumeHorseOpen() && session->horseMenu() != nullptr) {
+                screens.push_back(std::make_unique<HorseScreen>(navigator, services, *session->horseMenu(), session->horseMenuTitle()));
+                screens.back()->resize(guiWidth, guiHeight);
+            }
+            if (session->consumeContainerClose() &&
+                (dynamic_cast<RemoteContainerScreen*>(screens.back().get()) != nullptr || dynamic_cast<HorseScreen*>(screens.back().get()) != nullptr)) {
+                navigator.pop();  // the server closed it, or the animal is gone
+            }
             if (session->isRemote() && !session->remoteLost().empty() && !quitWorldRequested) {  // the server is gone (or never let the player in)
                 disconnected = std::make_pair(std::string(session->ready() ? "disconnect.lost" : "connect.failed"), session->remoteLost());
                 quitWorldRequested = true;
@@ -1613,7 +1665,7 @@ int Client::run() {
             // What the pack's uniforms are given: the camera it is drawn with, and the time of the world.
             if (session != nullptr) session->setIrisPipeline(shaderPipeline.active() && shaderPipeline.isIris() ? shaderPipeline.iris() : nullptr);
             if (shaderPipeline.isIris()) {
-                shaderPipeline.setIrisFrame(session->irisFrame(fbW, fbH, static_cast<float>(millis / 1000.0), static_cast<int>(millis / 16.0)));
+                shaderPipeline.setIrisFrame(session->irisFrame(fbW, fbH, static_cast<float>(millis / 1000.0), static_cast<int>(irisFrames++ % 720720)));  // (Iris: one more each frame drawn, wrapping at 720720; a pack's TAA steps its jitter by it)
             }
             shaderPipeline.beginScene(fbW, fbH);
         }

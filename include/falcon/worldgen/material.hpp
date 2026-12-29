@@ -97,6 +97,13 @@ public:
     // MaterialSystem.buildSurface for one chunk (after the noise fill).
     void buildSurface(Workspace& ws, const SurfaceTarget& target) const;
 
+    // What the rules put on the top block of a column whose highest solid block is at `y`, without building a chunk (the LODs of a
+    // data pack's world, where the biome's name says nothing about its ground). Under water when `waterLevel` is above y + 1.
+    [[nodiscard]] Block topBlock(Workspace& ws, int x, int y, int z, BiomeId biome, int waterLevel, int gradX, int gradZ) const;
+
+    // Every block the rules can put down.
+    [[nodiscard]] std::vector<Block> ruleBlocks() const;
+
     // ---- pieces, exposed for tests ---------------------------------------------------------------------------------
     [[nodiscard]] Block clayBand(int x, int y, int z) const;                       // MaterialSystem.getBand
     [[nodiscard]] const std::array<Block, 192>& clayBands() const;

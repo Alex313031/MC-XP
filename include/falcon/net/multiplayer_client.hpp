@@ -91,7 +91,7 @@ struct RemotePlayer {
     int lerpSteps = 0, headSteps = 0;
     float bodyYaw = 0, bodyYawO = 0;  // Where a player's body faces: it follows the way they walk, the head turns on it
     // What is held and worn, by EquipmentSlot (the game's order): main hand, off hand, feet, legs, chest, head.
-    std::array<ItemStack, 6> equipment;
+    std::array<ItemStack, 8> equipment;  // EquipmentSlot's order: the hands, feet to head, the body (horse armour) and the saddle
     bool onGround = true;
     bool sneaking = false;
     // The swing of an arm (LivingEntity.swing / updateSwingTime): six ticks, started by the animate packet; `swing` is how far it is (0..1), `swingO` how far it was a tick ago.
@@ -106,6 +106,8 @@ struct RemotePlayer {
     int livingFlags = 0;
     int skinParts = 0x7F;
     bool mainArmLeft = false;
+    std::vector<std::uint32_t> effectColours;  // the swirls of its status effects (LivingEntity's synced particle list)
+    bool effectsAmbient = false;
     // Mobs: the baby flag (index 16 on the animals and the zombies), the creeper's fuse (index 16 is its swell direction, then
     // powered and ignited; Creeper.tick turns ignited into a swelling direction and the swelling runs 0..30), and the flags a
     // sheep's wool colour, a tamed wolf and a tamed cat carry.
@@ -272,19 +274,25 @@ struct RemoteHandler {
     std::function<void(double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative)> teleport;
     std::function<void(const StyledText&, bool overlay)> chat;
     std::function<void(float health, int food, float saturation)> health;
+    // ClientboundHurtAnimationPacket (43) on the player's own entity: the yaw the blow came from (LivingEntity.animateHurt).
+    std::function<void(float yaw)> selfHurt;
+    // ClientboundDamageEventPacket (25) on the player's own entity: the damage type's effects name ("hurt", "burning", "drowning", "freezing", "poking").
+    std::function<void(const std::string& effects)> selfDamage;
     std::function<void(float progress, int level)> experience;
     std::function<void(int gameType)> gameMode;
     // ClientboundEntityEventPacket 24..28 on the player's own entity: the permission level (0 everybody, 1 moderators, 2 gamemasters, 3 admins,
     // 4 owners), sent when the player joins and again whenever they are opped or deopped (PlayerList.sendPlayerPermissionLevel).
     std::function<void(int level)> permissionLevel;
     std::function<void(bool flying, bool mayFly, bool instabuild, bool invulnerable)> abilities;
-    std::function<void(int slot, const ItemStack&)> inventorySlot;  // a slot of the player's own inventory (numbered as Inventory is: 0-8 hotbar, 36-39 boots to helmet, 40 offhand)
+    std::function<void(const RemoteItem&, int target)> pickup;
+    std::function<void(int slot, const ItemStack&, bool animate)> inventorySlot;  // a slot of the player's own inventory (numbered as Inventory is: 0-8 hotbar, 36-39 boots to helmet, 40 offhand)
     std::function<void(const std::string& event, int source, double x, double y, double z, float volume, float pitch)> sound;  // a sound event ("block.stone.place") at a place
     std::function<void(int type, int x, int y, int z, int data)> levelEvent;                                                      // a world event (2001: a block is broken, `data` its state)
     std::function<void(int flags)> selfFlags;  // the flags every entity has, of the player: bit 0 on fire, bit 1 sneaking, bit 3 sprinting, bit 7 gliding
     // A container that is not the player's own: the server opens one (its id, the number of its menu type in the registry, its title), says what its slots hold (the menu's own
     // numbering: the container's slots, then the player's 27 and the hotbar), the numbers it shows (a furnace's fire), and closes it. `cursor` is the stack on the cursor.
     std::function<void(int id, int menuType, const StyledText& title)> openContainer;
+    std::function<void(int id, int columns, int entityId)> openMount;  // the window of a horse, a donkey, a mule or a llama (ClientboundMountScreenOpenPacket)
     std::function<void(int id, const std::vector<ItemStack>& items, const ItemStack& carried)> containerContent;
     std::function<void(int id, int slot, const ItemStack&)> containerSlot;
     std::function<void(int id, int index, int value)> containerData;
@@ -312,9 +320,12 @@ struct RemoteHandler {
     // ("regeneration"), the ticks it has left, its amplifier (0 is level I), and whether it is ambient (the blue edge a beacon's has) and drawn in the HUD.
     std::function<void(const std::string& effect, int durationTicks, int amplifier, bool ambient, bool showIcon)> effect;
     std::function<void(const std::string& effect)> removeEffect;
-    // ClientboundLevelParticlesPacket: a burst of a named particle at a place, spread over a box round it, each one going somewhere within the speeds
-    // given, `count` of them (ParticleEngine.add: Level.addParticle is what the game's own handler calls with the packet's numbers).
-    std::function<void(const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz, int count)> particles;
+    // ClientboundLevelParticlesPacket: a burst of a named particle at a place. `sx..sz` is the box it is spread over, `vx..vz` the speed given to each;
+    // `randomization` is the packet's way of scattering them (0 DEFAULT: nextGaussian on the box and the speed; 1 ALTERNATIVE: nextDouble times the box;
+    // 2 ALTERNATIVE_WITH_SPEED: as 1, and nextDouble times each speed too). `overrideLimiter` and `alwaysShow` are the packet's two flags.
+    std::function<void(const std::string& particle, double x, double y, double z, double sx, double sy, double sz, double vx, double vy, double vz, int count,
+                       int randomization, bool overrideLimiter, bool alwaysShow)>
+        particles;
     // ClientboundAnimatePacket's critical / enchanted hit (1 and 2): the game starts a TrackingEmitter on the target entity for its
     // crit (or enchanted_hit) particles. `magic` is the enchanted hit (action 2).
     std::function<void(int entityId, bool magic)> attackParticles;
@@ -390,9 +401,12 @@ public:
     // The names of the status effects by their number ("regeneration"), from the game's mob_effect registry: what the effect packets carry is a number.
     void setEffectNames(std::vector<std::string> names) { effectNames_ = std::move(names); }
     void setSoundNames(std::vector<std::string> names) { soundNames_ = std::move(names); }  // by the number the game gives each sound event
+    void setDamageTypeEffects(std::vector<std::string> effects) { damageTypeEffects_ = std::move(effects); }  // the effects string of each minecraft:damage_type entry
     // The chunk radius the server said it keeps round the player (ClientboundSetChunkCacheRadiusPacket, 0 before it has said):
     // how far the chunks it sends will reach. The loading screen needs it, since the chunks beyond it are never coming.
     [[nodiscard]] int chunkRadius() const { return serverChunkRadius_; }
+    // The chunk coordinates the server centres its chunk window around (ClientboundSetChunkCacheCenterPacket).
+    [[nodiscard]] ChunkPos chunkCenter() const { return serverChunkCenter_; }
     // The chunks a tick the next chunk_batch_received would ask for: what the batches measured (nine until one has), inside the 0.01 to 64
     // the server clamps to. Kept here rather than inline in the answer so the handshake can be tested without a socket.
     [[nodiscard]] float desiredChunksPerTick() const { return batchRate_.perTick(); }
@@ -466,7 +480,12 @@ public:
     // The player uses something on an entity (ServerboundInteractPacket): the point that was hit, relative to the entity, and whether sneaking. A boat is boarded, a villager trades,
     // a frame takes the item, an armor stand is dressed ... all of it by the server's answer.
     void sendInteract(int entityId, double dx, double dy, double dz, bool secondary);
+    void sendOpenInventory();  // the inventory key on a mount with a window of its own (ServerboundPlayerCommandPacket OPEN_INVENTORY)
+    // Where the `index`th rider of an animal or a cart sits (Entity.positionRider), as the rider's feet.
+    [[nodiscard]] std::array<double, 3> riderSeat(const RemotePlayer& mount, int index) const;
     void sendAttack(int entityId);  // the player hits this entity (ServerboundAttackPacket)
+    void holdActions(bool on) { connection_.hold(on); }  // (Connection::hold)
+    void releaseActions() { connection_.release(); }
     void sendSwing();                                          // the arm swings (ServerboundPunchPacket: the main hand)
     void sendCreativeSlot(int inventorySlot, const ItemStack& stack);  // creative mode: this slot of the inventory now holds this
     void sendContainerClose(int containerId);
@@ -562,6 +581,7 @@ private:
     LastSeenTracker lastSeen_;  // the signed messages of others that were seen (every message of ours says which)
     std::map<int, int> containerStates_;  // the state of each menu as the server last said it (a click must carry it)
     std::vector<std::string> soundNames_;
+    std::vector<std::string> damageTypeEffects_;
     int sequence_ = 0;
     int positionReminder_ = 0;
     ClientInformation clientInformation_;
@@ -596,6 +616,7 @@ private:
     std::chrono::steady_clock::time_point batchWatchdog_{};  // when the open batch was started, for the "no chunk_batch_finished" limit below
     BatchRate batchRate_;                                    // what the batches measured (nine a tick until one has)
     int serverChunkRadius_ = 0;                              // what set_chunk_cache_radius said (the chunks the server will send reach this far)
+    ChunkPos serverChunkCenter_{0, 0};                       // what set_chunk_cache_center said (where the server's chunk window is centred)
     void answerChunkBatch(int chunkCount, bool measured);    // chunk_batch_received, with the chunks a tick the batches measured
     void checkChunkBatch();                                  // the limit on a batch that never finishes (see pump)
     // ---- the resource packs of the configuration phase ----

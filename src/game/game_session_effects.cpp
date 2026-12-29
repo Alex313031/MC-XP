@@ -1,4 +1,5 @@
 #include "falcon/game/game_session.hpp"
+#include "falcon/world/potions.hpp"
 #include "game_session_internal.hpp"
 
 #include "falcon/game/effect_rules.hpp"
@@ -37,7 +38,7 @@ void GameSession::addEffect(const std::string& id, int durationTicks, int amplif
     if (isInstant(id)) {
         if (!remote_ && !dead_) {
             if (id == "instant_health") vitals_.health = std::min(vitals_.maxHealth, vitals_.health + static_cast<float>(4 << std::min(amplifier, 10)));
-            else if (id == "instant_damage") hurt(static_cast<float>(6 << std::min(amplifier, 10)), true);
+            else if (id == "instant_damage") hurt(static_cast<float>(6 << std::min(amplifier, 10)), true, false, DamageKind::Generic, "magic");
             else {
                 vitals_.food = std::min(20, vitals_.food + amplifier + 1);
                 vitals_.saturation = std::min(static_cast<float>(vitals_.food), vitals_.saturation + static_cast<float>(amplifier + 1));
@@ -134,6 +135,10 @@ float GameSession::lootLuck() const {
 void GameSession::tickEffects() {
     if (effects_.empty()) return;
     ++effectTicks_;
+    if (!dead_) {
+        const ActiveEffect& shown = effects_[static_cast<std::size_t>(randomInt(static_cast<int>(effects_.size())))];
+        effectSwirl(player_.x, player_.y, player_.z, 0.6, 1.8, static_cast<std::uint32_t>(mobEffectColor(shown.id)), hasEffect("invisibility"), shown.ambient);
+    }
     bool changed = false;
     for (auto it = effects_.begin(); it != effects_.end();) {
         const std::string id = it->id;
@@ -142,9 +147,9 @@ void GameSession::tickEffects() {
             if (id == "regeneration") {
                 if (effectTicks_ % (50 >> amplifier) == 0 && vitals_.health < vitals_.maxHealth) vitals_.health = std::min(vitals_.maxHealth, vitals_.health + 1.0f);
             } else if (id == "poison") {
-                if (effectTicks_ % (25 >> amplifier) == 0 && vitals_.health > 1.0f) hurt(1.0f, true, true);
+                if (effectTicks_ % (25 >> amplifier) == 0 && vitals_.health > 1.0f) hurt(1.0f, true, true, DamageKind::Generic, "magic");
             } else if (id == "wither") {
-                if (effectTicks_ % (40 >> amplifier) == 0) hurt(1.0f, true, true);
+                if (effectTicks_ % (40 >> amplifier) == 0) hurt(1.0f, true, true, DamageKind::Generic, "wither");
             } else if (id == "hunger") {
                 causeExhaustion(0.005f * static_cast<float>(amplifier + 1));
             }

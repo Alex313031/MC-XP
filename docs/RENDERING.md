@@ -130,6 +130,22 @@ Medium or Full Detail). The three are saved as lodsEnabled, lodChunkRadius and l
   (more than 8 blocks wide) is wider than a crown: it is leaves where its own place falls inside the share of ground the trees cover (`lodTreeCoverage`), so the canopy's edge, its
   clearings and its density stay at a distance without a walk over forty crown columns a cell. `falcon_worldgen_chunk_tests` holds the two together: every leaf column of 9 decorated
   chunks (1879) is under a crown the LODs draw, and 98% of the LODs' crown centres stand on the decoration's leaves.
+* **The Nether and the End.** `LodSurface` reads the dimension's own noise router (`final_density`) instead of the Overworld's aquifers: the Nether's ground is netherrack, soul sand,
+  basalt and the crimson/warped nylium with the lava sea at y 32, and the End's is end stone over the void. An End column is read from cached columns of the noise grid (`endHeight`: top and
+  underside, so islands float), and the chorus plants and small end islands come from the features' own random streams over that ground (`lodChorus`, `lodEndIslands`), with no chunk made.
+  A Nether column's height is a gallop from y 64 in the density (a handful of probes for open void or lava, instead of one per block from the top). The LOD
+  renderer keeps its own LOD store per dimension (`lod`, `nether/lod`, `end/lod`), and the Residual correction is blended a row at a time with an AVX2 native assembly kernel
+  (`lodBlendRowAvx2`, selected at run time, scalar fallback on machines without AVX2), the same two multiplies and add as the scalar path so heights are bit-identical. The coarse
+  far cells use one seeded tree hash per cell (`cell > 2`) and the fine cells a per-tile tree hash cache; the exact-height nodes are spaced on the cell width (8/16 columns). On the
+  12-thread dev machine, `--lod-bench 16` at Low detail (detail 0, 56 tiles, 68 600 columns) is about 0.12 s Overworld, 0.03 s Nether and 0.09 s End on 12 threads (0.36 / 0.08 /
+  0.13 s on one thread).
+* **Voxel tiles.** Each tile is meshed as a 3D voxel volume (LodRenderer::buildVoxels), not a sheet of columns: the surface, the cliff walls, the trunks and crowns of predicted trees and the stalks of a bamboo jungle are all greedy-meshed into quads over the tile grid (kCells+3 wide, so the ring around a tile is known for interior-face culling and ambient occlusion). Every vertex carries the face, its corner, the flat-picture bit, two bits of voxel ambient occlusion and the column's sky/block light levels, so a face next to a taller neighbour is darker and a wall is shaded like the chunks' own lighting. `face` packs the face in bits 0-2, corner in bits 3-4, flat bit 5 and AO in bits 6-7 (kAoShift = 6); the 16-byte vertex adds the two light bytes (level x 17, normalised to level/15) and their padding. The fragment shader samples the world light map with the interpolated sky/block levels, the same formula as the chunk shader, so day/night, Brightness, gamma and warm block light match the chunks.
+* **Sea without stripes.** The sea is drawn as its average colour (the smallest mip, textureLod 16.0), and the top water voxel carries the real sea surface height as a signed correction (Voxel::pad), so water meets every detail level at the same height. Under the loaded chunks the sea stays dark; where the chunk circle ends it eases into the LOD sea over one and a half chunks instead of a hard stripe.
+* **Structures and bamboo.** Distant tiles stamp the dimension's structures from the seed (Structures::lodChunks / decorateLod): villages, pyramids, fortresses and the other surface buildings, but not mineshafts, trial chambers or ancient cities. Bamboo jungles get their stalks as well as their leaf crowns (LodColumn::bamboo).
+* **What cannot be seen is not drawn.** Nearer ground hides tiles behind it (LodHorizon, render/lod_horizon.hpp: the columns are solid, so a horizon per direction is enough; Overworld only). It depends on where the camera stands and not on where it looks, so it is worked out again only after a step of a block. At 1280 chunks, standing on the ground, 940 tiles drawn became 389 (3.25 -> 2.10 ms a frame on an RX 580, the same picture); flying fast it changes nothing. FALCON_LOD_NO_HIDDEN=1 turns it off.
+* **Far past 2048 chunks** the cells grow a little faster than the distance does (the relief there is under a pixel): at the whole-world radius about half the triangles and video memory.
+* **Tiles fade in.** A tile that has just finished building dissolves in over 0.4 s through a 4 x 4 Bayer ordered dither in the fragment shader (Tile::fadeStartSec, uTileFade; the same stipple as SeedGen Vulkanite's tile fade: pixels are discarded while the dither threshold is above the fade, so there is no blending and depth writes stay clean). While the fade runs, the coarser parent tile one level up is drawn first as an underlay 0.05 blocks lower, so the new tile appears through its owner instead of popping or leaving a hole. A tile rebuilt in place (a real chunk summary arrived) swaps solid. While a wanted leaf is not on the GPU yet (the quadtree just split, the camera is moving closer, a zoom refined the area, or a tile is deferred) the nearest uploaded ancestor is drawn as an underlay under the finer tiles that are there, so splitting never opens a hole in the terrain. Options > LODs and FALCON_LOD_* test aids still apply. The fragment shader reads the block pictures at the mip the chunks would and adds the per-cell grain of the ground (v1.4.5's noise pass) so wide far cells do not flatten into one colour.
+* **Lighting, tints and trees.** Real columns' sky/block light goes through the world light map at the vertex's own levels; top corners take the average of the four columns meeting there (cornerLight) and a per-corner occlusion curve (higher ground beside a corner darkens it, 0.4..1.0), walls are lit by the column in front of them (the chunk mesher's rule). Biome tints are averaged across neighbouring columns of the same ground kind (snapped in steps of 4 so runs still merge). A real tree column's air gap under its leaves is filled with the leaf picture so no see-through hole opens under a crown; only a floating block that is not a crown keeps its gap.
 * **No cracks.** Quads of different sizes meet along T-junctions, and the rounding of their edges left pinholes through which the sky showed. Every vertex says which corner of its quad it is (Vertex::face, from bit 3) and the vertex shader grows the quad by a sub-pixel margin (`min(0.04, 0.005 + 0.00002 * dist)`) in its own plane without distorting mountain silhouettes.
 * **Ambient occlusion & cliff shading.** The vertex shader darkens the base of cliff walls (corners 0 and 3) by an ambient occlusion factor (0.82), producing smooth vertical shading and depth in mountain valleys like Distant Horizons. The tops take their shade from the ground round them (LodSurface::shadeOf, gentle: a cell in a pit or at the foot of a wall is a little darker than one on a ridge), because a light from one fixed direction
   neither follows the time of day nor the brightness option; a fixed-sun slope light painted the fine cells next to the chunks with dark speckles.
@@ -139,7 +155,11 @@ Medium or Full Detail). The three are saved as lodsEnabled, lodChunkRadius and l
 * **The grain of the ground.** A per-cell brightness variation of a few percent (a hash of the cell's place, in the shader) breaks up a field of wide flat cells: the mip maps of
   the block pictures have averaged their texture away at that distance, and without this a 16-block-cell hillside is one flat sheet of one colour.
 * **Zoom: a spyglass makes the chunks it looks at.** What is far is a LOD, and a spyglass (field of view x 0.1) shows it ten times as big, where the LOD's flat columns and the
-  haze are all there is to see. While the spyglass is up (GameSession::update, singleplayer only) WorldRenderer::setZoom is told where the camera looks and how wide the view is,
+  haze are all there is to see. The LOD quadtree is chosen by on-screen size (SeedGen Vulkanite's screen-space error): LodRenderer::update takes how many times the view is zoomed
+  (WorldRenderer::setLodZoom, from the camera's fov modifier) and refines the tiles further out while zoomed in (cell x zoom > k x distance), asking for the tiles in the cone looked
+  through first (buildPriority) and keeping the tiles split by a zoom 15 seconds after zooming out (Tile::zoomOnly). Real-column light also goes through the world light map at
+  the vertex's own sky/block levels, and the top corners of a cell take the average of the four columns meeting there (cornerLight), so real LODs match the chunks' lighting.
+  While the spyglass is up (GameSession::update, singleplayer only) WorldRenderer::setZoom is told where the camera looks and how wide the view is,
   and the chunks beyond the render distance whose middle lies in that cone (the view's half-angle plus 5 degrees, plus a chunk's own width) out to 10 x the render distance (at most
   60 chunks) are generated, lit, meshed and drawn as real chunks, exactly like the near ones (the LODs under them are drawn over by the chunks). A ring of two chunks round the cone
   is generated too, so that the light and the faces at the edge have their neighbours, but only the cone itself is drawn (WorldRenderer::drawable). The fog, the far plane and the
@@ -147,6 +167,8 @@ Medium or Full Detail). The three are saved as lodsEnabled, lodChunkRadius and l
   (isChunkRendered). When the spyglass goes down the chunks go to the cache like any chunk out of range. Test aids: FALCON_TEST_ZOOM=1 holds a spyglass to a pinned camera
   (--cam), FALCON_NO_ZOOM_CHUNKS=1 leaves the cone out (to compare), FALCON_TEST_CONE="16,25" draws a cone of real chunks 16 degrees either side, turned 25 degrees from where the
   camera looks, with the normal view (real chunks beside LODs).
+- Trees in the near cells (1 and 2 blocks) are a crown with air under it on a trunk, with the crown's underside and the ground below drawn; further away a column is leaves down to the ground.
+- A gap in a real column anywhere else (cave mouth, overhang) is closed with the material under it in shadow, and a leaf picture's holes are filled with its shaded average: no faces exist inside either, so leaving them open showed the sky.
 * **Where the chunks end and the LODs begin.** With LODs on, the chunks are a circle of chunks round the player's chunk (dx^2 + dz^2 <= render distance^2, WorldRenderer::drawable; the ring of chunks beyond it
   that exists for the light and the meshes is not drawn), and the LOD shader cuts that same circle out of the LODs cell by cell (LodRenderer::render's hole: the corner of the player's chunk, relative to
   the camera, and the radius), whatever the tiles that hold the cells look like. The sea is the exception: it is not cut but drawn as a dark backdrop (the sea floor's colour) under the chunks, because the chunks'
@@ -156,15 +178,14 @@ Medium or Full Detail). The three are saved as lodsEnabled, lodChunkRadius and l
   a chunk the player has just flown up to shows the LOD, not a hole), and it ends a pixel and a half inside the edge of the circle (the LOD's cut and the chunks' edge are rasterized separately; a pixel
   that neither had was a dotted line that flickered as the camera moved). A coarser tile that stands in for a leaf whose tile is not there yet is not drawn together with the finer tiles under it (they
   fought over every pixel): the area changes from the coarse tile to the fine ones when all of them are there.
-* **Textures, sharper.** The picture is sampled one mip level sharper than the hardware would choose (a bias of -1): a block of the far terrain is a pixel or three wide, and the plain
-  choice melts every picture into its average colour, which looks like flat colour. This keeps the grain of grass, stone and leaves (with a little shimmer). Leaf cutout holes are preserved without darkening water.
+* **Textures.** The picture is sampled at the mip level the hardware chooses, as the chunks sample theirs: with the old bias of -1 the far leaves and grass were speckled where the chunks beside them were smooth, the most visible step between the two.
 * **The five types.** A cell is 1, 2, 4, 8 or 16 blocks wide (a block, two blocks, four blocks, half a chunk, a whole chunk), the finest next to the loaded chunks (Distant Horizons'
   own list). Past the fifth the cells keep doubling (32, 64, ...) only so that a radius of thousands of chunks can be reached; they look like the fifth. Low Detail starts at 8 blocks
   (types 4 and 5), Medium and Full at 1. Coarse stand-in tiles remain at true world elevation (`bias = 0.05f`) so distant sea level and mountains never drop into trenches.
 * **What a face looks like.** Every quad is drawn with the picture (a layer of the chunks' own block texture array, BlockModels::layerFor) of the block it shows, laid on once a block
   (the shader makes the coordinates from the position in blocks and the array repeats, so a 16-block cell shows 16 x 16 tiles) and mip-mapped, so far away a block is its average colour;
   tinted by the biome (grass, leaves, water: the game's own colour maps), shaded by the way it looks (up 1, north and south 0.8, east and west 0.6) and multiplied by the sky light of the
-  world's light map (so LODs follow the time of day and the brightness option like the chunks). Leaf holes are the dark inside of the tree. Vertex: x, y, z, picture, tint, face (12 bytes).
+  world's light map (so LODs follow the time of day and the brightness option like the chunks). Leaf holes are the dark inside of the tree. Vertex: x, y, z, picture, tint, face, light (16 bytes).
 * **What a cliff shows.** The wall of a column is cut into bands by what the ground is made of (LodColumn::ground, from the biome and the height), each its own block's picture: the
   topmost block (a grass block's side), three blocks of earth (dirt; sand over sandstone; terracotta; snow over rock or over earth), then stone and, under y 4, deepslate; bare rock is stone
   all the way. **A real column's wall is its own runs instead** (LodBand, built by `LodSurface::realColumn` from the summary's LodRealBand list): the blocks the chunk really has, as their
@@ -185,13 +206,11 @@ Medium or Full Detail). The three are saved as lodsEnabled, lodChunkRadius and l
   time 15.0 against 16.0 ms, CPU work per frame p50 3.20 against 3.33 ms. The long tails (600 ms stalls while new chunks stream in) move the averages by more than the bands do — the
   slowest run of all six was a bands-off one — so the honest reading is: no measurable steady-state cost, a small main-thread cost while tiles are built (`resolveLodLayers`), and
   no run merging was needed (the rule was to merge at >15%; nothing that is not stall noise came near it). The Vulkan backend draws the same 811406 triangles at the same pose.
-* **How the light of a real column is used.** `LodRealColumn::sky`/`block` are the chunk's own light **one block above the column's top** — which is the right cell to read (light does not enter a solid block) but, on open
-  ground, is sky light 15 for *every* column: over 98304 real columns of a run, 100% were 15, so this light alone is a constant and changes nothing. It is therefore combined with the neighbour relief the predicted
-  field uses (`LodRenderer::lightOf`: the count of neighbours that stand higher, 255 - 22 each) and turned into brightness by the game's own light map formula (`assets/shaders/core/lightmap.fsh`:
-  `sky/(4 - 3*sky) + (block/(4 - 3*block))*1.4`, block light warm, clamped to 1), not by the linear `level/15` it used at first (level 12 is 0.5 in the game, 0.8 linear; level 7 is 0.18 against 0.47). The light's hue
-  (warm for block light) is folded into the column's and its runs' tints. What the LOD cannot have is a *per-face* light: the chunks light every face by the block in front of it, which needs the light volume, not one
-  sample per column — so LOD cliffs and forests keep their neighbour relief instead. The fragment shader still multiplies by one fixed light-map texel (sky 15, block 0), which is what carries the time of day and the
-  Brightness option; a run's own light would need a per-vertex light coordinate (one more byte a vertex).
+* **Light.** Every vertex carries sky and block light and is coloured through the world's light map, so LODs follow the time of day and the Brightness option. Sky light is full over every column.
+  Block light is that of the column, **one block above its top**: the light engine's level for a chunk it has lit. A summary it never lit (the LOD fill, a building seen from far off) works out its
+  own from the lamps the walk down to each surface passes, so a lamp under a roof or underground does not count (`buildLodChunkSummary`). The tile takes what comes over the edge from the four
+  chunks beside it, and a cell of 4 blocks or more takes the mean of 4 x 4 places (`blockLightAt`). Tiles whose cells are wider than 16 blocks read no chunk summaries, so they have no lamps. A column
+  stored by an earlier build keeps the light it was stored with until its chunk is loaded again.
 * **Real Terrain Distance: columns from the real generator, kept on disk.** A summary exists only for chunks the client has loaded (a ring of ~176 blocks at RD 8), so everything the player sees
   further out used to be the *predicted* surface: biome colour, a height and a fake relief. That is the whole distance between Falcon's LODs and Distant Horizons', whose LODs are built from real
   chunk data and stored, so its near field shows real trees, real material and real strata. Falcon now does the same, as an option (`GameOptions::lodRealRadius`, "Real Terrain Distance", 0 or
@@ -246,7 +265,7 @@ Medium or Full Detail). The three are saved as lodsEnabled, lodChunkRadius and l
   worker makes which band, and however many bands there are: a tile remade after the settings change does not move. In game one band job takes about 4 ms (11 LOD workers); the three
   circles make the far end cheap enough that the horizon is there almost at once. (The near, middle and far modes are all banded; the old whole-chunk mode's one-job rule is gone.)
 * **Drawing.** A pass of its own between the sky and the chunks, with its own near and far plane (so the depth buffer stays precise to 130 000 blocks); then the depth is cleared and the chunks
-  are drawn over it. The haze (fog) is stretched to the far end of the LODs while they are on. 12 bytes a vertex, all the tiles in a few big buffers (a buffer a tile would be thousands of
+  are drawn over it. The haze (fog) is stretched to the far end of the LODs while they are on. 16 bytes a vertex, all the tiles in a few big buffers (a buffer a tile would be thousands of
   allocations), one draw a tile, tiles outside the view skipped. Shaders: the lod program (src/vulkan/shaders/lod.vert and lod.frag are its Vulkan twins). Only worlds this client generates
   itself have LODs (not a server's).
 
@@ -395,3 +414,19 @@ colortex clears are batched, the ping-pong textures are made only for buffers a 
 layer and every screen pass, and logs `[iris] '<pack>' GPU: shadow X ms, gbuffers Y ms, …` every 240 frames; `tools/benchmark.ps1 -ShaderPack <id>` runs `--bench` hidden on a
 selected pack and prints those lines (it writes `shaderPack:<id>` into the scratch game's `falcon_options.txt`). `tools/iris_check.cpp` compiles every program of a pack and prints
 its outputs, blend flags and alpha test without opening a window.
+
+### What was tried, and what still does not draw
+
+Fourteen popular packs were compiled and captured (2026-12-26). All fourteen compile and link. BSL, Complementary Reimagined and Unbound,
+rethinking voxels, Sildur's Vibrant and superDuperVanilla draw as expected, and photon draws its terrain but a black band over the distance.
+Bliss, Kappa, MakeUp Ultra Fast, Mellow, Nostalgia, Solas and Sundial Lite still draw wrongly (too dark, too red or washed out). Known gaps
+that some of them lean on: compute shaders (`.csh`), 3D and raw custom textures, `flip.` directives. Packs need the OpenGL renderer: the
+Vulkan one cannot compile a pack's GLSL at run time.
+
+`tools/iris_check.cpp` (target `falcon_iris_check`) compiles every program of the packs it is given in a hidden window.
+
+**LODs under a pack** (OpenGL only, like packs themselves). The pack's `gbuffers_terrain` and `gbuffers_water` are built a second time over the LOD vertex stream
+(`irisProgramSource(..., lod)`) and draw the tiles into the pack's own buffers and depth: the ground after the chunks, the sea after `deferred`, over a floor six blocks
+down. The projection and the `far` uniform reach the LOD radius (`WorldRenderer::sharedFarPlane`, 131 072 blocks at most), so the pack's fog, lighting and reflections
+treat LODs as ground; the circle of chunks is discarded by a wrapper round the pack's fragment `main`. A face is many blocks wide, so it shows one colour (the average of
+its block's picture). LODs cast no shadows and do not dissolve in. With Complementary on an RX 580 at 128 chunks: gbuffers 1.5 -> 5.2 ms, water 0.3 -> 3.0 ms.

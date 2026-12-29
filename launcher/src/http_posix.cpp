@@ -202,6 +202,9 @@ private:
 
 }  // namespace
 
-std::unique_ptr<HttpClient> makeSystemHttpClient(const std::string& userAgent) { return std::make_unique<PosixHttpClient>(userAgent); }
+std::unique_ptr<HttpClient> makeSocketHttpClient(const std::string& userAgent) { return std::make_unique<PosixHttpClient>(userAgent); }
+#ifndef _WIN32
+std::unique_ptr<HttpClient> makeSystemHttpClient(const std::string& userAgent) { return makeSocketHttpClient(userAgent); }
+#endif
 
 }  // namespace launcher

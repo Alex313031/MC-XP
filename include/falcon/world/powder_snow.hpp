@@ -6,8 +6,8 @@
 // seconds); out of it the cold runs off twice as fast as it built. The rules are numbers only, so they are tested without a world
 // (tests/test_logic_world_details.cpp); GameSession::tickFreezing() is where they reach the player.
 //
-// The two exceptions the game has: the boots in #minecraft:freeze_immune_wearables (the leather ones) let their wearer walk on top of powder
-// snow instead of sinking, and keep the cold off them; and powder snow puts a burning body out (PowderSnowBlock.entityInside's clearFire).
+// The two exceptions the game has: leather boots let their wearer walk on top of powder snow instead of sinking; any leather armour
+// (#minecraft:freeze_immune_wearables) keeps the cold off; and powder snow puts a burning body out (PowderSnowBlock.entityInside's clearFire).
 
 #include <string>
 
@@ -21,13 +21,13 @@ inline constexpr int kDamageInterval = 40;
 inline constexpr int kThawPerTick = 2;
 
 // One tick of the cold: the time frozen afterwards. Inside powder snow, a body that can freeze takes one on; anything else
-// lets the cold run off. `canFreeze` is false for a spectator and for a body in the boots of #minecraft:freeze_immune_wearables.
+// lets the cold run off. `canFreeze` is false for a spectator and for a body wearing anything in #minecraft:freeze_immune_wearables.
 [[nodiscard]] int freezeStep(int freezeTime, bool inPowderSnow, bool canFreeze);
 // Entity.isFullyFrozen.
 [[nodiscard]] bool frozen(int freezeTime);
 // The damage a frozen body takes this tick: from the moment it is frozen, a point every kDamageInterval ticks.
 [[nodiscard]] bool freezeHurts(int freezeTime, long long tick);
-// PowderSnowBlock.canEntityWalkOnPowderSnow: the boots of the freeze immune tag. `feet` is the item in the feet slot ("" for none).
+// PowderSnowBlock.canEntityWalkOnPowderSnow: leather boots. `feet` is the item in the feet slot ("" for none).
 [[nodiscard]] bool freezeImmuneBoots(const std::string& feet);
 
 }  // namespace falcon::powdersnow

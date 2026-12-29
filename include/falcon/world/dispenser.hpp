@@ -21,12 +21,24 @@ enum class DispenseKind : std::uint8_t {
     Drop,         // DefaultDispenseItemBehavior: one item as an item entity in front (block.dispenser.dispense)
     Arrow,        // arrow, spectral_arrow, tipped_arrow: a real shot (a projectile that lands and sticks)
     Potion,       // splash_potion, lingering_potion: a thrown bottle that breaks where it lands
+    Throw,        // snowball, the eggs, experience_bottle, wind_charge: thrown, and each does what it does where it breaks
+    Fireball,     // fire_charge: a small fireball, which burns what it hits and lights the ground
     EmptyBucket,  // water_bucket, lava_bucket: a source of that fluid in front, the empty bucket left in the slot
     FillBucket,   // bucket: the fluid source in front goes into it, the full bucket left in the slot
     BoneMeal,     // bone_meal: the crop in front grows (the game's fallback is to throw it out instead)
     LightFire,    // flint_and_steel: fire in front, and a point of wear on the tool
     PrimeTnt,     // tnt: a primed TNT in the cell in front, whatever block is there
     PlaceBlock,   // a shulker box put down in front (ShulkerBoxDispenseBehavior)
+    Boat,         // a boat or raft set on the water in front (BoatDispenseItemBehavior)
+    Minecart,     // a minecart set on the rail in front (MinecartDispenseItemBehavior)
+    Shear,        // shears: a full beehive gives its comb, or a sheep its wool (ShearsDispenseItemBehavior)
+    Bottle,       // glass_bottle: honey out of a full beehive, or water from a source; thrown out otherwise
+    WaterBottle,  // a potion: a bottle of water turns the dirt in front to mud; any other is thrown out
+    Wax,          // honeycomb: the copper in front is waxed; thrown out otherwise
+    ChargeAnchor, // glowstone: a charge into the respawn anchor in front; thrown out otherwise
+    SpawnMob,     // a spawn egg or an armour stand: what it holds appears in the cell in front (SpawnEggItemBehavior)
+    Rocket,       // firework_rocket: set off along the facing
+    Equip,        // armour put on the player or a mob in front (EquipmentDispenseItemBehavior); thrown out with nobody there
 };
 
 // The behaviour an item has in a dispenser, looked up by its name without the namespace ("arrow", "bone_meal" ...), which

@@ -41,6 +41,16 @@ protected:
     virtual std::vector<SlotView> slotViews() = 0;
     virtual void drawBackground(GuiGraphics& graphics, int mouseX, int mouseY) = 0;
     virtual void drawLabels(GuiGraphics& graphics, int mouseX, int mouseY) { (void)graphics; (void)mouseX; (void)mouseY; }
+    // Drawn over the slots and under the stack on the cursor, and whether a point's slot is covered by something of the screen's own
+    // (the recipe book's ghost recipe and its list of variants).
+    virtual void drawOverSlots(GuiGraphics& graphics, int mouseX, int mouseY) { (void)graphics; (void)mouseX; (void)mouseY; }
+    [[nodiscard]] virtual bool slotsCovered(double x, double y) const { (void)x; (void)y; return false; }
+    // A press that the screen used itself: its release must not put down (or throw) what the cursor holds.
+    void ignoreNextRelease() {
+        skipNextRelease_ = true;
+        doubleClick_ = false;
+        lastClickSlot_ = nullptr;
+    }
     // A click on a slot (null: outside any slot, id -999 outside the window): the menu works it out; the creative screen overrides
     // this with its own rules.
     virtual void slotClicked(const SlotView* view, int slotId, int button, ClickType type);

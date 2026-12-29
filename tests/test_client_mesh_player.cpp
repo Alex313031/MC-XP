@@ -1,6 +1,11 @@
 // Client tests: mesh, player.
 #include "test_support.hpp"
 
+#include "falcon/util/distance_sort.hpp"
+#include "falcon/util/facing_runs.hpp"
+
+#include <algorithm>
+
 void test_mesher() {
     using falcon::Block;
     using falcon::kMeshScale;
@@ -100,6 +105,45 @@ void test_mesher() {
     wall.fill(cb.stone);
     withWall.sections[static_cast<std::size_t>(falcon::SectionNeighborhood::slot(-1, 0, 0))] = wall.build();  // solid next door on -X
     CHECK(falcon::quadCount(mesh(withWall).opaque.size()) == 5);                                              // the -X face is hidden
+
+    // Leave opposite corners open on each side to exercise both ends of each mask and the gap between them.
+    {
+        const auto solid = wall.build();
+        auto enclosed = around(solid);
+        for (int axis = 0; axis < 3; ++axis) {
+            for (int sign : {-1, 1}) {
+                int offset[3]{};
+                offset[axis] = sign;
+                falcon::SectionBuilder neighbour;
+                neighbour.load(solid);
+                for (int edge : {0, 15}) {
+                    int hole[3] = {edge, edge, edge};
+                    hole[axis] = sign > 0 ? 0 : 15;
+                    neighbour.set(hole[0], hole[1], hole[2], Block::Air);
+                }
+                const int slot = falcon::SectionNeighborhood::slot(offset[0], offset[1], offset[2]);
+                enclosed.sections[static_cast<std::size_t>(slot)] = neighbour.build();
+            }
+        }
+        const auto shell = mesh(enclosed);
+        CHECK(falcon::quadCount(shell.opaque.size()) == 12);
+        for (int face = 0; face < 6; ++face) CHECK(std::count(shell.opaqueFace.begin(), shell.opaqueFace.end(), face) == 2);
+    }
+
+    // The ambient occlusion along the foot of a wall changes across the strip but not along it, so the strip is one quad. Its two end cells change both ways: the top is the strip, the two ends and the open rest.
+    {
+        falcon::SectionBuilder step;
+        step.fillLayers(0, 1, cb.stone);
+        for (int y = 1; y < 4; ++y) {
+            for (int z = 0; z < 16; ++z) step.set(0, y, z, cb.stone);
+        }
+        const auto foot = mesh(around(step.build()));
+        int floorTops = 0;
+        for (std::size_t q = 0; q < foot.opaque.size(); q += 4) {
+            if (foot.opaqueFace[q / 4] == falcon::kUp && foot.opaque[q].y == kMeshScale) ++floorTops;
+        }
+        CHECK(floorTops == 4);  // (not 16 cells of strip and the rest)
+    }
 
     // Different pictures do not merge.
     falcon::SectionBuilder mixed;
@@ -751,4 +795,53 @@ void test_player_sneak_edge_and_poses() {
         r.ticks(3);
         CHECK(r.p.pose() == falcon::PlayerPose::Standing && !r.p.isMovingSlowly());
     }
+}
+
+// The order of the visible sections: the same as a plain sort, below and above the size where the radix sort takes over.
+void test_distance_sort() {
+    struct Item {
+        float distance2;
+        int id;
+    };
+    std::vector<Item> scratch;
+    std::uint32_t seed = 1;
+    for (const std::size_t count : {std::size_t{0}, std::size_t{7}, falcon::kRadixSortFrom - 1, falcon::kRadixSortFrom, std::size_t{6000}}) {
+        std::vector<Item> items(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            items[i] = {static_cast<float>(seed >> 12) / 8.0f, static_cast<int>(i)};
+        }
+        std::vector<float> expected;
+        for (const Item& it : items) expected.push_back(it.distance2);
+        std::sort(expected.begin(), expected.end());
+        const std::vector<Item> original = items;
+        falcon::sortByDistance(items, scratch);
+        CHECK(items.size() == count);
+        std::vector<bool> seen(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            CHECK(items[i].distance2 == expected[i]);
+            const auto id = static_cast<std::size_t>(items[i].id);
+            CHECK(!seen[id] && original[id].distance2 == items[i].distance2);
+            seen[id] = true;
+        }
+    }
+}
+
+// The runs a section is drawn in: hidden groups split them unless they are small, and hidden plants (the last group) are never drawn.
+void test_facing_runs() {
+    const std::array<int, 5> groups{8, 4, 0, 1000, 16};
+    const auto runs = [&](std::array<bool, 5> seen, std::uint32_t gap) {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+        falcon::forEachVisibleRun(groups, seen, gap, [&](std::uint32_t first, std::uint32_t count) { out.emplace_back(first, count); });
+        return out;
+    };
+    using Runs = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+    CHECK((runs({true, true, true, true, true}, 0) == Runs{{0, 1028}}));
+    CHECK((runs({true, false, true, true, true}, 0) == Runs{{0, 8}, {12, 1016}}));
+    CHECK((runs({true, false, true, true, true}, 4) == Runs{{0, 1028}}));
+    CHECK((runs({true, true, false, false, true}, 256) == Runs{{0, 12}, {1012, 16}}));
+    CHECK((runs({false, true, false, true, false}, 0) == Runs{{8, 1004}}));
+    CHECK(runs({false, false, false, false, false}, 256).empty());
+    CHECK(falcon::isGroundPlant("minecraft:short_grass") && falcon::isGroundPlant("poppy") && falcon::isGroundPlant("leaf_litter"));
+    CHECK(!falcon::isGroundPlant("grass_block") && !falcon::isGroundPlant("potted_poppy") && !falcon::isGroundPlant("wheat") && !falcon::isGroundPlant("oak_leaves"));
 }

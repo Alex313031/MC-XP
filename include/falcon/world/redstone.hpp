@@ -11,6 +11,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -70,6 +71,7 @@ constexpr int explode = 15;
 // the piston case). A custom head with a note_block_sound of its own is not played either: that sound is the skull block entity's, and Falcon keeps no skull data.
 class Redstone {
 public:
+    [[nodiscard]] bool hasNeighborSignal(int x, int y, int z) const;
     // What the sky is like over a block: DaylightDetectorBlock.updateSignalStrength reads the sky light there, how many of the fifteen levels the night takes away
     // (Level.getSkyDarken) and the sun's angle in degrees (EnvironmentAttributes.SUN_ANGLE, 0 at noon).
     struct SkyState {
@@ -88,11 +90,14 @@ public:
         std::function<int(const Aabb&)> entityCount;
         std::function<void(int, int, int)> dispense;                                          // a dispenser or dropper whose four-tick tick has come: fire it
         std::function<void(int, int, int)> craft;                                             // a crafter whose four-tick tick has come: craft from its grid (CrafterBlock.tick)
-        std::function<int(int, int, int)> analogSignal;                                       // a block entity's own analog output (a container's fullness, a lectern's page), which only a comparator reads
+        std::function<int(int, int, int)> analogSignal;                                       // a block's own analog output (a container's fullness, a lectern's page), which only a comparator reads; -1: it has none
         std::function<SkyState(int, int, int)> sky;                                           // the sky over a block, which a daylight detector reads (may be null: no detector ever changes)
         // How many things hold the block's inventory open (ChestBlockEntity.getOpenCount): TrappedChestBlock.ownSignal is that count, capped at
         // fifteen, so a trapped chest gives a signal while its window is open -- and a strong one to the block under it. Null: nothing is open.
         std::function<int(int, int, int)> containerOpeners;
+        // Many block changes at once: between the two, the world only records the sections it touched and remeshes and relights them once, at the end
+        // (a wire that changes sixty times in one propagation used to remesh its section sixty times). Counted, so they may nest. May be null.
+        std::function<void()> beginBatch, endBatch;
     };
 
     Redstone(const Level& level, Host host, std::uint32_t seed, std::shared_ptr<const BlockBehaviours> behaviours = nullptr);
@@ -100,7 +105,9 @@ public:
     // One game tick: the delayed parts (torches, repeaters, buttons, lamps ...) and the pressure plates.
     void tick();
     // A block was put at (x, y, z) or changed: whatever redstone is near is looked at again, at once.
-    void blockChanged(int x, int y, int z);
+    // `previous` is the block that stood there before, when the caller knows it: a lamp that only lit up or a door that only opened cannot change the
+    // power any dust reads, so the wire networks already worked out in this pass are then left as they are.
+    void blockChanged(int x, int y, int z, const Block* previous = nullptr);
     // A right click on the block: a lever, button, door, trapdoor or fence gate does its thing. True if it did.
     bool use(int x, int y, int z);
     // TargetBlock.onProjectileHit: a projectile struck the block at a point of the given face (a face of the six directions), an arrow or something else: the
@@ -115,12 +122,14 @@ public:
     void playerWillDestroy(int x, int y, int z, bool shears);
     // LightningRodBlock.onLightningStrike: a bolt struck the rod, which gives fifteen for the next eight ticks.
     void lightningStrike(int x, int y, int z);
+    // ServerLevel.findLightningRod: the rod nearest (x, z) within 128 blocks that `open` says stands under the sky, so that a bolt goes to it.
+    [[nodiscard]] std::optional<std::array<int, 3>> lightningRodNear(int x, int z, const std::function<bool(int, int, int)>& open) const;
     // The strength of the signal a block gives a neighbour (for the debug screen and the tests): the best of its six neighbours.
     [[nodiscard]] int bestNeighborSignal(int x, int y, int z) const;
     [[nodiscard]] int pending() const { return static_cast<int>(due_.size()); }
 
 private:
-    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest };
+    enum Kind : std::uint8_t { kNone, kWire, kTorch, kWallTorch, kLever, kStoneButton, kWoodButton, kStonePlate, kWoodPlate, kLightPlate, kHeavyPlate, kLamp, kRedstoneBlock, kRepeater, kComparator, kObserver, kPiston, kDoor, kIronDoor, kTrapdoor, kIronTrapdoor, kGate, kTnt, kDetectorRail, kDispenser, kCrafter, kLectern, kRail, kPlainRail, kNoteBlock, kDaylight, kTarget, kTripwireHook, kTripwire, kSculkSensor, kCalibratedSculkSensor, kCopperBulb, kJukebox, kLightningRod, kTrappedChest, kHopper, kBell, kDripleaf };
 
     // The blocks a piston moves, in the order they are written (PistonStructureResolver): `move` is the structure in the order it is
     // written, `destroy` the blocks the move breaks on its way (a torch, a rail, water in front of the head).
@@ -137,7 +146,8 @@ private:
     [[nodiscard]] int emitted(Block b, int x, int y, int z, int dir, bool direct) const;
     [[nodiscard]] int signalAt(int x, int y, int z, int dir) const;
     [[nodiscard]] int directSignalTo(int x, int y, int z) const;
-    [[nodiscard]] bool hasNeighborSignal(int x, int y, int z) const;
+    // PoweredRailBlock.findPoweredRailSignal: a signal reaching a rail of the same kind within eight along the line.
+    [[nodiscard]] bool railSignal(int x, int y, int z, int way) const;
     [[nodiscard]] int wireTargetStrength(int x, int y, int z) const;
     [[nodiscard]] int connectingSide(int x, int y, int z, int dir, bool canConnectUp) const;  // 0 none, 1 side, 2 up
     [[nodiscard]] bool connectsTo(Block b, int dir) const;
@@ -162,6 +172,7 @@ private:
     [[nodiscard]] std::string noteInstrument(int x, int y, int z) const;
     // ComparatorBlock: the rear input (a block's signal, or a block entity's own analog value) and the strongest side input.
     [[nodiscard]] int comparatorRear(int x, int y, int z, Block b) const;
+    [[nodiscard]] int analogAt(int x, int y, int z) const;  // the analog output of the block there, or -1 when it has none
     [[nodiscard]] int comparatorSides(int x, int y, int z, Block b) const;
     [[nodiscard]] int comparatorOutput(int x, int y, int z, Block b) const;  // what the comparator would hold as its output now
     [[nodiscard]] int storedComparator(int x, int y, int z) const;           // what it is holding now (ComparatorBlockEntity)
@@ -182,6 +193,7 @@ private:
     // removal notification here), the second because a vibration looks for a sensor near the event that raised it.
     std::set<std::array<int, 3>> hooks_;
     std::set<std::array<int, 3>> sensors_;
+    std::set<std::array<int, 3>> rods_;  // the lightning rods seen
     // SculkSensorBlock.activate and its own tick: what a sensor has in flight (when the vibration lands, how strong it is, of what frequency),
     // and the frequency of the last one that reached it -- SculkSensorBlockEntity's lastVibrationFrequency, which its comparator reads.
     struct Vibration {
@@ -205,6 +217,17 @@ private:
     void resonate(int x, int y, int z, int frequency);
     [[nodiscard]] int sensorRadius(Block b) const { return kindOf(b) == kCalibratedSculkSensor ? 16 : 8; }        // (VibrationUser.getListenerRadius)
     [[nodiscard]] int sensorActiveTicks(Block b) const { return kindOf(b) == kCalibratedSculkSensor ? 10 : 30; }  // (SculkSensorBlock.getActiveTicks)
+
+    // The dust network that the wire at (x, y, z) belongs to, worked out in one go instead of one wire at a time: every wire gets
+    // max(what the blocks round it give, the strongest dust it reads - 1), the fixed point the one-wire-at-a-time evaluation only creeps towards (a line
+    // that loses its source used to lose one level per round, each round touching every wire: quadratic in the length of the line, with a remesh and
+    // forty-odd queued blocks for each change). Every wire whose block changes is written once. False: not done (the wire has no floor, or the network is
+    // far too large), and the caller works the single wire out the old way.
+    bool solveWireNetwork(int x, int y, int z);
+    // The wires near a change are not "worked out" any more (see wireSettled_).
+    void invalidateWires(int x, int y, int z);
+    // Blocks that only take power and give none: a change in one of them (and nothing else) leaves every wire's input as it was.
+    [[nodiscard]] static bool passiveKind(Kind k);
 
     void evaluate(int x, int y, int z);
     void schedule(int x, int y, int z, int delay);
@@ -239,6 +262,11 @@ private:
     std::set<std::array<int, 3>> queued_;
     // (how many blocks may wait to be looked at at once: far more than any build, so that a loop cannot starve the frame)
     static constexpr std::size_t kMaxQueued = 1u << 16;
+    // The wires whose network was solved in the pass that is running (solveWireNetwork): they are not looked at again until a block near them
+    // changes. Empty outside process(), so nothing stale can survive a pass.
+    std::set<std::array<int, 3>> wireSettled_;
+    bool applyingWire_ = false;               // a solved wire is being written: the change it makes to itself does not unsettle the network it belongs to
+    std::array<int, 3> applyingAt_ = {0, 0, 0};
     std::set<std::array<int, 3>> plates_;  // pressure plates seen, checked every tick
     std::set<std::array<int, 3>> detectors_;  // daylight detectors seen, checked twenty ticks at a time
     // ComparatorBlockEntity.getOutputSignal: what a comparator is emitting now, which only changes on its own two-tick tick --
