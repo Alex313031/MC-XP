@@ -246,24 +246,27 @@ if(NOT MSVC)
 endif()
 
 # Windows 2000 (NT 5.0) exists only in 32 bits. The imports its DLLs lack are replaced by src/compat/win2k_imports.cpp, which uses the system's function
-# when there is one, and the exe's header asks for version 5.0 (its loader refuses a higher one).
+# when there is one.
 set(_falcon_win2000_default OFF)
 if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(_falcon_win2000_default ON)
 endif()
 option(FALCON_WIN2000 "Make the client start on Windows 2000 (32-bit MinGW)" ${_falcon_win2000_default})
 
-# PE header: OS and subsystem version 4.0, so that the Windows XP loader accepts the exe (a higher version than the running
-# system's gives "is not a valid Win32 application"). src/compat/winxp.c replaces the imports XP does not have. A fixed
-# timestamp lets the same sources be built twice to the same bytes. MSVC is left to the SDK defaults.
+# PE header: the OS and subsystem version are 4.0 in a 32-bit exe, which the loader of every 32-bit Windows accepts (2000 and XP
+# included), and 5.2 in a 64-bit one: the first 64-bit Windows for this processor (XP x64 / Server 2003), below which there is
+# nothing to run it. A higher version than the running system's gives "is not a valid Win32 application".
+# src/compat/winxp.c replaces the imports XP does not have. A fixed timestamp lets the same sources be built twice to the same
+# bytes. MSVC is left to the SDK defaults.
 function(falcon_windows_link_options target)
     if(NOT WIN32 OR MSVC)
         return()
     endif()
-    set(_major 4)
-    set(_minor 0)
-    if(FALCON_WIN2000)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
         set(_major 5)
+        set(_minor 2)
+    else()
+        set(_major 4)
         set(_minor 0)
     endif()
     target_link_options(${target} PRIVATE -Wl,--major-os-version,${_major} -Wl,--minor-os-version,${_minor})

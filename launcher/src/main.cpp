@@ -354,7 +354,12 @@ int launcherMain(Instance instance, const Args& args) {
         // (the copy that starts next makes its own single-instance mutex, so this one lets go of it first)
         SelfAction action = SelfAction::Continue;
         try {
-            action = maintainSelf(*http, App::autoUpdate(), [&single] {
+#ifdef FALCON_LAUNCHER_NO_SELF_UPDATE
+            const bool autoUpdate = false;  // (a build of one's own: the published release is not this launcher, see FALCON_LAUNCHER_SELF_UPDATE)
+#else
+            const bool autoUpdate = App::autoUpdate();
+#endif
+            action = maintainSelf(*http, autoUpdate, [&single] {
 #ifdef _WIN32
                 if (single != nullptr) {
                     CloseHandle(single);

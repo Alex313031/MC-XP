@@ -20,7 +20,7 @@ die()  { yell "${RED}$* ${c0}"; exit 1; }
 try() { "$@" || die "${RED}Failed $*"; }
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="1.1.0"
+SCRIPTVER="1.2.0"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
@@ -46,6 +46,7 @@ WANT_TEST=0
 WANT_VULKAN=0
 WANT_CONSOLE=0
 WANT_NO_ZIP=0
+WANT_LAUNCHER=0
 WANT_TARGET=""
 VFLAG=""
 
@@ -71,6 +72,11 @@ Options:
   --vulkan      Build the Vulkan renderer into a Windows build (off by
                 default there; the Linux build always has it)
   --console     Keep a console window next to the game window (Windows)
+  --launcher    Build the Falcon Launcher too and put it next to the game
+                (FalconLauncher, which also carries a client of its own
+                inside it). It does not replace itself with upstream's
+                published release. On Linux it needs npm and the GTK 3 and
+                WebKitGTK development packages (--deps installs those)
   --no-zip      Do not zip up the finished build
   -v, --verbose Verbose build output
 
@@ -102,7 +108,9 @@ install_deps() {
   # build-essential + cmake + ninja drive every build (g++ is also what a
   # Windows cross build compiles its own build tools with); git is needed by
   # CMake to fetch GLFW and wasm3. The rest are the Linux build's libraries
-  # (OpenSSL, OpenGL, X11 and Wayland for GLFW), as listed in README.md.
+  # (OpenSSL, OpenGL, X11 and Wayland for GLFW), as listed in README.md, and
+  # GTK 3 and WebKitGTK for the Linux launcher (--launcher), which also needs
+  # npm (not installed here: use your Node installation).
   # The MinGW cross toolchain is NOT installed here: the distro's mingw-w64
   # does not target Windows XP. Use the mingw-build release zips instead.
   $sudo apt-get update || die "apt-get update failed"
@@ -110,6 +118,7 @@ install_deps() {
         libssl-dev libgl1-mesa-dev \
         libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
         libxkbcommon-dev libwayland-dev wayland-protocols extra-cmake-modules \
+        libgtk-3-dev libwebkit2gtk-4.1-dev \
       || die "Failed to install dependencies"
   printf "${GRE}Done installing dependencies!${c0}\n"
   printf "${YEL}For Windows builds, unzip a MinGW toolchain from\n  https://github.com/Alex313031/mingw-build/releases\nand add its bin/ to PATH.${c0}\n"
@@ -135,6 +144,12 @@ run_cmake() {
   fi
   BUILD_DIR="${BUILD_ROOT}/${label}"
   DIST_DIR="${DIST_ROOT}/${label}"
+  # CMake places the launcher in a folder of its own inside the build
+  # directory (the game's dist folder is emptied by every game build); it is
+  # copied next to the game below, so one folder and one zip hold both.
+  local launcher_dir="${BUILD_DIR}/launcher_dist"
+  local launcher="OFF"
+  if [ "$WANT_LAUNCHER" == "1" ]; then launcher="ON"; fi
 
   # The dependencies' sources are shared by every target, and so is the place
   # their libraries are built in (build/_deps/<name>-build). A library built
@@ -154,25 +169,35 @@ run_cmake() {
       -DCMAKE_BUILD_TYPE="$build_type" \
       -DFETCHCONTENT_BASE_DIR="$DEPS_DIR" \
       -DFALCON_DIST_DIR="$DIST_DIR" \
-      -DFALCON_BUILD_LAUNCHER=OFF \
+      -DFALCON_BUILD_LAUNCHER="$launcher" \
+      -DFALCON_LAUNCHER_DIST="$launcher_dir" \
+      -DFALCON_LAUNCHER_SELF_UPDATE=OFF \
       "$@" ${CMAKE_ARGS:-}
   # shellcheck disable=SC2086
   try cmake --build "$BUILD_DIR" --target "$target" -j "$JOB_COUNT" $VFLAG
+  # The launcher carries a client of its own inside it (the one that only
+  # starts for an account that owns the game), which is built here too.
+  if [ "$WANT_LAUNCHER" == "1" ] && [ "$target" != "check" ]; then
+    # shellcheck disable=SC2086
+    try cmake --build "$BUILD_DIR" --target falcon_launcher -j "$JOB_COUNT" $VFLAG
+    try cp -a "$launcher_dir"/. "$DIST_DIR"/
+  fi
 }
 
-# Zip up dist/<label>/ as out/<zipname>.zip (the files at the top of the zip).
+# Zip up dist/<label>/ as out/<zipname>.zip (the files at the top of the zip:
+# the game and, with --launcher, the launcher beside it).
 zip_dist() {
-  local zipname="$1"
+  local dir="$DIST_DIR" zipname="$1"
   if [ "$WANT_DEBUG" == "1" ]; then zipname+="_debug"; fi
   if [ "$WANT_NO_ZIP" == "1" ]; then
-    printf "${GRE}Done! Build at ${CYA}${DIST_DIR}${c0}\n"
+    printf "${GRE}Done! Build at ${CYA}${dir}${c0}\n"
     return
   fi
   mkdir -p "$OUT_ROOT"
   rm -f "${OUT_ROOT}/${zipname}.zip"
-  printf "${GRE}Zipping up ${DIST_DIR}... ${c0}\n"
-  ( cd "$DIST_DIR" && try zip -r "${OUT_ROOT}/${zipname}.zip" . )
-  printf "${GRE}Done! Build at ${CYA}${DIST_DIR}${GRE}, zip at ${CYA}${OUT_ROOT}/${zipname}.zip ${c0}\n"
+  printf "${GRE}Zipping up ${dir}... ${c0}\n"
+  ( cd "$dir" && try zip -r "${OUT_ROOT}/${zipname}.zip" . )
+  printf "${GRE}Done! Build at ${CYA}${dir}${GRE}, zip at ${CYA}${OUT_ROOT}/${zipname}.zip ${c0}\n"
 }
 
 build_linux() {
@@ -280,6 +305,9 @@ while :; do
     --console)
         WANT_CONSOLE=1
         ;;
+    --launcher)
+        WANT_LAUNCHER=1
+        ;;
     --no-zip)
         WANT_NO_ZIP=1
         ;;
@@ -306,7 +334,7 @@ done
 
 # --test is its own mode: always a native build, so it takes no target/arch.
 if [ "$WANT_TEST" == "1" ]; then
-  if [ -n "$WANT_TARGET" ] || [ "$WANT_X64" != "0" ]; then
+  if [ -n "$WANT_TARGET" ] || [ "$WANT_X64" != "0" ] || [ "$WANT_LAUNCHER" != "0" ]; then
     die "--test builds and tests a native Falcon; drop the target/arch flags"
   fi
   run_tests

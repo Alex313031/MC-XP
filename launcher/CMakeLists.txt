@@ -8,6 +8,18 @@ if(NOT WIN32 AND NOT UNIX)
     return()
 endif()
 
+# The launcher is written against the headers of today's Windows (_WIN32_WINNT=0x0A00 below) and finds what an older one lacks while it runs. The floor the
+# game is compiled with (FALCON_WIN32_WINNT, set for every target at the top of the root CMakeLists.txt) is taken off here, so that it is not defined twice.
+if(WIN32)
+    get_directory_property(_falcon_launcher_definitions COMPILE_DEFINITIONS)
+    list(FILTER _falcon_launcher_definitions EXCLUDE REGEX "^(_WIN32_WINNT|WINVER)=")
+    set_directory_properties(PROPERTIES COMPILE_DEFINITIONS "${_falcon_launcher_definitions}")
+endif()
+
+# A released launcher asks GitHub for the latest release of Falcon at every start and swaps itself for it. A build of one's own turns that off
+# (-DFALCON_LAUNCHER_SELF_UPDATE=OFF), or the first start replaces it with the published launcher. It still keeps its installed copy and Start menu entry.
+option(FALCON_LAUNCHER_SELF_UPDATE "The launcher replaces itself with the latest published release" ON)
+
 # The Microsoft account's Azure application (client) id. Without one the launcher builds and runs but cannot sign anyone in: see
 # launcher/README.md ("Registering the Azure app"). It can also be given at run time (FALCON_MS_CLIENT_ID, or launcher.json).
 set(FALCON_LAUNCHER_MS_CLIENT_ID "" CACHE STRING "Azure application (client) id used for the Microsoft sign-in")
@@ -231,8 +243,8 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
         set(out "${CMAKE_CURRENT_BINARY_DIR}/generated/${symbol}.cpp")
         add_custom_command(
             OUTPUT "${out}"
-            COMMAND falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}" "${out}" "art.hpp" "launcher::ui::${symbol}" "launcher::ui::${symbol}Size"
-            DEPENDS falcon_make_blob "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}"
+            COMMAND "${falcon_make_blob_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}" "${out}" "art.hpp" "launcher::ui::${symbol}" "launcher::ui::${symbol}Size"
+            DEPENDS "${falcon_make_blob_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/assets/${asset}"
             VERBATIM)
         list(APPEND LAUNCHER_ASSET_SOURCES "${out}")
     endforeach()
@@ -251,6 +263,11 @@ PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSI
         ${LAUNCHER_ASSET_SOURCES}
         $<TARGET_OBJECTS:falcon_launcher_rc>)
     target_include_directories(falcon_launcher SYSTEM PRIVATE "${WV2_INCLUDE}")
+    if(NOT CMAKE_HOST_WIN32)
+        # WebView2.h asks for <EventToken.h>; MinGW's file is eventtoken.h, which is the same thing only where file names ignore case (a cross build from Linux).
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/case_headers/EventToken.h" "#include <eventtoken.h>\n")
+        target_include_directories(falcon_launcher SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/case_headers")
+    endif()
     target_include_directories(falcon_launcher PRIVATE src/ui)
     target_link_libraries(falcon_launcher PRIVATE falcon_launcher_core dwmapi gdi32 user32 comctl32)
     set_target_properties(falcon_launcher PROPERTIES OUTPUT_NAME "FalconLauncher")
@@ -394,6 +411,10 @@ falcon_icon_end:
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:falcon_launcher>" "${FALCON_LAUNCHER_DIST}/FalconLauncher"
         COMMENT "Placing FalconLauncher in dist-launcher/"
         VERBATIM)
+endif()
+
+if(NOT FALCON_LAUNCHER_SELF_UPDATE)
+    target_compile_definitions(falcon_launcher PRIVATE FALCON_LAUNCHER_NO_SELF_UPDATE)
 endif()
 
 # ---------------------------------------------------------------------------
